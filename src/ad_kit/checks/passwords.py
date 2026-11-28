@@ -13,7 +13,14 @@ from impacket.ldap.ldapasn1 import (
 from OpenSSL import SSL
 from pyasn1.error import PyAsn1Error
 
-from ad_kit.checks.ldap import domain_base_dn, domain_scope_control, verify_ldap_identity
+from ad_kit.checks.ldap import (
+    domain_base_dn,
+    domain_scope_control,
+    verify_ldap_identity,
+)
+from ad_kit.checks.ldap import (
+    escape_ldap_filter as _escape_ldap_filter,
+)
 from ad_kit.core.checks import (
     ANSI_ESCAPE_PATTERN,
     PASSWORD_POLICY_BASELINE,
@@ -159,11 +166,6 @@ def _query_entries(output: str, evidence: str) -> list[tuple[str, dict[str, list
                     evidence, [], stderr=f"LDAP returned an empty attribute; see {evidence}.txt."
                 )
     return entries
-
-
-def _escape_ldap_filter(value: str) -> str:
-    replacements = {"\\": r"\5c", "*": r"\2a", "(": r"\28", ")": r"\29", "\x00": r"\00"}
-    return "".join(replacements.get(char, char) for char in value)
 
 
 def resultant_password_policy(

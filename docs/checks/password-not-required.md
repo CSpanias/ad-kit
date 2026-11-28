@@ -17,16 +17,16 @@ the `PASSWD_NOTREQD` flag. It records the LDAP filter and returned account names
 as evidence without recording the password. If the authenticated identity or
 search cannot be confirmed, the check is reported as incomplete.
 
-When affected accounts are found, AD-KIT still uses NetExec to check their
-direct membership in monitored privileged groups.
+When affected accounts are found, AD-KIT uses Impacket to check their direct
+and primary-group membership in monitored privileged groups.
 
 ## What it checks
 
 ad-kit lists accounts with the `PASSWD_NOTREQD` flag set and reports enabled
 user accounts. Machine accounts (names ending in `$`) are excluded because this
 flag is expected on them and does not indicate a weak or blank password.
-When accounts are found, ad-kit queries each monitored privileged group and
-shows direct memberships in an additional column and the finding evidence.
+When accounts are found, ad-kit queries the monitored privileged groups together
+and shows direct and primary-group memberships in an additional column and the finding evidence.
 Nested membership is not established by these queries. Failed membership
 lookups are reported as incomplete without discarding the account finding.
 
@@ -53,8 +53,7 @@ the setting is still required.
 
 ## Tooling
 
-- [Impacket](https://github.com/fortra/impacket): used for the account search.
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used for privileged-group lookups.
+- [Impacket](https://github.com/fortra/impacket): used for account and privileged-group searches.
 
 ## References
 

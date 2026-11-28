@@ -39,6 +39,11 @@ def domain_base_dn(domain: str) -> str:
     return ",".join(f"DC={label}" for label in domain.split("."))
 
 
+def escape_ldap_filter(value: str) -> str:
+    replacements = {"\\": r"\5c", "*": r"\2a", "(": r"\28", ")": r"\29", "\x00": r"\00"}
+    return "".join(replacements.get(char, char) for char in value)
+
+
 def domain_scope_control() -> Control:
     control = Control()
     control["controlType"] = "1.2.840.113556.1.4.1339"

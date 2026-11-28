@@ -25,7 +25,10 @@ nxc ldap <dc_ip> -u <username> -p <password> -M whoami -o USER=<resolved_name>
 The LDAP query selects enabled normal user accounts and reads their
 `adminCount` attributes.
 
-Privileged group membership and the domain DACL are read in-process using Impacket ([`get_privileged_group_members`](https://github.com/CSpanias/ad-kit/blob/main/src/ad_kit/core/privileged.py#L31) and [`dacledit.py`](https://github.com/fortra/impacket/blob/master/examples/dacledit.py)).
+Privileged group membership and the domain DACL are read in-process using
+Impacket. Group searches cover direct and primary-group membership, not nested
+membership, and record LDAP evidence without credentials. Large groups use
+ranged member retrieval.
 
 ## What it checks
 

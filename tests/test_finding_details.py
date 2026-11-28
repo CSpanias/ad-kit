@@ -6,6 +6,9 @@ import pytest
 from impacket.krb5.ccache import CCache, CountedOctetString, Credential, KeyBlockV4, Times
 from impacket.krb5.ccache import Principal as CachePrincipal
 from impacket.krb5.types import Principal
+from impacket.ldap.ldap import LDAPSearchError
+from impacket.ldap.ldapasn1 import SearchResultEntry
+from impacket.ldap.ldaptypes import LDAP_SID
 from rich.console import Console
 
 from ad_kit.checks import (
@@ -617,58 +620,231 @@ def test_affected_accounts_are_shown_in_correct_rows(monkeypatch, kind):
         assert "Domain Admins" in text and "DNSAdmins" in text
 
 
-def test_privileged_group_members_parse_accounts_and_fail_closed(monkeypatch):
+def _ldap_entry(dn, attributes):
+    entry = SearchResultEntry()
+    entry["objectName"] = dn
+    for index, (name, values) in enumerate(attributes.items()):
+        attribute = entry["attributes"].getComponentType().clone()
+        attribute["type"] = name
+        for value_index, value in enumerate(values):
+            attribute["vals"].setComponentByPosition(value_index, value)
+        entry["attributes"].setComponentByPosition(index, attribute)
+    return entry
+
+
+def _group_entry(name, rid, attributes):
+    sid = LDAP_SID()
+    sid.fromCanonical(f"S-1-5-21-1-2-3-{rid}")
+    return _ldap_entry(f"CN={name},DC=example,DC=test", {
+        "cn": [name.encode()], "objectSid": [sid.getData()], **attributes,
+    })
+
+
+def _member_entry(name, *, kind="user", primary=None):
+    attributes = {
+        "cn": [name.encode()], "sAMAccountName": [name.encode()],
+        "objectClass": [kind.encode()],
+    }
+    if primary is not None:
+        attributes["primaryGroupID"] = [str(primary).encode()]
+    return _ldap_entry(f"CN={name},DC=example,DC=test", attributes)
+
+
+def test_privileged_groups_batch_direct_and_primary_members(monkeypatch, tmp_path):
     monkeypatch.setattr(privileged_helpers, "require_session", lambda: {
-        "excluded_users": ["excluded"]
+        "domain": "example.test", "excluded_users": ["excluded"],
     })
     monkeypatch.setattr(privileged_helpers, "PRIVILEGED_GROUPS", (
         "Domain Admins", "DNSAdmins", "Exchange Windows Permissions",
     ))
-    monkeypatch.setattr(privileged_helpers, "track_items", lambda items, _label: items)
-    prefix = "LDAP dc 389 DC "
+    alice = b"CN=ALICE,DC=example,DC=test"
+    excluded = b"CN=excluded,DC=example,DC=test"
+    nested = b"CN=SQL Service,DC=example,DC=test"
+    found = [
+        _group_entry("Domain Admins", 512, {"member": [alice, excluded, nested]}),
+        _group_entry("DNSAdmins", 1101, {"member": [alice]}),
+    ]
 
-    def run(_name, command):
-        group = command[-1]
-        if group == "Domain Admins":
-            return prefix + "[+] example\\user:********\n" + "\n".join(
-                prefix + name for name in ("SQL Service", "ALICE", "excluded")
-            )
-        if group == "DNSAdmins":
-            return prefix + "[+] example\\user:********\n" + prefix + "Alice"
-        return (
-            prefix + "[+] example\\user:********\n"
-            + prefix + f"[-] Group '{group}' not found"
-        )
+    class Connection:
+        def __init__(self):
+            self.searches = []
+            self.closed = False
 
-    monkeypatch.setattr(privileged_helpers, "run_check", run)
+        def login(self, **kwargs):
+            pass
+
+        def search(self, **kwargs):
+            self.searches.append(kwargs)
+            query = kwargs["searchFilter"]
+            if "(objectClass=group)" in query:
+                return found
+            if "(memberOf=" in query:
+                return [_member_entry("ALICE"), _member_entry("excluded"),
+                        _member_entry("primary", primary=512)]
+            return [_member_entry("SQL Service", kind="group")]
+
+        def close(self):
+            self.closed = True
+
+    connections = []
+
+    def connect(*_args, **_kwargs):
+        connection = Connection()
+        connections.append(connection)
+        return connection
+
+    monkeypatch.setattr(privileged_helpers, "LDAPConnection", connect)
+    monkeypatch.setattr(
+        privileged_helpers, "verify_ldap_identity", lambda *_args: "u:EXAMPLE\\user"
+    )
+    monkeypatch.setattr(privileged_helpers, "get_evidence_dir", lambda: tmp_path)
     groups = privileged_helpers.get_privileged_group_members("dc", "user", "pw")
-    assert groups["Domain Admins"] == ["ALICE", "SQL Service"]
-    assert groups["Exchange Windows Permissions"] == []
+    assert groups == {
+        "Domain Admins": ["ALICE", "SQL Service", "primary"],
+        "DNSAdmins": ["ALICE"], "Exchange Windows Permissions": [],
+    }
+    assert connections[-1].closed and len(connections[-1].searches) == 3
     assert privileged_helpers.get_account_privileged_groups(
         "dc", "user", "pw", ["alice", "SQL Service", "ordinary"]
     ) == {"alice": ["Domain Admins", "DNSAdmins"], "sql service": ["Domain Admins"]}
 
-    monkeypatch.setattr(
-        privileged_helpers, "run_check",
-        lambda _name, command: prefix + "[+] example\\user:********\n" + prefix
-        + f"[-] Group '{command[-1]}' has no members",
-    )
-    assert all(not members for members in
-               privileged_helpers.get_privileged_group_members("dc", "user", "pw").values())
+
+def test_privileged_group_ranges_are_completed(monkeypatch, tmp_path):
+    monkeypatch.setattr(privileged_helpers, "require_session", lambda: {"domain": "example.test"})
+    monkeypatch.setattr(privileged_helpers, "PRIVILEGED_GROUPS", ("Domain Admins",))
+    first = b"CN=alice,DC=example,DC=test"
+    second = b"CN=bob,DC=example,DC=test"
+
+    class Connection:
+        def login(self, **kwargs):
+            pass
+
+        def search(self, **kwargs):
+            if kwargs["scope"] == 0:
+                assert kwargs["attributes"] == ["member;range=1-*"]
+                return [_ldap_entry("CN=Domain Admins,DC=example,DC=test", {
+                    "member;range=1-*": [second],
+                })]
+            if "(objectClass=group)" in kwargs["searchFilter"]:
+                return [_group_entry("Domain Admins", 512, {"member;range=0-0": [first]})]
+            return [_member_entry("alice"), _member_entry("bob")]
+
+        def close(self):
+            pass
 
     monkeypatch.setattr(
-        privileged_helpers, "run_check",
-        lambda *_args: prefix + "[+] example\\user:********\n" + prefix
-        + "[-] LDAP search failed",
+        privileged_helpers, "LDAPConnection", lambda *_args, **_kwargs: Connection()
     )
-    with pytest.raises(CheckExecutionError, match="NetExec reported an error"):
+    monkeypatch.setattr(
+        privileged_helpers, "verify_ldap_identity", lambda *_args: "u:EXAMPLE\\user"
+    )
+    monkeypatch.setattr(privileged_helpers, "get_evidence_dir", lambda: tmp_path)
+    assert privileged_helpers.get_privileged_group_members("dc", "user", "pw") == {
+        "Domain Admins": ["alice", "bob"],
+    }
+
+
+def test_privileged_group_search_failure_is_incomplete_and_redacted(monkeypatch, tmp_path):
+    monkeypatch.setattr(privileged_helpers, "require_session", lambda: {"domain": "example.test"})
+
+    class Connection:
+        def login(self, **kwargs):
+            pass
+
+        def search(self, **kwargs):
+            raise LDAPSearchError(error=4, errorString="size limit: fake-secret")
+
+        def close(self):
+            self.closed = True
+
+    connection = Connection()
+    monkeypatch.setattr(privileged_helpers, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(
+        privileged_helpers, "verify_ldap_identity", lambda *_args: "u:EXAMPLE\\user"
+    )
+    monkeypatch.setattr(privileged_helpers, "get_evidence_dir", lambda: tmp_path)
+    with pytest.raises(CheckExecutionError) as error:
+        privileged_helpers.get_privileged_group_members("dc", "user", "fake-secret")
+    assert "fake-secret" not in str(error.value)
+    assert "fake-secret" not in (tmp_path / "privileged-groups.txt").read_text(encoding="utf-8")
+    assert connection.closed
+
+
+@pytest.mark.parametrize("failure", ["identity", "range", "unexpected", "duplicate"])
+def test_privileged_groups_reject_unverifiable_results(monkeypatch, tmp_path, failure):
+    monkeypatch.setattr(privileged_helpers, "require_session", lambda: {"domain": "example.test"})
+    monkeypatch.setattr(privileged_helpers, "PRIVILEGED_GROUPS", ("Domain Admins",))
+
+    class Connection:
+        closed = False
+
+        def login(self, **kwargs):
+            pass
+
+        def search(self, **kwargs):
+            if failure == "unexpected":
+                return [object()]
+            if failure == "duplicate":
+                group = _group_entry("Domain Admins", 512, {})
+                return [group, group]
+            return [_group_entry("Domain Admins", 512, {
+                "member;range=1-2": [b"CN=alice,DC=example,DC=test"],
+            })]
+
+        def close(self):
+            self.closed = True
+
+    def verify(*_args):
+        if failure == "identity":
+            raise ValueError("LDAP did not confirm the requested authenticated identity.")
+        return "u:EXAMPLE\\user"
+
+    connection = Connection()
+    monkeypatch.setattr(privileged_helpers, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(privileged_helpers, "verify_ldap_identity", verify)
+    monkeypatch.setattr(privileged_helpers, "get_evidence_dir", lambda: tmp_path)
+    with pytest.raises(CheckExecutionError):
         privileged_helpers.get_privileged_group_members("dc", "user", "pw")
+    assert connection.closed
+
+
+def test_privileged_groups_escape_filters_and_preserve_unresolved_dns(monkeypatch, tmp_path):
+    monkeypatch.setattr(privileged_helpers, "require_session", lambda: {"domain": "example.test"})
+    group = "Admin (Tier*)"
+    monkeypatch.setattr(privileged_helpers, "PRIVILEGED_GROUPS", (group, "Empty"))
+    member_dn = r"CN=Unknown\*User,DC=example,DC=test"
+
+    class Connection:
+        def login(self, **kwargs):
+            pass
+
+        def search(self, **kwargs):
+            query = kwargs["searchFilter"]
+            if "(objectClass=group)" in query:
+                assert r"(cn=Admin \28Tier\2a\29)" in query
+                return [
+                    _group_entry(group, 512, {"member": [member_dn.encode()]}),
+                    _group_entry("Empty", 513, {}),
+                ]
+            if "(memberOf=" in query:
+                assert r"(memberOf=CN=Admin \28Tier\2a\29,DC=example,DC=test)" in query
+                return []
+            assert r"(distinguishedName=CN=Unknown\5c\2aUser,DC=example,DC=test)" in query
+            return []
+
+        def close(self):
+            pass
 
     monkeypatch.setattr(
-        privileged_helpers, "run_check", lambda *_args: prefix + "[+] example\\user:********"
+        privileged_helpers, "LDAPConnection", lambda *_args, **_kwargs: Connection()
     )
-    with pytest.raises(CheckExecutionError, match="Could not determine group membership"):
-        privileged_helpers.get_privileged_group_members("dc", "user", "pw")
+    monkeypatch.setattr(
+        privileged_helpers, "verify_ldap_identity", lambda *_args: "u:EXAMPLE\\user"
+    )
+    monkeypatch.setattr(privileged_helpers, "get_evidence_dir", lambda: tmp_path)
+    assert privileged_helpers.get_privileged_group_members("dc", "user", "pw") == {
+        group: [member_dn], "Empty": [],
+    }
 
 
 @pytest.mark.parametrize("kind", ["asreproast", "kerberoast"])
