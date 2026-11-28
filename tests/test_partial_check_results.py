@@ -342,7 +342,7 @@ def test_password_checks_preserve_findings_and_show_memberships(
     monkeypatch.setattr(policy, "print_section", lambda *_args: None)
     monkeypatch.setattr(policy, "progress", no_progress)
     monkeypatch.setattr(policy, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user",
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
     })
     finding = Finding(finding_id, "Password", "Comment", "Fix")
     monkeypatch.setattr(policy, check_name, lambda *_args: (
@@ -380,7 +380,9 @@ def test_password_checks_skip_membership_lookup_without_accounts(monkeypatch, ch
     monkeypatch.setattr(policy, "console", Console(file=output, width=160))
     monkeypatch.setattr(policy, "print_section", lambda *_args: None)
     monkeypatch.setattr(policy, "progress", no_progress)
-    monkeypatch.setattr(policy, "require_session", lambda: {"dc_ip": "dc", "standard_user": "user"})
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
+    })
     monkeypatch.setattr(policy, check_name, lambda *_args: ({"accounts": []}, []))
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
 

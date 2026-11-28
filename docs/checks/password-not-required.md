@@ -10,14 +10,15 @@ ad-kit check password-not-required
 !!! info "Prerequisite"
     Requires a valid Standard User account (authenticated).
 
-## Commands run
+## Probes and evidence
 
-ad-kit runs NetExec directly:
+AD-KIT uses Impacket to authenticate and search for the `PASSWD_NOTREQD`
+flag. It records the LDAP filter and returned account names as evidence without
+recording the password. If the authenticated identity or search cannot be
+confirmed, the check is reported as incomplete.
 
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> --password-not-required
-nxc ldap <dc_ip> -u <username> -p <password> --groups <privileged_group>
-```
+When affected accounts are found, AD-KIT still uses NetExec to check their
+direct membership in monitored privileged groups.
 
 ## What it checks
 
@@ -52,7 +53,8 @@ the setting is still required.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check (`--password-not-required`).
+- [Impacket](https://github.com/fortra/impacket): used for the account search.
+- [NetExec](https://github.com/Pennyw0rth/NetExec): used for privileged-group lookups.
 
 ## References
 

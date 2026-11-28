@@ -10,24 +10,23 @@ ad-kit check password-never-expires
 !!! info "Prerequisite"
     Requires a valid Standard User account (authenticated).
 
-## Commands run
+## Probes and evidence
 
-ad-kit runs NetExec's
-[password-never-expires](https://www.netexec.wiki/ldap-protocol/password-never-expires)
-flag:
+AD-KIT uses Impacket to authenticate and search for the `DONT_EXPIRE_PASSWD`
+flag. It records the LDAP filter and returned account names as evidence without
+recording the password. If the authenticated identity or search cannot be
+confirmed, the check is reported as incomplete.
 
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> --password-never-expires
-nxc ldap <dc_ip> -u <username> -p <password> --groups <privileged_group>
-```
+When affected accounts are found, AD-KIT still uses NetExec to check their
+direct membership in monitored privileged groups.
 
 ## What it checks
 
 ad-kit lists accounts with the `DONT_EXPIRE_PASSWD` flag set and reports enabled
 user accounts. Machine accounts (names ending in `$`) are excluded because their
-secrets rotate independently of this flag. NetExec's current table filters out
-disabled accounts. Unrecognized or failed output is reported as incomplete rather
-than as an empty result.
+secrets rotate independently of this flag. Disabled accounts are excluded.
+Failed or incomplete searches are reported as incomplete rather than as an
+empty result.
 When accounts are found, ad-kit queries each monitored privileged group and
 shows direct memberships in an additional column and the finding evidence.
 Nested membership is not established by these queries. Failed membership
@@ -57,7 +56,8 @@ justified.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check (`--password-never-expires`).
+- [Impacket](https://github.com/fortra/impacket): used for the account search.
+- [NetExec](https://github.com/Pennyw0rth/NetExec): used for privileged-group lookups.
 
 ## References
 

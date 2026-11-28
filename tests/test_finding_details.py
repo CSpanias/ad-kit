@@ -150,15 +150,13 @@ def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, co
 def test_password_account_commentary_uses_actual_count(
     monkeypatch, module, count, noun, count_word
 ):
-    output = "\n".join(
-        f"LDAP dc 389 DC User: user{i} Status: enabled" for i in range(count)
-    )
-    monkeypatch.setattr(module, "run_check", lambda *_args: output)
+    accounts = [f"user{i}" for i in range(count)]
+    monkeypatch.setattr(module, "query_password_flag_accounts", lambda *_args: accounts)
     check = (
         module.password_not_required_check
         if module is password_not_required else module.password_never_expires_check
     )
-    _, findings = check("dc", "user", "password")
+    _, findings = check("dc", "user", "password", "example.test")
     assert f"identified {count_word} {noun} with the" in findings[0].commentary
 
 

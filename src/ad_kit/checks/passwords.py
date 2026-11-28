@@ -5,10 +5,23 @@ Password-related assessment checks.
 import re
 from dataclasses import dataclass, field
 
+from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
+from impacket.ldap.ldapasn1 import (
+    ExtendedRequest,
+    ExtendedResponse,
+    SearchResultEntry,
+    SimplePagedResultsControl,
+)
+from OpenSSL import SSL
+from pyasn1.error import PyAsn1Error
+
 from ad_kit.core.checks import (
     ANSI_ESCAPE_PATTERN,
     PASSWORD_POLICY_BASELINE,
+    CheckEvidence,
+    append_captured_evidence,
     duration_to_minutes,
+    get_evidence_dir,
     run_check,
 )
 from ad_kit.core.exceptions import CheckExecutionError
@@ -16,6 +29,104 @@ from ad_kit.core.exceptions import CheckExecutionError
 UNKNOWN = "[yellow]⚠ Unknown[/yellow]"
 MANUAL_UNLOCK = "Until manually unlocked"
 MANUAL_UNLOCK_LDAP = "-9223372036854775808"
+
+
+def query_password_flag_accounts(
+    name: str, dc_ip: str, domain: str, username: str, password: str, flag: int
+) -> list[str]:
+    """Query enabled accounts with a password-related userAccountControl flag."""
+    domain = domain.rstrip(".")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", domain):
+        raise CheckExecutionError(name, [], stderr="Invalid domain in session metadata.")
+    base_dn = ",".join(f"DC={label}" for label in domain.split("."))
+    ldap_filter = f"(userAccountControl:1.2.840.113556.1.4.803:={flag})"
+    if flag == 65536:
+        ldap_filter = (
+            f"(&{ldap_filter}(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
+        )
+    evidence = [
+        f"Target: {dc_ip}",
+        f"Search base: {base_dn}",
+        "Bind: authenticated NTLM/SASL; password not recorded",
+        f"Filter: {ldap_filter}",
+        "Attributes: sAMAccountName, userAccountControl",
+    ]
+    connection = None
+    try:
+        connection = LDAPConnection(f"ldap://{domain}", baseDN=base_dn, dstIp=dc_ip)
+        connection.login(user=username, password=password, domain=domain)
+
+        request = ExtendedRequest()
+        request["requestName"] = "1.3.6.1.4.1.4203.1.11.3"
+        responses = connection.sendReceive(request)
+        if len(responses) != 1:
+            raise ValueError("LDAP identity verification returned an unexpected response.")
+        response = responses[0]["protocolOp"].getComponent()
+        if not isinstance(response, ExtendedResponse) or int(response["resultCode"]) != 0:
+            raise ValueError("LDAP identity verification failed.")
+        if not response["responseValue"].hasValue():
+            raise ValueError("LDAP did not confirm the authenticated identity.")
+        identity = response["responseValue"].asOctets().decode("utf-8")
+        requested = username.rsplit("\\", 1)[-1].split("@", 1)[0].casefold()
+        actual = identity[2:].rsplit("\\", 1)[-1].split("@", 1)[0].casefold()
+        if not identity.startswith("u:") or not requested or actual != requested:
+            raise ValueError("LDAP did not confirm the requested authenticated identity.")
+        evidence.append(f"Bind response: authenticated as {ascii(identity)}")
+
+        rows = connection.search(
+            searchFilter=ldap_filter,
+            attributes=["sAMAccountName", "userAccountControl"],
+            sizeLimit=0,
+            searchControls=[SimplePagedResultsControl(criticality=True, size=1000)],
+        )
+        accounts: set[str] = set()
+        for row in rows:
+            if not isinstance(row, SearchResultEntry):
+                raise ValueError("LDAP returned a referral or unexpected search response.")
+            attributes: dict[str, list[str]] = {}
+            for attribute in row["attributes"]:
+                attribute_name = str(attribute["type"]).casefold()
+                if attribute_name not in {"samaccountname", "useraccountcontrol"}:
+                    continue
+                if attribute_name in attributes:
+                    raise ValueError("LDAP returned a duplicate account attribute.")
+                attributes[attribute_name] = [
+                    value.asOctets().decode("utf-8") for value in attribute["vals"]
+                ]
+            names = attributes.get("samaccountname", [])
+            flags = attributes.get("useraccountcontrol", [])
+            if len(names) != 1 or not names[0] or len(flags) != 1:
+                raise ValueError("LDAP returned an account without a unique name and flags.")
+            account_flags = int(flags[0])
+            if not 0 <= account_flags <= 0xFFFFFFFF or not account_flags & flag:
+                raise ValueError("LDAP returned an account without the requested flag.")
+            if not account_flags & 2 and not names[0].endswith("$"):
+                accounts.add(names[0])
+        result = sorted(accounts)
+        evidence.extend([
+            f"Search response: success; {len(result)} enabled user accounts returned",
+            "Accounts:",
+            *(f"  {ascii(account)}" for account in result),
+        ])
+    except (LDAPSessionError, OSError, SSL.Error, EOFError, PyAsn1Error, ValueError) as exc:
+        error = str(exc).replace(password, "[REDACTED]") if password else str(exc)
+        evidence.append(f"Error: {type(exc).__name__}: {error}")
+        output = "\n".join(evidence)
+        if password:
+            output = output.replace(password, "[REDACTED]")
+        (get_evidence_dir() / f"{name}.txt").write_text(output + "\n", encoding="utf-8")
+        append_captured_evidence([CheckEvidence(name, [], output, "")])
+        raise CheckExecutionError(name, [], stderr=error) from None
+    finally:
+        if connection is not None:
+            connection.close()
+
+    output = "\n".join(evidence)
+    if password:
+        output = output.replace(password, "[REDACTED]")
+    (get_evidence_dir() / f"{name}.txt").write_text(output + "\n", encoding="utf-8")
+    append_captured_evidence([CheckEvidence(name, [], output, "")])
+    return result
 
 
 @dataclass

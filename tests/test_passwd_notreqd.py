@@ -1,116 +1,220 @@
-from ad_kit.checks import password_not_required
+import pytest
+from impacket.ldap.ldap import LDAPSearchError, LDAPSessionError
+from impacket.ldap.ldapasn1 import ExtendedResponse, LDAPMessage, SearchResultEntry
+
+from ad_kit.checks import password_never_expires, password_not_required, passwords
+from ad_kit.core.checks import capture_check_evidence
+from ad_kit.core.exceptions import CheckExecutionError
 
 
-def test_passwd_notreqd_check_returns_enabled_accounts_and_finding(monkeypatch):
-    output = """LDAP 192.168.239.130 389 MOLLYSEC-DC01 User: GAVIN_HEAD Status: enabled
-LDAP 192.168.239.130 389 MOLLYSEC-DC01 User: JEREMIAH_HARDIN Status: enabled
-LDAP 192.168.239.130 389 MOLLYSEC-DC01 User: MAY_HARVEY Status: enabled
-LDAP 192.168.239.130 389 MOLLYSEC-DC01 User: Guest Status: disabled
-"""
-    loaded_findings = []
+def entry(name, flags):
+    row = SearchResultEntry()
+    row["objectName"] = f"CN={name},DC=example,DC=test"
+    for index, (key, value) in enumerate((
+        ("sAMAccountName", name),
+        ("userAccountControl", str(flags)),
+    )):
+        attribute = row["attributes"].getComponentType().clone()
+        attribute["type"] = key
+        attribute["vals"].setComponentByPosition(0, value.encode())
+        row["attributes"].setComponentByPosition(index, attribute)
+    return row
 
-    def fake_run_check(name, command):
-        assert name == "password-not-required"
-        assert command == [
-            "nxc",
-            "ldap",
-            "192.168.239.130",
-            "-u",
-            "poppy",
-            "-p",
-            "password",
-            "--password-not-required",
-        ]
-        return output
 
-    def fake_load_finding(category, finding_id):
-        assert category == "password_policy"
-        assert finding_id == "PASS-002"
-        loaded_findings.append(finding_id)
-        return password_not_required.Finding(
-            id=finding_id,
-            title=finding_id,
-            commentary="",
-            remediation="",
-        )
+def identity_response(identity):
+    response = ExtendedResponse()
+    response["resultCode"] = 0
+    response["matchedDN"] = ""
+    response["diagnosticMessage"] = ""
+    if identity is not None:
+        response["responseValue"] = identity.encode()
+    message = LDAPMessage()
+    message["messageID"] = 1
+    message["protocolOp"].setComponentByType(response.getTagSet(), response)
+    return [message]
 
-    monkeypatch.setattr(password_not_required, "run_check", fake_run_check)
-    monkeypatch.setattr(password_not_required, "load_finding", fake_load_finding)
 
-    results, findings = password_not_required.password_not_required_check(
-        "192.168.239.130",
-        "poppy",
-        "password",
-    )
+class Connection:
+    def __init__(self, rows=(), identity="u:EXAMPLE\\user", error=None):
+        self.rows = rows
+        self.identity = identity
+        self.error = error
+        self.closed = False
 
-    assert results == {
-        "accounts": ["GAVIN_HEAD", "JEREMIAH_HARDIN", "MAY_HARVEY"],
-        "account_count": 3,
+    def login(self, **kwargs):
+        self.login_args = kwargs
+
+    def sendReceive(self, request):
+        assert str(request["requestName"]) == "1.3.6.1.4.1.4203.1.11.3"
+        return identity_response(self.identity)
+
+    def search(self, **kwargs):
+        self.search_args = kwargs
+        if self.error:
+            raise self.error
+        return self.rows
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize(("check", "flag", "name", "finding"), [
+    (password_not_required.password_not_required_check, 32, "password-not-required", "PASS-002"),
+    (
+        password_never_expires.password_never_expires_check,
+        65536,
+        "password-never-expires",
+        "PASS-003",
+    ),
+])
+def test_direct_password_queries_preserve_findings_and_evidence(
+    monkeypatch, tmp_path, check, flag, name, finding
+):
+    connection = Connection(rows=[
+        entry("zoe", flag | 512), entry("alice", flag | 512),
+        entry("disabled", flag | 514), entry("COMPUTER$", flag | 512),
+    ])
+    opened = []
+
+    def connect(url, **kwargs):
+        opened.append((url, kwargs))
+        return connection
+
+    monkeypatch.setattr(passwords, "LDAPConnection", connect)
+    monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
+    with capture_check_evidence() as captured:
+        result, findings = check("192.0.2.1", "user", "fake-secret", "example.test")
+
+    assert result == {"accounts": ["alice", "zoe"], "account_count": 2}
+    assert [item.id for item in findings] == [finding]
+    assert opened == [("ldap://example.test", {
+        "baseDN": "DC=example,DC=test", "dstIp": "192.0.2.1",
+    })]
+    assert connection.login_args == {
+        "user": "user", "password": "fake-secret", "domain": "example.test",
     }
-    assert [finding.id for finding in findings] == ["PASS-002"]
-    assert findings[0].evidence[0].startswith("A total of three enabled user accounts have")
-    assert loaded_findings == ["PASS-002"]
+    search = connection.search_args
+    assert f"1.2.840.113556.1.4.803:={flag}" in search["searchFilter"]
+    assert ("(!(userAccountControl:1.2.840.113556.1.4.803:=2))" in search["searchFilter"]) == (
+        flag == 65536
+    )
+    assert search["attributes"] == ["sAMAccountName", "userAccountControl"]
+    assert len(search["searchControls"]) == 1
+    assert connection.closed
+    output = (tmp_path / f"{name}.txt").read_text(encoding="utf-8")
+    assert "'alice'" in output and "'zoe'" in output
+    assert "disabled" not in output and "COMPUTER$" not in output
+    assert "fake-secret" not in output
+    assert len(captured) == 1 and captured[0].command == []
 
 
-def test_passwd_notreqd_check_ignores_disabled_accounts(monkeypatch):
-    monkeypatch.setattr(
-        password_not_required,
-        "run_check",
-        lambda *_args: "LDAP 192.168.239.130 389 MOLLYSEC-DC01 "
-        "User: Guest Status: disabled\n",
+@pytest.mark.parametrize("flag", [32, 65536])
+def test_empty_authenticated_search_is_a_valid_result(monkeypatch, tmp_path, flag):
+    connection = Connection()
+    monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
+    assert passwords.query_password_flag_accounts(
+        "flag", "dc", "example.test", "user", "password", flag
+    ) == []
+    assert connection.closed
+    assert "0 enabled user accounts returned" in (tmp_path / "flag.txt").read_text(
+        encoding="utf-8"
     )
 
-    def unexpected_finding(*_args):
-        raise AssertionError("disabled accounts must not create a finding")
 
-    monkeypatch.setattr(
-        password_not_required,
-        "load_finding",
-        unexpected_finding,
-    )
-
-    results, findings = password_not_required.password_not_required_check(
-        "192.168.239.130",
-        "poppy",
-        "password",
-    )
-
-    assert results == {"accounts": [], "account_count": 0}
-    assert findings == []
-
-
-def test_passwd_notreqd_check_ignores_machine_accounts(monkeypatch):
-    output = """LDAP 192.168.239.130 389 MOLLYSEC-DC01 User: KERBEROS.MICROSOFTONLINE.COM$ Status: enabled
-LDAP 192.168.239.130 389 MOLLYSEC-DC01 User: GAVIN_HEAD Status: enabled
-"""
-
-    monkeypatch.setattr(
-        password_not_required,
-        "run_check",
-        lambda *_args: output,
-    )
-
-    def fake_load_finding(category, finding_id):
-        return password_not_required.Finding(
-            id=finding_id,
-            title=finding_id,
-            commentary="",
-            remediation="",
+@pytest.mark.parametrize("identity", [None, "", "u:EXAMPLE\\Guest", "dn:CN=user"])
+def test_unverified_or_wrong_identity_is_incomplete(monkeypatch, tmp_path, identity):
+    connection = Connection(identity=identity)
+    monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
+    with pytest.raises(CheckExecutionError, match="identity"):
+        passwords.query_password_flag_accounts(
+            "flag", "dc", "example.test", "user", "password", 32
         )
+    assert not hasattr(connection, "search_args")
+    assert connection.closed
+    assert "Error:" in (tmp_path / "flag.txt").read_text(encoding="utf-8")
 
-    monkeypatch.setattr(password_not_required, "load_finding", fake_load_finding)
 
-    results, findings = password_not_required.password_not_required_check(
-        "192.168.239.130",
-        "poppy",
-        "password",
+def test_search_failure_is_not_an_empty_result_and_redacts_password(monkeypatch, tmp_path):
+    connection = Connection(error=LDAPSearchError(
+        errorString="failed with fake-secret", answers=[entry("partial", 32)]
+    ))
+    monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
+    with pytest.raises(CheckExecutionError) as error, capture_check_evidence() as captured:
+        passwords.query_password_flag_accounts(
+            "flag", "dc", "example.test", "user", "fake-secret", 32
+        )
+    assert "fake-secret" not in str(error.value)
+    assert "[REDACTED]" in str(error.value)
+    assert "fake-secret" not in captured[0].stdout
+    assert "partial" not in captured[0].stdout
+    assert connection.closed
+
+
+@pytest.mark.parametrize("row", [
+    entry("", 32), entry("alice", 0), entry("alice", 65536), entry("alice", -1),
+    entry("alice", 0x100000020),
+])
+def test_inconsistent_ldap_results_are_not_silently_discarded(monkeypatch, tmp_path, row):
+    connection = Connection(rows=[row])
+    monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
+    with pytest.raises(CheckExecutionError):
+        passwords.query_password_flag_accounts(
+            "flag", "dc", "example.test", "user", "password", 32
+        )
+    assert connection.closed
+
+
+def test_referral_is_not_silently_discarded(monkeypatch, tmp_path):
+    connection = Connection(rows=[object()])
+    monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
+    with pytest.raises(CheckExecutionError, match="referral"):
+        passwords.query_password_flag_accounts(
+            "flag", "dc", "example.test", "user", "password", 32
+        )
+    assert connection.closed
+
+
+def test_duplicate_ldap_attribute_is_incomplete(monkeypatch, tmp_path):
+    row = entry("alice", 32)
+    row["attributes"].setComponentByPosition(2, row["attributes"][0])
+    connection = Connection(rows=[row])
+    monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
+    with pytest.raises(CheckExecutionError, match="duplicate"):
+        passwords.query_password_flag_accounts(
+            "flag", "dc", "example.test", "user", "password", 32
+        )
+    assert connection.closed
+
+
+def test_missing_ldap_attribute_is_incomplete(monkeypatch, tmp_path):
+    row = SearchResultEntry()
+    row["objectName"] = "CN=alice,DC=example,DC=test"
+    row["attributes"].clear()
+    connection = Connection(rows=[row])
+    monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
+    with pytest.raises(CheckExecutionError, match="unique name and flags"):
+        passwords.query_password_flag_accounts(
+            "flag", "dc", "example.test", "user", "password", 32
+        )
+    assert connection.closed
+
+
+def test_ldap_bind_failure_is_recorded_and_closes(monkeypatch, tmp_path):
+    connection = Connection()
+    connection.login = lambda **_kwargs: (_ for _ in ()).throw(
+        LDAPSessionError(errorString="invalidCredentials")
     )
-
-    assert results == {
-        "accounts": ["GAVIN_HEAD"],
-        "account_count": 1,
-    }
-    assert [finding.id for finding in findings] == ["PASS-002"]
-    assert findings[0].evidence[0].startswith(
-        "A total of one enabled user account has the PASSWD_NOTREQD flag set"
-    )
+    monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
+    with pytest.raises(CheckExecutionError, match="invalidCredentials"):
+        passwords.query_password_flag_accounts(
+            "flag", "dc", "example.test", "user", "password", 32
+        )
+    assert connection.closed

@@ -585,6 +585,7 @@ def run_password_not_required_checks(
             session_data["dc_ip"],
             session_data["standard_user"],
             std_pass,
+            session_data["domain"],
         )
 
     groups = _password_account_groups(
@@ -617,6 +618,7 @@ def run_password_never_expires_checks(
             session_data["dc_ip"],
             session_data["standard_user"],
             std_pass,
+            session_data["domain"],
         )
 
     groups = _password_account_groups(
