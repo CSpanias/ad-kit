@@ -7,6 +7,7 @@ from impacket.ldap.ldapasn1 import SearchResultEntry
 from ad_kit.checks import ldap
 from ad_kit.core import util
 from ad_kit.core.checks import CheckEvidence, capture_check_evidence, format_check_evidence
+from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.reporting.html import render_html
 from ad_kit.reporting.markdown import format_finding_sections, format_paragraphs
 
@@ -44,6 +45,93 @@ class Connection:
 
     def close(self):
         self.closed = True
+
+
+def _sid_entry(dn, sid):
+    row = SearchResultEntry()
+    row["objectName"] = dn
+    attribute = row["attributes"].getComponentType().clone()
+    attribute["type"] = "objectSid"
+    attribute["vals"].setComponentByPosition(0, ldap._sid_bytes(sid))
+    row["attributes"].setComponentByPosition(0, attribute)
+    return row
+
+
+def test_sid_filters_encode_binary_assertions_without_utf8_corruption():
+    sid = "S-1-5-21-255-512-4294967295-500"
+    connection = ldap._SIDLDAPConnection.__new__(ldap._SIDLDAPConnection)
+    parsed = connection._parseFilter(f"(|(objectSid={sid})(objectSid=S-1-5-32-544))")
+    values = [child["equalityMatch"]["assertionValue"].asOctets() for child in parsed["or"]]
+    assert values[0] == bytes.fromhex("010500000000000515000000ff00000000020000fffffffff4010000")
+    assert values[1] == bytes.fromhex("01020000000000052000000020020000")
+    assert ldap._sid_text(values[0]) == sid
+
+
+def test_domain_and_trustee_sid_queries_validate_results(monkeypatch):
+    domain = "S-1-5-21-4294967295-128-256"
+    first, second = f"{domain}-500", f"{domain}-501"
+    responses = iter([
+        [_sid_entry("DC=example,DC=test", domain)],
+        [_sid_entry("CN=Administrator,DC=example,DC=test", first)],
+    ])
+    calls = []
+
+    def search(*args, **kwargs):
+        calls.append((args, kwargs))
+        return next(responses), "dc"
+
+    monkeypatch.setattr(ldap, "authenticated_ldap_search", search)
+    assert ldap.domain_sid("domain", "dc", "example.test", "user", "pw") == domain
+    result = ldap.sid_entries(
+        "status", "dc", "example.test", "user", "pw", [first, second], ["userAccountControl"]
+    )
+    assert list(result) == [first]
+    assert calls[0][0][5] == "(distinguishedName=DC=example,DC=test)"
+    assert calls[1][1] == {"binary_sid_filter": True}
+    assert f"(objectSid={first})" in calls[1][0][5]
+
+
+@pytest.mark.parametrize(("dn", "sid"), [
+    ("DC=other,DC=test", "S-1-5-21-1-2-3"),
+    ("DC=example,DC=test", "S-1-5-32-544"),
+])
+def test_domain_sid_rejects_wrong_domain_or_non_domain_sid(monkeypatch, dn, sid):
+    row = _sid_entry(dn, sid)
+    monkeypatch.setattr(ldap, "authenticated_ldap_search", lambda *_args, **_kwargs: ([row], "dc"))
+    with pytest.raises(CheckExecutionError):
+        ldap.domain_sid("domain", "dc", "example.test", "user", "pw")
+
+
+@pytest.mark.parametrize("kind", ["unexpected", "duplicate", "malformed"])
+def test_sid_search_rejects_unverifiable_results(monkeypatch, kind):
+    requested = "S-1-5-21-1-2-3-500"
+    row = _sid_entry("CN=user,DC=example,DC=test", requested)
+    if kind == "unexpected":
+        rows = [_sid_entry("CN=user,DC=example,DC=test", "S-1-5-21-1-2-3-501")]
+    elif kind == "duplicate":
+        rows = [row, row]
+    else:
+        row["attributes"][0]["vals"].setComponentByPosition(0, b"\x01\x05")
+        rows = [row]
+    monkeypatch.setattr(ldap, "authenticated_ldap_search", lambda *_args, **_kwargs: (rows, "dc"))
+    with pytest.raises(CheckExecutionError):
+        ldap.sid_entries("status", "dc", "example.test", "user", "pw", [requested], [])
+
+
+def test_sid_lookup_uses_authenticated_paged_search_and_redacts_errors(monkeypatch, tmp_path):
+    connection = Connection(search_error=LDAPSearchError(errorString="failed secret-password"))
+    monkeypatch.setattr(ldap, "_SIDLDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(ldap, "verify_ldap_identity", lambda *_args: "u:EXAMPLE\\user")
+    monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
+    with pytest.raises(CheckExecutionError) as error:
+        ldap.sid_entries(
+            "status", "dc", "example.test", "user", "secret-password",
+            ["S-1-5-21-255-512-65535-500"], ["userAccountControl"],
+        )
+    assert connection.closed
+    assert len(connection.search_args["searchControls"]) == 2
+    assert "secret-password" not in str(error.value)
+    assert "secret-password" not in (tmp_path / "status.txt").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(("first", "second", "expected"), [

@@ -159,7 +159,7 @@ def test_user_collection_is_saved_before_computer_failure(monkeypatch):
 def test_privileged_check_does_not_read_stale_users(monkeypatch, tmp_path):
     (tmp_path / "domain-users-filtered.txt").write_text("stale\n" * 10)
     monkeypatch.setattr(privileged_excessive, "require_session", lambda: {
-        "domain_users_exported": False, "domain_users_filtered_count": 10,
+        "domain": "example.test", "domain_users_exported": False, "domain_users_filtered_count": 10,
     })
     monkeypatch.setattr(
         privileged_excessive, "get_privileged_group_members",
@@ -167,16 +167,21 @@ def test_privileged_check_does_not_read_stale_users(monkeypatch, tmp_path):
     )
     commands = []
 
-    def run(name, _command, **_kwargs):
+    def search(name, *_args, **_kwargs):
         commands.append(name)
         if name == "privileged-enabled-users":
-            return (
-                "LDAP dc 389 DC [+] Response for object: CN=fresh,DC=example\n"
-                "LDAP dc 389 DC sAMAccountName       fresh\n"
-            )
+            from impacket.ldap.ldapasn1 import SearchResultEntry
+
+            entry = SearchResultEntry()
+            entry["objectName"] = "CN=fresh,DC=example"
+            attribute = entry["attributes"].getComponentType().clone()
+            attribute["type"] = "sAMAccountName"
+            attribute["vals"].setComponentByPosition(0, b"fresh")
+            entry["attributes"].setComponentByPosition(0, attribute)
+            return [entry], "dc"
         pytest.fail(f"Unexpected command: {name}")
 
-    monkeypatch.setattr(privileged_excessive, "run_check", run)
+    monkeypatch.setattr(privileged_excessive, "authenticated_ldap_search", search)
     result, _ = privileged_excessive.privileged_excessive_check("dc", "user", "secret")
     assert result["enabled_users"] == 1
     assert commands == ["privileged-enabled-users"]

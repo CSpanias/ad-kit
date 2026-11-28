@@ -6,25 +6,26 @@ from ad_kit.core.exceptions import CheckExecutionError
 DOMAIN_SID = "S-1-5-21-1-2-3"
 
 
+def _account(name, uac):
+    return {
+        "samaccountname": [name.encode()],
+        "useraccountcontrol": [str(uac).encode()],
+    }
+
+
 @pytest.mark.parametrize("admin_name", ["Admin", "Renamed Admin"])
 def test_builtin_accounts_resolve_renamed_accounts_by_sid(monkeypatch, admin_name):
     calls = []
+    monkeypatch.setattr(builtin_accounts, "domain_sid", lambda *_args: DOMAIN_SID)
 
-    def run(name, command, sensitive_values):
-        calls.append((name, command))
-        assert sensitive_values == ["password"]
-        if name == "builtin-account-domain-sid":
-            return f"Domain SID: {DOMAIN_SID}"
-        if name.startswith("builtin-account-lookup"):
-            return (
-                f"sAMAccountName: {admin_name}"
-                if name.endswith("500") else "sAMAccountName: Guest"
-            )
-        if name.endswith("500"):
-            return f"sAMAccountName: {admin_name}\nEnabled: Yes\nUser SID: {DOMAIN_SID}-500"
-        return f"sAMAccountName: Guest\nEnabled: No\nUser SID: {DOMAIN_SID}-501"
+    def search(name, dc, domain, user, password, sids, attributes):
+        calls.append((name, sids, attributes))
+        return {
+            f"{DOMAIN_SID}-500": _account(admin_name, 512),
+            f"{DOMAIN_SID}-501": _account("Guest", 514),
+        }
 
-    monkeypatch.setattr(builtin_accounts, "run_check", run)
+    monkeypatch.setattr(builtin_accounts, "sid_entries", search)
     accounts, findings = builtin_accounts.builtin_accounts_check(
         "192.0.2.1", "example.test", "user", "password"
     )
@@ -35,108 +36,69 @@ def test_builtin_accounts_resolve_renamed_accounts_by_sid(monkeypatch, admin_nam
     assert "name other than the default `Administrator`" in findings[0].commentary
     assert "well-known relative identifier (RID)" in findings[0].commentary
     assert "with RID 500" in findings[0].evidence[0]
-    assert "relative identifier" not in findings[0].evidence[0]
     assert "Consider disabling" in findings[0].remediation
     assert "renaming" not in findings[0].remediation
-    assert calls[1][1][-3:] == [f"{DOMAIN_SID}-500", "--attr", "sAMAccountName"]
-    assert calls[2][1][-1] == f"USER={admin_name}"
-    assert calls[3][1][-3:] == [f"{DOMAIN_SID}-501", "--attr", "sAMAccountName"]
+    assert calls == [(
+        "builtin-account-status", [f"{DOMAIN_SID}-500", f"{DOMAIN_SID}-501"],
+        ["sAMAccountName", "userAccountControl"],
+    )]
 
 
 @pytest.mark.parametrize("account_name", ["Administrator", "administrator"])
 def test_builtin_administrator_default_name_retains_rename_guidance(monkeypatch, account_name):
-    def run(name, _command, sensitive_values):
-        if name == "builtin-account-domain-sid":
-            return f"Domain SID: {DOMAIN_SID}"
-        if name == "builtin-account-lookup-500":
-            return f"sAMAccountName: {account_name}"
-        if name == "builtin-account-rid-500":
-            return f"sAMAccountName: {account_name}\nEnabled: Yes\nUser SID: {DOMAIN_SID}-500"
-        if name == "builtin-account-lookup-501":
-            return "sAMAccountName: Guest"
-        return f"sAMAccountName: Guest\nEnabled: No\nUser SID: {DOMAIN_SID}-501"
-
-    monkeypatch.setattr(builtin_accounts, "run_check", run)
-    _, findings = builtin_accounts.builtin_accounts_check(
-        "dc", "example.test", "user", "password"
-    )
+    monkeypatch.setattr(builtin_accounts, "domain_sid", lambda *_args: DOMAIN_SID)
+    monkeypatch.setattr(builtin_accounts, "sid_entries", lambda *_args: {
+        f"{DOMAIN_SID}-500": _account(account_name, 512),
+        f"{DOMAIN_SID}-501": _account("Guest", 514),
+    })
+    _, findings = builtin_accounts.builtin_accounts_check("dc", "example.test", "user", "password")
     assert "name other than the default `Administrator`" not in findings[0].commentary
     assert "Consider renaming or disabling" in findings[0].remediation
     assert "relative identifier (RID) 500" in findings[0].evidence[0]
 
 
-@pytest.mark.parametrize("failure", ["lookup", "status"])
-def test_empty_builtin_account_name_is_incomplete(monkeypatch, failure):
-    incomplete = []
-    monkeypatch.setattr(
-        builtin_accounts, "record_incomplete", lambda *args: incomplete.append(args)
-    )
-
-    def run(name, _command, sensitive_values):
-        if name == "builtin-account-domain-sid":
-            return f"Domain SID: {DOMAIN_SID}"
-        if name == "builtin-account-lookup-500":
-            return "sAMAccountName:  " if failure == "lookup" else "sAMAccountName: Admin"
-        if name == "builtin-account-rid-500":
-            return f"sAMAccountName:  \nEnabled: Yes\nUser SID: {DOMAIN_SID}-500"
-        if name == "builtin-account-lookup-501":
-            return "sAMAccountName: Guest"
-        return f"sAMAccountName: Guest\nEnabled: No\nUser SID: {DOMAIN_SID}-501"
-
-    monkeypatch.setattr(builtin_accounts, "run_check", run)
-    accounts, findings = builtin_accounts.builtin_accounts_check(
-        "dc", "example.test", "user", "password"
-    )
-    assert accounts["administrator"]["enabled"] is None
-    assert findings == []
-    assert len(incomplete) == 1
-
-
-@pytest.mark.parametrize("failure", ["lookup", "wrong_sid", "wrong_domain", "missing_status"])
+@pytest.mark.parametrize("failure", ["missing", "empty_name", "missing_status", "invalid_status"])
 def test_failed_builtin_account_does_not_hide_other_account(monkeypatch, failure):
     incomplete = []
     monkeypatch.setattr(
         builtin_accounts, "record_incomplete", lambda *args: incomplete.append(args)
     )
-
-    def run(name, _command, sensitive_values):
-        if name == "builtin-account-domain-sid":
-            return f"Domain SID: {DOMAIN_SID}"
-        if name == "builtin-account-lookup-500":
-            if failure == "lookup":
-                raise CheckExecutionError(name, [], returncode=1)
-            return "sAMAccountName: Administrator"
-        if name == "builtin-account-rid-500":
-            if failure == "missing_status":
-                return "sAMAccountName: Administrator"
-            if failure == "wrong_domain":
-                return "sAMAccountName: Administrator\nEnabled: Yes\nUser SID: S-1-5-21-9-8-7-500"
-            return f"sAMAccountName: Administrator\nEnabled: Yes\nUser SID: {DOMAIN_SID}-1691"
-        if name == "builtin-account-lookup-501":
-            return "sAMAccountName: Guest"
-        return f"sAMAccountName: Guest\nEnabled: Yes\nUser SID: {DOMAIN_SID}-501"
-
-    monkeypatch.setattr(builtin_accounts, "run_check", run)
+    monkeypatch.setattr(builtin_accounts, "domain_sid", lambda *_args: DOMAIN_SID)
+    admin = _account("Administrator", 512)
+    if failure == "empty_name":
+        admin["samaccountname"] = [b""]
+    elif failure == "missing_status":
+        del admin["useraccountcontrol"]
+    elif failure == "invalid_status":
+        admin["useraccountcontrol"] = [b"invalid"]
+    entries = {f"{DOMAIN_SID}-501": _account("Guest", 512)}
+    if failure != "missing":
+        entries[f"{DOMAIN_SID}-500"] = admin
+    monkeypatch.setattr(builtin_accounts, "sid_entries", lambda *_args: entries)
     accounts, findings = builtin_accounts.builtin_accounts_check(
         "dc", "example.test", "user", "password"
     )
     assert accounts["administrator"]["enabled"] is None
     assert accounts["guest"]["enabled"] is True
     assert [finding.id for finding in findings] == ["PRIV-003"]
-    assert "security identifier (SID)" in findings[0].commentary
-    assert "relative identifier (RID) 501" in findings[0].evidence[0]
     assert len(incomplete) == 1 and f"{DOMAIN_SID}-500" in incomplete[0]
 
 
-@pytest.mark.parametrize("output", ["No SID", f"User SID: {DOMAIN_SID}-500"])
-def test_missing_domain_sid_marks_both_accounts_unknown(monkeypatch, output):
+@pytest.mark.parametrize("failure", ["domain", "batch"])
+def test_failed_ldap_search_marks_accounts_unknown(monkeypatch, failure):
     incomplete = []
     monkeypatch.setattr(
         builtin_accounts, "record_incomplete", lambda *args: incomplete.append(args)
     )
-    monkeypatch.setattr(builtin_accounts, "run_check", lambda *_args, **_kwargs: output)
+
+    def fail(*_args):
+        raise CheckExecutionError("lookup", [], stderr="LDAP unavailable")
+
+    monkeypatch.setattr(builtin_accounts, "domain_sid", fail if failure == "domain"
+                        else lambda *_args: DOMAIN_SID)
+    monkeypatch.setattr(builtin_accounts, "sid_entries", fail)
     accounts, findings = builtin_accounts.builtin_accounts_check(
         "dc", "example.test", "user", "password"
     )
     assert all(account["enabled"] is None for account in accounts.values())
-    assert not findings and len(incomplete) == 1
+    assert not findings and len(incomplete) == (1 if failure == "domain" else 2)

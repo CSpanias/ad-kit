@@ -1,4 +1,5 @@
 import pytest
+from impacket.ldap.ldapasn1 import SearchResultEntry
 
 from ad_kit.checks import privileged_excessive
 from ad_kit.core.exceptions import CheckExecutionError
@@ -8,45 +9,44 @@ from ad_kit.reporting.markdown import format_findings
 
 
 def _entry(name, admin_count=None):
-    prefix = "LDAP 192.0.2.1 389 DC01 "
-    lines = [
-        f"{prefix}[+] Response for object: CN={name},DC=example",
-        f"{prefix}sAMAccountName       {name}",
-    ]
+    entry = SearchResultEntry()
+    entry["objectName"] = f"CN={name},DC=example"
+    values = {"sAMAccountName": [name.encode()]}
     if admin_count is not None:
-        lines.append(f"{prefix}adminCount           {admin_count}")
-    return "\n".join(lines)
+        values["adminCount"] = [str(admin_count).encode()]
+    for index, (key, items) in enumerate(values.items()):
+        attribute = entry["attributes"].getComponentType().clone()
+        attribute["type"] = key
+        for value_index, value in enumerate(items):
+            attribute["vals"].setComponentByPosition(value_index, value)
+        entry["attributes"].setComponentByPosition(index, attribute)
+    return entry
 
 
 @pytest.mark.parametrize(("protected", "finding_expected"), [(25, True), (24, False)])
 def test_admin_count_uses_enabled_user_population(monkeypatch, protected, finding_expected):
     monkeypatch.setattr(privileged_excessive, "require_session", lambda: {
-        "excluded_users": ["TEST USER"],
+        "domain": "example.test", "excluded_users": ["TEST USER"],
     })
     monkeypatch.setattr(
         privileged_excessive,
         "get_privileged_group_members",
         lambda *_args: {group: [] for group in PRIVILEGED_GROUPS},
     )
-    output = "\n".join([
+    output = [
         _entry(f"account-{index}", 1 if index < protected else None)
         for index in range(100)
-    ] + [_entry("Test User", 1)])
+    ] + [_entry("Test User", 1)]
     calls = []
 
-    def fake_run_check(name, command, sensitive_values):
+    def fake_search(name, dc, domain, user, password, query, attributes):
         calls.append(name)
-        assert name == "privileged-enabled-users"
-        assert command[-3:] == [
-            "--query",
-            "(&(sAMAccountType=805306368)"
-            "(!(userAccountControl:1.2.840.113556.1.4.803:=2)))",
-            "sAMAccountName adminCount",
-        ]
-        assert sensitive_values == ["password"]
-        return output
+        assert (dc, domain, user, password) == ("dc", "example.test", "user", "password")
+        assert query == privileged_excessive.ENABLED_USER_FILTER
+        assert attributes == ["sAMAccountName", "adminCount"]
+        return output, dc
 
-    monkeypatch.setattr(privileged_excessive, "run_check", fake_run_check)
+    monkeypatch.setattr(privileged_excessive, "authenticated_ldap_search", fake_search)
     results, findings = privileged_excessive.privileged_excessive_check("dc", "user", "password")
 
     assert calls == ["privileged-enabled-users"]
@@ -63,14 +63,14 @@ def test_admin_count_uses_enabled_user_population(monkeypatch, protected, findin
 
 @pytest.mark.parametrize(("count", "noun"), [(1, "account"), (2, "accounts")])
 def test_admin_count_report_uses_correct_account_form(monkeypatch, count, noun):
-    monkeypatch.setattr(privileged_excessive, "require_session", lambda: {})
+    monkeypatch.setattr(privileged_excessive, "require_session", lambda: {"domain": "example.test"})
     monkeypatch.setattr(
         privileged_excessive, "get_privileged_group_members",
         lambda *_args: {group: [] for group in PRIVILEGED_GROUPS},
     )
     monkeypatch.setattr(
-        privileged_excessive, "run_check",
-        lambda *_args, **_kwargs: "\n".join(_entry(f"user-{i}", 1) for i in range(count)),
+        privileged_excessive, "authenticated_ldap_search",
+        lambda *_args, **_kwargs: ([_entry(f"user-{i}", 1) for i in range(count)], "dc"),
     )
     _, findings = privileged_excessive.privileged_excessive_check("dc", "user", "password")
     finding = next(finding for finding in findings if finding.id == "PRIV-002")
@@ -83,26 +83,24 @@ def test_admin_count_report_uses_correct_account_form(monkeypatch, count, noun):
 
 
 def test_enabled_user_parser_preserves_names_and_zero_admin_count():
-    output = "\n".join([_entry("Service Account", 1), _entry("Other", 0)])
+    output = [_entry("Service Account", 1), _entry("Other", 0)]
     assert privileged_excessive._enabled_user_accounts(output, set()) == {
         "Service Account": True, "Other": False,
     }
 
 
-@pytest.mark.parametrize("output", [
-    "",
-    "LDAP dc 389 DC [-] LDAP search failed",
-    "LDAP dc 389 DC [+] Response for object: CN=bad,DC=example",
-    _entry("alice", "invalid"),
-    _entry("alice") + "\n" + _entry("ALICE"),
-    _entry("alice") + "\nLDAP dc 389 DC adminCount",
-    _entry("alice") + "\nLDAP dc 389 DC [-] sizeLimitExceeded",
+@pytest.mark.parametrize("entries", [
+    [],
+    [_entry("", 1)],
+    [_entry("alice", "invalid")],
+    [_entry("alice"), _entry("ALICE")],
+    [_entry("alice", "")],
 ])
-def test_enabled_user_parser_rejects_incomplete_output(output):
+def test_enabled_user_parser_rejects_incomplete_output(entries):
     with pytest.raises(CheckExecutionError):
-        privileged_excessive._enabled_user_accounts(output, set())
+        privileged_excessive._enabled_user_accounts(entries, set())
 
 
 def test_enabled_user_parser_rejects_all_users_excluded():
     with pytest.raises(CheckExecutionError, match="No enabled users"):
-        privileged_excessive._enabled_user_accounts(_entry("alice"), {"alice"})
+        privileged_excessive._enabled_user_accounts([_entry("alice")], {"alice"})

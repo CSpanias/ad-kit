@@ -9,9 +9,10 @@ a disproportionate number of enabled user accounts hold elevated administrative
 privileges.
 """
 
-import re
+from impacket.ldap.ldapasn1 import SearchResultEntry
+from pyasn1.error import PyAsn1Error
 
-from ad_kit.core.checks import ANSI_ESCAPE_PATTERN, run_check
+from ad_kit.checks.ldap import authenticated_ldap_search, ldap_attributes
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import Finding
 from ad_kit.core.findings import load_finding
@@ -30,60 +31,32 @@ ENABLED_USER_FILTER = (
 )
 
 
-def _enabled_user_accounts(output: str, excluded_users: set[str]) -> dict[str, bool]:
+def _enabled_user_accounts(
+    entries: list[SearchResultEntry], excluded_users: set[str]
+) -> dict[str, bool]:
     accounts: dict[str, bool] = {}
     seen_names: set[str] = set()
-    current: dict[str, str] | None = None
+    try:
+        for entry in entries:
+            attributes = ldap_attributes(entry)
+            names = attributes.get("samaccountname", [])
+            counts = attributes.get("admincount", [])
+            if len(names) != 1 or len(counts) > 1:
+                raise ValueError("LDAP returned invalid enabled-user attributes.")
+            name = names[0].decode("utf-8").strip()
+            admin_count = counts[0].decode("utf-8").strip() if counts else "0"
+            if not name or admin_count not in {"0", "1"} or name.casefold() in seen_names:
+                raise ValueError("LDAP returned an invalid or duplicate enabled user.")
+            seen_names.add(name.casefold())
+            if name.casefold() not in excluded_users:
+                accounts[name] = admin_count == "1"
+    except (ValueError, PyAsn1Error) as exc:
+        raise CheckExecutionError("privileged-enabled-users", [], stderr=str(exc)) from None
 
-    def add_current() -> None:
-        if current is None:
-            return
-        name = current.get("samaccountname", "").strip()
-        admin_count = current.get("admincount", "0").strip()
-        if not name or admin_count not in {"0", "1"} or name.casefold() in seen_names:
-            raise CheckExecutionError(
-                "privileged-enabled-users", [],
-                stderr="Could not parse an enabled user entry; see privileged-enabled-users.txt.",
-            )
-        seen_names.add(name.casefold())
-        if name.casefold() not in excluded_users:
-            accounts[name] = admin_count == "1"
-
-    for line in ANSI_ESCAPE_PATTERN.sub("", output).splitlines():
-        match = re.match(r"^\s*LDAP\s+\S+\s+\d+\s+\S+\s+(.*)$", line)
-        if not match:
-            continue
-        payload = match.group(1).strip()
-        if payload.startswith(("[-]", "[!]")):
-            raise CheckExecutionError(
-                "privileged-enabled-users", [],
-                stderr="NetExec reported an LDAP error; see privileged-enabled-users.txt.",
-            )
-        if re.match(r"^\[\+\]\s+Response for object:", payload, re.IGNORECASE):
-            add_current()
-            current = {}
-            continue
-        if current is None:
-            continue
-        attribute = re.match(r"^(sAMAccountName|adminCount)\s+(.+)$", payload, re.IGNORECASE)
-        if attribute:
-            key = attribute.group(1).casefold()
-            if key in current:
-                raise CheckExecutionError(
-                    "privileged-enabled-users", [],
-                    stderr="NetExec returned a duplicate user attribute.",
-                )
-            current[key] = attribute.group(2).strip()
-        elif re.match(r"^(sAMAccountName|adminCount)\b", payload, re.IGNORECASE):
-            raise CheckExecutionError(
-                "privileged-enabled-users", [], stderr="NetExec returned an empty user attribute."
-            )
-
-    add_current()
     if not seen_names:
         raise CheckExecutionError(
             "privileged-enabled-users", [],
-            stderr="NetExec returned no readable enabled users; see privileged-enabled-users.txt.",
+            stderr="LDAP returned no readable enabled users; see privileged-enabled-users.txt.",
         )
     if not accounts:
         raise CheckExecutionError(
@@ -145,15 +118,11 @@ def privileged_excessive_check(
         for user in session_data.get("excluded_users", [])
     }
 
-    users_output = run_check(
-        "privileged-enabled-users",
-        [
-            "nxc", "ldap", dc_ip, "-u", username, "-p", password,
-            "--query", ENABLED_USER_FILTER, "sAMAccountName adminCount",
-        ],
-        sensitive_values=[password],
+    user_entries, _ = authenticated_ldap_search(
+        "privileged-enabled-users", dc_ip, session_data["domain"], username, password,
+        ENABLED_USER_FILTER, ["sAMAccountName", "adminCount"],
     )
-    users = _enabled_user_accounts(users_output, excluded_users)
+    users = _enabled_user_accounts(user_entries, excluded_users)
     enabled_users = len(users)
 
     results["enabled_users"] = enabled_users

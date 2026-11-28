@@ -9,6 +9,7 @@ from impacket.ldap.ldapasn1 import (
     Control,
     ExtendedRequest,
     ExtendedResponse,
+    Filter,
     SearchResultEntry,
     SimplePagedResultsControl,
 )
@@ -81,6 +82,52 @@ def ldap_attributes(entry: SearchResultEntry) -> dict[str, list[bytes]]:
     return attributes
 
 
+def _sid_bytes(sid: str) -> bytes:
+    if not re.fullmatch(r"S-1-\d+(?:-\d+){1,15}", sid, re.IGNORECASE):
+        raise ValueError("Invalid SID.")
+    parts = [int(part) for part in sid.split("-")[1:]]
+    if parts[1] >= 1 << 48 or any(part >= 1 << 32 for part in parts[2:]):
+        raise ValueError("Invalid SID.")
+    return (
+        bytes((parts[0], len(parts) - 2))
+        + parts[1].to_bytes(6, "big")
+        + b"".join(part.to_bytes(4, "little") for part in parts[2:])
+    )
+
+
+def _sid_text(data: bytes) -> str:
+    if len(data) < 12 or data[0] != 1 or not 1 <= data[1] <= 15:
+        raise ValueError("LDAP returned a malformed SID.")
+    if len(data) != 8 + 4 * data[1]:
+        raise ValueError("LDAP returned a malformed SID.")
+    authority = int.from_bytes(data[2:8], "big")
+    subauthorities = (
+        str(int.from_bytes(data[offset:offset + 4], "little"))
+        for offset in range(8, len(data), 4)
+    )
+    return f"S-1-{authority}-" + "-".join(subauthorities)
+
+
+class _SIDLDAPConnection(LDAPConnection):  # type: ignore[misc]
+    def _parseFilter(self, filterStr: str) -> Filter:
+        parsed: Filter = super()._parseFilter(filterStr)
+
+        def encode_sid(node: Filter) -> None:
+            choice = node.getName()
+            if choice in ("and", "or"):
+                for child in node[choice]:
+                    encode_sid(child)
+            elif choice == "equalityMatch":
+                match = node[choice]
+                if str(match["attributeDesc"]).casefold() == "objectsid":
+                    sid = match["assertionValue"].asOctets().decode("ascii")
+                    match["assertionValue"] = _sid_bytes(sid)
+
+        # Impacket converts escaped octets above 0x7f to UTF-8 rather than raw bytes.
+        encode_sid(parsed)
+        return parsed
+
+
 class LDAPQueryError(CheckExecutionError):
     def __init__(
         self, name: str, message: str, code: int | None, stage: str, hostname: str
@@ -101,6 +148,7 @@ def authenticated_ldap_search(
     attributes: list[str],
     *,
     deleted_objects: bool = False,
+    binary_sid_filter: bool = False,
 ) -> tuple[list[SearchResultEntry], str]:
     """Run a paged, domain-scoped LDAP search with verified authentication."""
     details = [
@@ -117,7 +165,8 @@ def authenticated_ldap_search(
         base_dn = domain_base_dn(domain)
         search_base = f"CN=Deleted Objects,{base_dn}" if deleted_objects else base_dn
         details.append(f"Search base: {search_base}")
-        connection = LDAPConnection(f"ldap://{domain.rstrip('.')}", baseDN=base_dn, dstIp=dc_ip)
+        connection_type = _SIDLDAPConnection if binary_sid_filter else LDAPConnection
+        connection = connection_type(f"ldap://{domain.rstrip('.')}", baseDN=base_dn, dstIp=dc_ip)
         connection.login(user=username, password=password, domain=domain.rstrip("."))
         identity = verify_ldap_identity(connection, username)
         details.append(f"Bind response: authenticated as {ascii(identity)}")
@@ -189,6 +238,58 @@ def authenticated_ldap_search(
     (get_evidence_dir() / f"{name}.txt").write_text(output + "\n", encoding="utf-8")
     append_captured_evidence([CheckEvidence(name, [], output, "")])
     return entries, hostname
+
+
+def domain_sid(
+    name: str, dc_ip: str, domain: str, username: str, password: str
+) -> str:
+    try:
+        base = domain_base_dn(domain)
+        entries, _ = authenticated_ldap_search(
+            name, dc_ip, domain, username, password,
+            f"(distinguishedName={escape_ldap_filter(base)})", ["objectSid"],
+        )
+        if len(entries) != 1 or str(entries[0]["objectName"]).casefold() != base.casefold():
+            raise ValueError("LDAP did not return the domain object.")
+        values = ldap_attributes(entries[0]).get("objectsid", [])
+        if len(values) != 1:
+            raise ValueError("LDAP did not return a unique domain SID.")
+        sid = _sid_text(values[0])
+        if not re.fullmatch(r"S-1-5-21-(?:\d+-){2}\d+", sid):
+            raise ValueError("LDAP returned an invalid domain SID.")
+        return sid
+    except (ValueError, PyAsn1Error) as exc:
+        raise CheckExecutionError(name, [], stderr=str(exc)) from None
+
+
+def sid_entries(
+    name: str, dc_ip: str, domain: str, username: str, password: str,
+    sids: list[str], attributes: list[str],
+) -> dict[str, dict[str, list[bytes]]]:
+    if not sids:
+        return {}
+    try:
+        requested = {sid.upper() for sid in sids}
+        for sid in requested:
+            _sid_bytes(sid)
+        search_filter = "(|" + "".join(f"(objectSid={sid})" for sid in sorted(requested)) + ")"
+        entries, _ = authenticated_ldap_search(
+            name, dc_ip, domain, username, password, search_filter,
+            ["objectSid", *attributes], binary_sid_filter=True,
+        )
+        results: dict[str, dict[str, list[bytes]]] = {}
+        for entry in entries:
+            values = ldap_attributes(entry)
+            sid_values = values.get("objectsid", [])
+            if len(sid_values) != 1:
+                raise ValueError("LDAP did not return a unique trustee SID.")
+            sid = _sid_text(sid_values[0])
+            if sid not in requested or sid in results:
+                raise ValueError("LDAP returned an unexpected or duplicate trustee SID.")
+            results[sid] = values
+        return results
+    except (ValueError, PyAsn1Error) as exc:
+        raise CheckExecutionError(name, [], stderr=str(exc)) from None
 
 
 class LDAPResult(TypedDict):

@@ -8,27 +8,24 @@ ad-kit check privileged
 ```
 
 !!! info "Prerequisite"
-    Requires a valid Standard User account (authenticated), NetExec, and bloodyAD.
+    Requires a valid Standard User account (authenticated) and Impacket.
 
-## Commands run
+## Probes and evidence
 
-ad-kit runs NetExec against the Domain Controller:
+AD-KIT uses authenticated Impacket LDAP searches to read enabled users,
+privileged groups, the domain SID, built-in account status, and DCSync trustee
+status. It batches SID lookups and records LDAP evidence without credentials.
+It also runs Impacket's DACL reader:
 
 ```bash
-nxc ldap <dc_ip> -u <username> -p <password> --query '(&(sAMAccountType=805306368)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))' 'sAMAccountName adminCount'
-nxc ldap <dc_ip> -u <username> -p <password> --get-sid
-nxc ldap <dc_ip> -u <username> -p <password> --query '(objectSid=<trustee_sid>)' 'sAMAccountType userAccountControl'
-bloodyAD -u <username> -p <password> -d <domain> --dc-ip <dc_ip> get object <domain_sid-rid> --attr sAMAccountName
-nxc ldap <dc_ip> -u <username> -p <password> -M whoami -o USER=<resolved_name>
+dacledit.py -action read -rights DCSync -ace-type allowed -target-sid <domain_sid> -dc-ip <dc_ip> <domain>/<username>:<password>
 ```
 
 The LDAP query selects enabled normal user accounts and reads their
 `adminCount` attributes.
 
-Privileged group membership and the domain DACL are read in-process using
-Impacket. Group searches cover direct and primary-group membership, not nested
-membership, and record LDAP evidence without credentials. Large groups use
-ranged member retrieval.
+Privileged group searches cover direct and primary-group membership, not nested
+membership. Large groups use ranged member retrieval.
 
 ## What it checks
 
@@ -119,7 +116,6 @@ attacker administrative control, directory data, or credential material.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check.
 - [Impacket](https://github.com/fortra/impacket): `dacledit.py`.
 
 ## References

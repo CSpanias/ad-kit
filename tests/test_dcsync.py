@@ -15,14 +15,10 @@ RIGHTS = dcsync.DCSYNC_RIGHTS
 
 
 def _account_entry(account_type=805306368, uac=512):
-    prefix = "LDAP dc 389 DC "
-    lines = [
-        f"{prefix}[+] Response for object: CN=account,DC=example",
-        f"{prefix}sAMAccountType       {account_type}",
-    ]
+    attributes = {"samaccounttype": [str(account_type).encode()]}
     if uac is not None:
-        lines.append(f"{prefix}userAccountControl   {uac}")
-    return "\n".join(lines)
+        attributes["useraccountcontrol"] = [str(uac).encode()]
+    return attributes
 
 
 def _ace(
@@ -126,20 +122,20 @@ def test_dcsync_checks_full_domain_dacl_and_excludes_default_generic_all(monkeyp
 
     def run(name, command, sensitive_values):
         calls.append((name, command))
-        if name == "dcsync-domain-sid":
-            return f"Domain SID: {DOMAIN_SID}"
         if name == "dcsync-rights":
             return output
-        return _account_entry()
+        pytest.fail(f"Unexpected command: {name}")
 
     monkeypatch.setattr(dcsync, "run_check", run)
+    monkeypatch.setattr(dcsync, "domain_sid", lambda *_args: DOMAIN_SID)
+    monkeypatch.setattr(dcsync, "sid_entries", lambda *_args: {user_sid: _account_entry()})
     trustees = dcsync.dcsync_check("dc", "example.test", "user", "password", set(), [])
     assert trustees == [
         {"name": "operator", "sid": user_sid, "rights": ["GenericAll"], "complete": True,
          "account_status": "enabled"}
     ]
-    assert calls[1][1][calls[1][1].index("-action") + 1] == "read"
-    assert calls[1][1][calls[1][1].index("-target-sid") + 1] == DOMAIN_SID
+    assert calls[0][1][calls[0][1].index("-action") + 1] == "read"
+    assert calls[0][1][calls[0][1].index("-target-sid") + 1] == DOMAIN_SID
 
 
 def test_dcsync_rejects_malformed_scoped_full_control():
@@ -167,24 +163,22 @@ def test_dcsync_check_reports_unexpected_trustees_and_excludes_defaults(
         (8, "1131f6ad-9c07-11d1-f79f-00c04fc2dcd2", "DC01$", f"{DOMAIN_SID}-1001"),
         (9, "1131f6aa-9c07-11d1-f79f-00c04fc2dcd2", "PARTIAL_USER", f"{DOMAIN_SID}-2808"),
     ]
-    outputs = iter(
-        [
-            f"LDAP 192.0.2.1 Domain SID: {DOMAIN_SID}",
-            "".join(
-                _ace(index, guid, name, sid)
-                for index, guid, name, sid in aces
-            ),
-            _account_entry(),
-            _account_entry(),
-        ]
-    )
+    output = "".join(_ace(index, guid, name, sid) for index, guid, name, sid in aces)
     commands = []
 
     def fake_run_check(name, command, sensitive_values):
         commands.append((name, command, sensitive_values))
-        return next(outputs)
+        return output
 
     monkeypatch.setattr(dcsync, "run_check", fake_run_check)
+    monkeypatch.setattr(dcsync, "domain_sid", lambda *_args: DOMAIN_SID)
+    searches = []
+
+    def search(name, dc, domain, user, password, sids, attributes):
+        searches.append((sids, attributes))
+        return {sid: _account_entry() for sid in sids}
+
+    monkeypatch.setattr(dcsync, "sid_entries", search)
 
     trustees = dcsync.dcsync_check(
         "192.0.2.1",
@@ -204,17 +198,16 @@ def test_dcsync_check_reports_unexpected_trustees_and_excludes_defaults(
     findings = dcsync.dcsync_findings(trustees)
     assert [finding.id for finding in findings] == ["PRIV-005"]
     assert "MARA_DANIEL" in findings[0].evidence[0]
-    assert commands[0][1][-1] == "--get-sid"
-    assert commands[1][1][commands[1][1].index("-target-sid") + 1] == DOMAIN_SID
-    assert commands[1][1][-1] == "example.test/poppy:Password123!"
-    assert commands[1][2] == [
+    assert commands[0][1][commands[0][1].index("-target-sid") + 1] == DOMAIN_SID
+    assert commands[0][1][-1] == "example.test/poppy:Password123!"
+    assert commands[0][2] == [
         "Password123!",
         "example.test/poppy:Password123!",
     ]
-    assert commands[2][1][-3:] == [
-        "--query", f"(objectSid={DOMAIN_SID}-2806)", "sAMAccountType userAccountControl",
-    ]
-    assert commands[2][2] == ["Password123!"]
+    assert searches == [(
+        [f"{DOMAIN_SID}-2806", f"{DOMAIN_SID}-2808"],
+        ["sAMAccountType", "userAccountControl"],
+    )]
 
 
 def test_dcsync_excludes_disabled_accounts_and_keeps_groups_and_unknown(monkeypatch):
@@ -229,21 +222,18 @@ def test_dcsync_excludes_disabled_accounts_and_keeps_groups_and_unknown(monkeypa
         sids[1]: _account_entry(uac=514),
         sids[2]: _account_entry(account_type=805306369, uac=4098),
         sids[3]: _account_entry(account_type=268435456, uac=None),
-        sids[4]: "",
+        sids[5]: _account_entry(uac=None),
     }
     incomplete = []
 
     def fake_run(name, command, sensitive_values):
-        if name == "dcsync-domain-sid":
-            return f"Domain SID: {DOMAIN_SID}"
         if name == "dcsync-rights":
             return acl
-        sid = command[-2][len("(objectSid="):-1]
-        if sid == sids[5]:
-            raise CheckExecutionError(name, [], stderr="LDAP unavailable")
-        return outputs[sid]
+        pytest.fail(f"Unexpected command: {name}")
 
     monkeypatch.setattr(dcsync, "run_check", fake_run)
+    monkeypatch.setattr(dcsync, "domain_sid", lambda *_args: DOMAIN_SID)
+    monkeypatch.setattr(dcsync, "sid_entries", lambda *_args: outputs)
     monkeypatch.setattr(dcsync, "record_incomplete", lambda *args: incomplete.append(args))
     trustees = dcsync.dcsync_check("dc", "example.test", "user", "password", set(), [])
     assert [(t["name"], t["account_status"]) for t in trustees] == [
@@ -255,13 +245,37 @@ def test_dcsync_excludes_disabled_accounts_and_keeps_groups_and_unknown(monkeypa
     assert all("disabled" not in entry and "computer" not in entry for entry in evidence)
 
 
+def test_dcsync_batches_status_lookups_and_keeps_failed_batch_unknown(monkeypatch):
+    sids = [f"{DOMAIN_SID}-{2000 + i}" for i in range(51)]
+    acl = "".join(
+        _full_control_ace(i, f"user-{i:02}", sid, "0xf01ff")
+        for i, sid in enumerate(sids)
+    )
+    monkeypatch.setattr(dcsync, "domain_sid", lambda *_args: DOMAIN_SID)
+    monkeypatch.setattr(dcsync, "run_check", lambda *_args, **_kwargs: acl)
+    incomplete = []
+    monkeypatch.setattr(dcsync, "record_incomplete", lambda *args: incomplete.append(args))
+    sizes = []
+
+    def search(name, dc, domain, user, password, batch, attributes):
+        sizes.append(len(batch))
+        if len(batch) == 1:
+            raise CheckExecutionError(name, [], stderr="LDAP unavailable")
+        return {sid: _account_entry() for sid in batch}
+
+    monkeypatch.setattr(dcsync, "sid_entries", search)
+    trustees = dcsync.dcsync_check("dc", "example.test", "user", "password", set(), [])
+    assert sizes == [50, 1]
+    assert len(trustees) == 51 and trustees[-1]["account_status"] == "unknown"
+    assert len(incomplete) == 1 and incomplete[0][1] == sids[-1]
+
+
 @pytest.mark.parametrize("output", [
-    "",
+    {},
     _account_entry(uac=None),
-    _account_entry(uac=512) + "\nLDAP dc 389 DC [-] search error",
-    _account_entry() + "\n" + _account_entry(),
+    {"samaccounttype": [b"805306368", b"805306368"]},
     _account_entry(account_type=42),
-    _account_entry().replace("userAccountControl   512", "userAccountControl   invalid"),
+    _account_entry(uac="invalid"),
 ])
 def test_dcsync_account_status_rejects_incomplete_ldap_results(output):
     with pytest.raises(ValueError):
