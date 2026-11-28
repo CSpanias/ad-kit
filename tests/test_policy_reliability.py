@@ -506,7 +506,10 @@ def test_resultant_policy_is_reported_even_when_assignments_were_not_returned(mo
     findings, incomplete = _run_policy(monkeypatch, values)
 
     assert not incomplete
-    assert "Fine-grained password policy 'Strong policy' is the effective" in output.getvalue()
+    assert (
+        "┘\n[!] Fine-grained password policy 'Strong policy' is the effective"
+        in output.getvalue()
+    )
     assert output.getvalue().index("Fine-Grained Password Policy: Strong policy") < (
         output.getvalue().index("Fine-grained password policy 'Strong policy' is the effective")
     )

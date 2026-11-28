@@ -319,9 +319,7 @@ def run_password_policy_checks(
                 f"Standard User '{user}' has resultant fine-grained policy '{resultant_dn}', "
                 "but its settings could not be matched."
             )
-        if fine_grained:
-            console.print()
-        console.print(Text(message))
+        console.print(Text.assemble(("[!] ", "yellow"), message))
 
     unknown = [
         setting.replace("_", " ")

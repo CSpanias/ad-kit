@@ -85,9 +85,7 @@ def authenticate_domain_admin() -> tuple[str, str]:
 
     session_data = require_session()
     da_user = session_data.get("domain_admin", "")
-    if da_user:
-        console.print(f"Domain Administrator Username: {da_user}", markup=False)
-    else:
+    if not da_user:
         da_user = typer.prompt("Domain Administrator Username")
 
     while True:

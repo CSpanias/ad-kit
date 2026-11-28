@@ -385,6 +385,7 @@ def run_smb_checks(
         record_incomplete("SMB DNS lookup", host, error, notify=False)
     if no_dns_hosts:
         count = len(no_dns_hosts)
+        console.print()
         print_info(
             f"Skipped {count} {count_form(count, 'host', 'hosts')} "
             "without A or AAAA DNS records."

@@ -436,7 +436,10 @@ def test_smb_host_summary_counts_verified_and_incomplete_results(monkeypatch, tm
         lambda: ["A", "B", "C", "D", "E", "F", "G", "H", "a.", "missing"],
     )
     notices = []
-    monkeypatch.setattr(unauthenticated, "print_info", notices.append)
+    def info(message):
+        notices.append(message)
+        print(f"[*] {message}", file=output)
+    monkeypatch.setattr(unauthenticated, "print_info", info)
     monkeypatch.setattr(
         unauthenticated, "filter_hosts_without_dns",
         lambda hosts, *_args: (
@@ -466,7 +469,9 @@ def test_smb_host_summary_counts_verified_and_incomplete_results(monkeypatch, tm
         }
 
     monkeypatch.setattr(unauthenticated, "smb_configuration_check", configuration)
+    print("Users:\n  'kiera'", file=output)
     unauthenticated.run_smb_checks()
+    assert "  'kiera'\n\n[*] Skipped 1 host without A or AAAA DNS records." in output.getvalue()
     summary = output.getvalue().split("SMB Checks - Hosts", 1)[1].split(
         "SMB Checks - Share Access", 1
     )[0]

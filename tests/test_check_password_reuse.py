@@ -20,6 +20,8 @@ def isolate_reports(monkeypatch, tmp_path):
 def test_domain_admin_username_is_saved_and_reused_without_saving_password(monkeypatch, tmp_path):
     from ad_kit.core import util
 
+    output = io.StringIO()
+    monkeypatch.setattr(credentials, "console", Console(file=output))
     session_file = tmp_path / "session.json"
     monkeypatch.setattr(util, "get_session_file", lambda: session_file)
     util.save_session({"dc_ip": "dc", "standard_user": "user"})
@@ -32,6 +34,8 @@ def test_domain_admin_username_is_saved_and_reused_without_saving_password(monke
         credentials.typer, "prompt", lambda label, **_kwargs: prompts.append(label) or next(values)
     )
     assert credentials.authenticate_domain_admin() == ("admin", "secret")
+    output.seek(0)
+    output.truncate()
     assert credentials.authenticate_domain_admin() == ("admin", "another-secret")
     assert prompts == [
         "Domain Administrator Username", "Domain Administrator Password",
@@ -39,6 +43,7 @@ def test_domain_admin_username_is_saved_and_reused_without_saving_password(monke
     ]
     assert util.load_session()["domain_admin"] == "admin"
     assert "secret" not in session_file.read_text()
+    assert "Domain Administrator Username" not in output.getvalue()
 
 
 def test_domain_admin_retry_can_change_saved_username(monkeypatch):
