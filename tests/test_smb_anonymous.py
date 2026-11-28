@@ -294,6 +294,7 @@ def test_smb_anonymous_evidence_limits_lists_without_invented_commands(monkeypat
     text = output.getvalue()
     assert "[SMB Share and User Enumeration - Empty Credentials]" in text
     assert "Share names and user accounts returned with empty credentials" in text
+    assert "┘\n\nTarget: DC" in text
     assert "public" in text and "user09" in text and "user10" not in text
     assert "2 additional row(s) omitted" in text
     assert "partial enumeration" in text and "$ nxc" not in text
@@ -322,7 +323,7 @@ def test_smb_evidence_banner_matches_observed_names(monkeypatch, shares, users, 
     assert "identity unverified" in text
 
 
-def test_ldap_evidence_banner_has_red_text_and_border_on_pale_yellow(monkeypatch):
+def test_ldap_evidence_banner_has_red_border_without_yellow_outside(monkeypatch):
     output = io.StringIO()
     monkeypatch.setattr(
         unauthenticated, "console",
@@ -335,10 +336,13 @@ def test_ldap_evidence_banner_has_red_text_and_border_on_pale_yellow(monkeypatch
         [record], [{"dc_hostname": "DC", "anonymous_bind": "[red]✗ Permitted[/red]"}], "ldap"
     )
     text = output.getvalue()
+    assert "\x1b[38;2;243;13;35m┌" in text
     assert "\x1b[38;2;243;13;35;48;2;255;255;204m" in text
     assert "User entries returned with empty credentials" in text
     assert "┌" in text and "┐" in text and "└" in text and "┘" in text
+    assert "\x1b[38;2;243;13;35;48;2;255;255;204m┌" not in text
     assert "\x1b[1;38;2;243;13;35;48;2;255;255;204m" not in text
+    assert "\x1b[0m\n\nTarget: DC" in text
 
 
 def test_smb_orchestration_scopes_users_and_runs_hosts_in_parallel(monkeypatch, tmp_path):
