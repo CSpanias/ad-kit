@@ -1,6 +1,14 @@
 import pytest
-from impacket.ldap.ldap import LDAPSearchError, LDAPSessionError
-from impacket.ldap.ldapasn1 import ExtendedResponse, LDAPMessage, SearchResultEntry
+from impacket.ldap.ldap import LDAPConnection, LDAPSearchError, LDAPSessionError
+from impacket.ldap.ldapasn1 import (
+    ExtendedResponse,
+    LDAPMessage,
+    SearchResultDone,
+    SearchResultEntry,
+    SearchResultReference,
+    SimplePagedResultsControl,
+)
+from pyasn1.codec.ber import encoder
 
 from ad_kit.checks import password_never_expires, password_not_required, passwords
 from ad_kit.core.checks import capture_check_evidence
@@ -99,7 +107,12 @@ def test_direct_password_queries_preserve_findings_and_evidence(
         flag == 65536
     )
     assert search["attributes"] == ["sAMAccountName", "userAccountControl"]
-    assert len(search["searchControls"]) == 1
+    page, scope = search["searchControls"]
+    assert str(page["controlType"]) == "1.2.840.113556.1.4.319"
+    assert bool(page["criticality"])
+    assert str(scope["controlType"]) == "1.2.840.113556.1.4.1339"
+    assert bool(scope["criticality"])
+    assert scope["controlValue"].asOctets() == b""
     assert connection.closed
     output = (tmp_path / f"{name}.txt").read_text(encoding="utf-8")
     assert "'alice'" in output and "'zoe'" in output
@@ -169,7 +182,9 @@ def test_inconsistent_ldap_results_are_not_silently_discarded(monkeypatch, tmp_p
 
 
 def test_referral_is_not_silently_discarded(monkeypatch, tmp_path):
-    connection = Connection(rows=[object()])
+    referral = SearchResultReference()
+    referral.setComponentByPosition(0, "ldap://other.example.test/DC=other,DC=example,DC=test")
+    connection = Connection(rows=[referral])
     monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
     monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
     with pytest.raises(CheckExecutionError, match="referral"):
@@ -177,6 +192,59 @@ def test_referral_is_not_silently_discarded(monkeypatch, tmp_path):
             "flag", "dc", "example.test", "user", "password", 32
         )
     assert connection.closed
+
+
+def test_unsupported_domain_scope_control_is_incomplete(monkeypatch, tmp_path):
+    connection = Connection(error=LDAPSearchError(errorString="unavailableCriticalExtension"))
+    monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
+    with pytest.raises(CheckExecutionError, match="unavailableCriticalExtension"):
+        passwords.query_password_flag_accounts(
+            "flag", "dc", "example.test", "user", "password", 32
+        )
+    assert connection.closed
+
+
+def test_domain_scope_and_paged_control_work_together(monkeypatch, tmp_path):
+    connection = LDAPConnection.__new__(LDAPConnection)
+    connection._baseDN = "DC=example,DC=test"
+    connection.login = lambda **_kwargs: None
+    connection.close = lambda: None
+    cookies = []
+
+    def send_receive(request, controls=None):
+        if controls is None:
+            return identity_response("u:EXAMPLE\\user")
+        message = LDAPMessage()
+        message["messageID"] = 1
+        message["protocolOp"].setComponentByType(request.getTagSet(), request)
+        message["controls"].setComponents(*controls)
+        encoder.encode(message)
+        cookies.append(bytes(controls[0].getCookie()))
+        assert str(controls[1]["controlType"]) == "1.2.840.113556.1.4.1339"
+        row = LDAPMessage()
+        row["messageID"] = 1
+        result = entry("alice" if len(cookies) == 1 else "bob", 32)
+        row["protocolOp"].setComponentByType(result.getTagSet(), result)
+        done = SearchResultDone()
+        done["resultCode"] = 0
+        done["matchedDN"] = ""
+        done["diagnosticMessage"] = ""
+        response = LDAPMessage()
+        response["messageID"] = 1
+        response["protocolOp"].setComponentByType(done.getTagSet(), done)
+        response["controls"].setComponents(
+            SimplePagedResultsControl(cookie=b"next" if len(cookies) == 1 else b"")
+        )
+        return [row, response]
+
+    connection.sendReceive = send_receive
+    monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
+    assert passwords.query_password_flag_accounts(
+        "flag", "dc", "example.test", "user", "password", 32
+    ) == ["alice", "bob"]
+    assert cookies == [b"", b"next"]
 
 
 def test_duplicate_ldap_attribute_is_incomplete(monkeypatch, tmp_path):

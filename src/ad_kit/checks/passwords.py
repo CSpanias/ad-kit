@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
 from impacket.ldap.ldapasn1 import (
+    Control,
     ExtendedRequest,
     ExtendedResponse,
     SearchResultEntry,
@@ -50,6 +51,7 @@ def query_password_flag_accounts(
         "Bind: authenticated NTLM/SASL; password not recorded",
         f"Filter: {ldap_filter}",
         "Attributes: sAMAccountName, userAccountControl",
+        "Search scope: domain naming context",
     ]
     connection = None
     try:
@@ -73,16 +75,23 @@ def query_password_flag_accounts(
             raise ValueError("LDAP did not confirm the requested authenticated identity.")
         evidence.append(f"Bind response: authenticated as {ascii(identity)}")
 
+        domain_scope = Control()
+        domain_scope["controlType"] = "1.2.840.113556.1.4.1339"
+        domain_scope["criticality"] = True
+        domain_scope["controlValue"] = b""
         rows = connection.search(
             searchFilter=ldap_filter,
             attributes=["sAMAccountName", "userAccountControl"],
             sizeLimit=0,
-            searchControls=[SimplePagedResultsControl(criticality=True, size=1000)],
+            searchControls=[SimplePagedResultsControl(criticality=True, size=1000), domain_scope],
         )
         accounts: set[str] = set()
         for row in rows:
             if not isinstance(row, SearchResultEntry):
-                raise ValueError("LDAP returned a referral or unexpected search response.")
+                raise ValueError(
+                    "LDAP returned a referral or unexpected search response "
+                    f"({type(row).__name__})."
+                )
             attributes: dict[str, list[str]] = {}
             for attribute in row["attributes"]:
                 attribute_name = str(attribute["type"]).casefold()

@@ -12,10 +12,10 @@ ad-kit check password-never-expires
 
 ## Probes and evidence
 
-AD-KIT uses Impacket to authenticate and search for the `DONT_EXPIRE_PASSWD`
-flag. It records the LDAP filter and returned account names as evidence without
-recording the password. If the authenticated identity or search cannot be
-confirmed, the check is reported as incomplete.
+AD-KIT uses Impacket to authenticate and search the domain naming context for
+the `DONT_EXPIRE_PASSWD` flag. It records the LDAP filter and returned account
+names as evidence without recording the password. If the authenticated identity
+or search cannot be confirmed, the check is reported as incomplete.
 
 When affected accounts are found, AD-KIT still uses NetExec to check their
 direct membership in monitored privileged groups.
