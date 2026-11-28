@@ -29,7 +29,7 @@ from impacket.smbconnection import SessionError, SMBConnection
 
 from ad_kit.checks.ldap import authenticated_ldap_search, ldap_attributes
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import Finding, ScreenshotEvidence
 from ad_kit.core.findings import load_finding
 from ad_kit.core.util import track_items
 
@@ -460,6 +460,15 @@ def scriptpath_check(
         finding = load_finding("scriptpath", "SCRIPT-001")
         for result in writable_results:
             finding.affected_assets.append(result["resolved_path"])
+            finding.screenshot_evidence.append(ScreenshotEvidence(
+                summary="Standard User can modify a logon script",
+                fields=[
+                    ("User", result["username"]),
+                    ("Script", result["resolved_path"]),
+                    ("Access", "Write or append permitted"),
+                ],
+                highlighted_field="Access",
+            ))
             finding.evidence.append(
                 f"Standard User '{username}' was granted write or append "
                 f"access to the logon script '{result['resolved_path']}', "

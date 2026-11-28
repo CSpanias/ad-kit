@@ -8,6 +8,12 @@ finding introduction describes potential impacts rather than confirmed
 exploitation; the remediation introduction summarises relevant actions.
 Neither introduction is included in JSON or XML integration exports.
 
+Each finding has a collapsed **Screenshot evidence** view with a bordered card.
+The card uses recorded evidence and affected assets, including items omitted
+from the copyable report text. Logon-script findings include a separate card
+for each writable script. These views contain assessment data and should be
+handled like the rest of the report.
+
 ## Finding Categories
 
 | Category | Description |

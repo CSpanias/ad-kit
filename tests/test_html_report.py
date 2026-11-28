@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 from ad_kit.cli import app
 from ad_kit.commands import check
 from ad_kit.core.checks import ANSI_ESCAPE_PATTERN
-from ad_kit.core.finding import EvidenceTable, Finding
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotEvidence
 from ad_kit.core.findings import load_finding
 from ad_kit.reporting import html, introductions, markdown, results
 from ad_kit.reporting import json as json_report
@@ -22,8 +22,14 @@ class ReportParser(HTMLParser):
         self._in_copy_text = False
         self._in_summary = False
         self._in_h3 = False
+        self._in_screenshot = False
 
     def handle_starttag(self, tag, attrs):
+        if tag == "details" and ("class", "screenshot-preview") in attrs:
+            self._in_screenshot = True
+            return
+        if self._in_screenshot:
+            return
         if tag == "details":
             self.sections.append({"title": "", "headings": []})
         if tag == "summary":
@@ -37,6 +43,10 @@ class ReportParser(HTMLParser):
             self.links.append(dict(attrs))
 
     def handle_endtag(self, tag):
+        if self._in_screenshot:
+            if tag == "details":
+                self._in_screenshot = False
+            return
         if tag == "textarea":
             self._in_copy_text = False
         if tag == "summary":
@@ -45,12 +55,78 @@ class ReportParser(HTMLParser):
             self._in_h3 = False
 
     def handle_data(self, data):
+        if self._in_screenshot:
+            return
         if self._in_copy_text:
             self.copy_texts[-1] += data
         if self._in_summary:
             self.sections[-1]["title"] += data
         if self._in_h3:
             self.sections[-1]["headings"].append(data)
+
+
+def test_screenshot_cards_render_structured_evidence_and_escape_values():
+    finding = Finding(
+        "SCRIPT-001", "Logon script", "", "",
+        screenshot_evidence=[
+            ScreenshotEvidence(
+                "Standard User can modify a logon script",
+                [("User", "<alice>"), ("Script", r"\\dc\share\test.cmd"),
+                 ("Access", "Write or append permitted")],
+                highlighted_field="Access",
+            ),
+            ScreenshotEvidence("Writable", [("User", "bob")]),
+        ],
+    )
+    report = html.render_html([finding])
+    assert report.count('class="screenshot-card"') == 2
+    assert "User logon script write access" not in report
+    assert "<dt>User</dt><dd>&lt;alice&gt;</dd>" in report
+    assert r"\\dc\share\test.cmd" in report
+    assert '<dt>Access</dt><dd class="screenshot-emphasis">Write or append permitted</dd>' in report
+    assert "border: 1px solid #000" in report
+    assert "background: #ffffcc; border: 1px solid #a52b26" in report
+
+
+def test_screenshot_cards_use_recorded_table_list_and_assets():
+    finding = Finding(
+        "TEST-001", "Example <finding>", "", "",
+        evidence=["Evidence <one>"],
+        evidence_table=EvidenceTable("Affected shares:", ("Host", "Share"), [("dc", "x&y")]),
+        affected_assets=["dc1"],
+        show_evidence=False,
+    )
+    preview = html.render_html([finding]).split('<details class="screenshot-preview">')[1]
+    preview = preview.split("</details>")[0]
+    assert "Example &lt;finding&gt;" in preview
+    assert "<th>Host</th><th>Share</th>" in preview
+    assert "<td>dc</td><td>x&amp;y</td>" in preview
+    assert "Evidence &lt;one&gt;" in preview
+    assert "<h3>Affected assets</h3><ul><li>dc1</li></ul>" in preview
+
+    finding.evidence.clear()
+    finding.evidence_table = None
+    finding.affected_assets = ["dc1", "dc2"]
+    report = html.render_html([finding])
+    assert "<h3>Affected assets</h3><ul><li>dc1</li><li>dc2</li></ul>" in report
+    finding.affected_assets.clear()
+    assert "No supporting evidence was recorded for this finding." in html.render_html([finding])
+
+
+def test_screenshot_cards_omit_introductions_but_report_evidence_keeps_them():
+    finding = Finding(
+        "TEST-001", "Share access", "", "",
+        evidence_introduction="Evidence introduction.",
+        evidence_table=EvidenceTable("The following shares had access:", ("Share",), [("Data",)]),
+    )
+    report = html.render_html([finding])
+    preview = report.split('<details class="screenshot-preview">')[1].split("</details>")[0]
+    evidence = report.split("<summary>Evidence</summary>")[1].split("</details>")[0]
+    assert "Evidence introduction." not in preview
+    assert "The following shares had access:" not in preview
+    assert "<td>Data</td>" in preview
+    assert "<p>Evidence introduction.</p>" in evidence
+    assert "<p>The following shares had access:</p>" in evidence
 
 
 def test_html_contains_complete_copyable_findings_and_escapes_data():

@@ -53,6 +53,12 @@ def test_scriptpath_check_reports_paths_and_writable_scripts(monkeypatch):
     )
     assert results[0]["standard_user_writable"] == "Yes"
     assert [finding.id for finding in findings] == ["SCRIPT-001"]
+    card = findings[0].screenshot_evidence[0]
+    assert card.fields == [
+        ("User", "OPAL_POPE"),
+        ("Script", r"\\192.0.2.1\NETLOGON\test.ps1"),
+        ("Access", "Write or append permitted"),
+    ]
     assert queries == [(
         "get-scriptpath", "192.0.2.1", "example.test", "poppy", "Password123!",
         "(scriptPath=*)", ["sAMAccountName", "scriptPath"],

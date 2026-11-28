@@ -17,6 +17,13 @@ class EvidenceTable:
 
 
 @dataclass
+class ScreenshotEvidence:
+    summary: str
+    fields: list[tuple[str, str]]
+    highlighted_field: str = ""
+
+
+@dataclass
 class Finding:
     """
     Represents a security finding identified during an
@@ -60,6 +67,9 @@ class Finding:
 
         evidence_introduction:
             Optional introduction to the evidence list.
+
+        screenshot_evidence:
+            Optional structured evidence cards for the HTML report.
     """
 
     id: str
@@ -77,3 +87,4 @@ class Finding:
     commentary_note: str = ""
     show_evidence: bool = True
     evidence_in_commentary: bool = False
+    screenshot_evidence: list[ScreenshotEvidence] = field(default_factory=list)

@@ -4,7 +4,7 @@ import re
 from html import escape
 from pathlib import Path
 
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.util import count_form
 from ad_kit.reporting.introductions import (
     group_findings,
@@ -47,25 +47,67 @@ def _references_section(references: list[str]) -> str:
     return f"<h3>References</h3><ul>{''.join(entries)}</ul>"
 
 
+def _evidence_table(table: EvidenceTable, *, include_introduction: bool = True) -> str:
+    headers = "".join(f"<th>{escape(value)}</th>" for value in table.columns)
+    rows = "".join(
+        "<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>"
+        for row in table.rows
+    )
+    introduction = f"<p>{escape(table.introduction)}</p>" if include_introduction else ""
+    return (
+        introduction + '<div class="table-container"><table>'
+        f"<thead><tr>{headers}</tr></thead><tbody>{rows}</tbody>"
+        "</table></div>"
+    )
+
+
 def _evidence_body(finding: Finding) -> str:
     body = (
         f"<p>{escape(finding.evidence_introduction)}</p>"
         if finding.evidence_introduction else ""
     )
     if finding.evidence_table:
-        table = finding.evidence_table
-        headers = "".join(f"<th>{escape(value)}</th>" for value in table.columns)
-        rows = "".join(
-            "<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>"
-            for row in table.rows
-        )
-        body += (
-            f"<p>{escape(table.introduction)}</p>"
-            '<div class="table-container"><table>'
-            f"<thead><tr>{headers}</tr></thead><tbody>{rows}</tbody>"
-            "</table></div>"
-        )
+        body += _evidence_table(finding.evidence_table)
     return body + _list_section("", finding.evidence, ordered=True)
+
+
+def _screenshot_preview(finding: Finding) -> str:
+    cards = []
+    for evidence in finding.screenshot_evidence:
+        field_parts = []
+        for label, value in evidence.fields:
+            emphasis = ' class="screenshot-emphasis"' if label == evidence.highlighted_field else ""
+            field_parts.append(f"<dt>{escape(label)}</dt><dd{emphasis}>{escape(value)}</dd>")
+        fields = "".join(field_parts)
+        cards.append(
+            '<section class="screenshot-card">'
+            f'<p class="screenshot-summary">{escape(evidence.summary)}</p>'
+            f'<dl class="screenshot-fields">{fields}</dl></section>'
+        )
+
+    if not cards:
+        content = ""
+        if finding.evidence_table:
+            content += _evidence_table(finding.evidence_table, include_introduction=False)
+        if finding.evidence:
+            content += _list_section("Evidence", finding.evidence)
+        if finding.affected_assets:
+            content += _list_section("Affected assets", finding.affected_assets)
+        if not (
+            finding.evidence or finding.affected_assets
+            or (finding.evidence_table and finding.evidence_table.rows)
+        ):
+            content += "<p>No supporting evidence was recorded for this finding.</p>"
+        cards.append(
+            '<section class="screenshot-card">'
+            f'<p class="screenshot-summary">{escape(finding.title)}</p>'
+            f"{content}</section>"
+        )
+    return (
+        '<details class="screenshot-preview"><summary>Screenshot evidence</summary>'
+        + "".join(cards)
+        + "</details>"
+    )
 
 
 def _render_finding(finding: Finding) -> str:
@@ -108,6 +150,7 @@ def _render_finding(finding: Finding) -> str:
         '<article class="finding">'
         f"<h2>{escape(finding.id)} - {escape(finding.title)}</h2>"
         + _copy_controls(format_findings([finding]), "finding")
+        + _screenshot_preview(finding)
         + "".join(details)
         + "</article>"
     )
@@ -178,6 +221,24 @@ def render_html(findings: list[Finding], incomplete: list[str] | None = None) ->
       margin: .75rem 0; padding: 1rem; border: 1px solid #dce3ed; border-radius: .6rem;
     }}
     .finding summary {{ cursor: pointer; font-weight: 650; }}
+    .screenshot-card {{
+      background: #fff; color: #242424; border: 1px solid #000; padding: 28px 32px;
+      max-width: 720px; margin: 1rem 0; font: 15px/1.5 system-ui, sans-serif;
+    }}
+    .screenshot-summary {{
+      display: inline-block; margin: 0 0 24px; padding: 5px 9px;
+      background: #ffffcc; border: 1px solid #a52b26; color: #a52b26;
+      font-weight: 650;
+    }}
+    .screenshot-fields {{
+      display: grid; grid-template-columns: 90px minmax(0, 1fr);
+      gap: 10px 16px; margin: 0;
+    }}
+    .screenshot-fields dt {{ color: #666; }}
+    .screenshot-fields dd {{ margin: 0; overflow-wrap: anywhere; }}
+    .screenshot-emphasis {{ color: #a52b26; font-weight: 650; }}
+    .screenshot-card ul {{ margin-bottom: 0; }}
+    .screenshot-card li {{ white-space: pre-wrap; }}
     .copy-controls {{ margin: .75rem 0; }}
     .text {{ white-space: pre-wrap; line-height: 1.55; }}
     .table-container {{ overflow-x: auto; }}
