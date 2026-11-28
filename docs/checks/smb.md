@@ -13,9 +13,13 @@ ad-kit check smb
 
 ## Probes
 
-ad-kit uses Impacket to negotiate SMB, test an empty-credential session, and
-enumerate shares via SRVS RPC. On Domain Controllers, it also enumerates account
-names via SAMR RPC. Share and user enumeration are independent and reuse the
+ad-kit uses Impacket's
+[`SMBConnection`](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py)
+to negotiate SMB and test an empty-credential session, and its
+[`SRVS`](https://github.com/fortra/impacket/blob/master/impacket/dcerpc/v5/srvs.py)
+RPC implementation to enumerate shares. On Domain Controllers, it also uses
+[`SAMR`](https://github.com/fortra/impacket/blob/master/impacket/dcerpc/v5/samr.py)
+RPC to enumerate account names. Share and user enumeration are independent and reuse the
 same empty-credential session, which may be anonymous, Guest-mapped, or of
 unverified identity. Names are resolved using the specified Domain Controller's
 DNS service.

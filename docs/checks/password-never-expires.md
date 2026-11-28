@@ -1,7 +1,7 @@
 # Password Never Expires Check
 
 Identifies enabled user accounts configured with a non-expiring password
-(`DONT_EXPIRE_PASSWD`).
+([`DONT_EXPIRE_PASSWD`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)).
 
 ```bash
 ad-kit check password-never-expires
@@ -12,8 +12,11 @@ ad-kit check password-never-expires
 
 ## Probes and evidence
 
-AD-KIT uses Impacket to authenticate and search the domain naming context for
-the `DONT_EXPIRE_PASSWD` flag. It records the LDAP filter and returned account
+AD-KIT uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+to authenticate and search the domain naming context for the
+[`DONT_EXPIRE_PASSWD`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)
+flag. It records the LDAP filter and returned account
 names as evidence without recording the password. If the authenticated identity
 or search cannot be confirmed, the check is reported as incomplete.
 
@@ -22,7 +25,9 @@ and primary-group membership in monitored privileged groups.
 
 ## What it checks
 
-ad-kit lists accounts with the `DONT_EXPIRE_PASSWD` flag set and reports enabled
+ad-kit lists accounts with the
+[`DONT_EXPIRE_PASSWD`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)
+flag set and reports enabled
 user accounts. Machine accounts (names ending in `$`) are excluded because their
 secrets rotate independently of this flag. Disabled accounts are excluded.
 Failed or incomplete searches are reported as incomplete rather than as an

@@ -12,8 +12,11 @@ ad-kit check pre2k
 
 ## Probes and evidence
 
-ad-kit uses Impacket directly to query candidate accounts, request TGTs and
-validate them against LDAP. It does not invoke NetExec for this check.
+ad-kit uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+to query candidate accounts and validate tickets against LDAP, and
+[`getKerberosTGT`](https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py)
+to request TGTs. It does not invoke NetExec for this check.
 
 ## What it checks
 
@@ -43,7 +46,9 @@ recorded as incomplete but does not prevent validation of the in-memory ticket.
 
 When a computer account is created with the "Assign this computer account as a
 pre-Windows 2000 computer" option, the account password is derived
-predictably: the `sAMAccountName` is taken, the trailing `$` is removed, and
+predictably: the
+[`sAMAccountName`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-samaccountname)
+is taken, the trailing `$` is removed, and
 the first 14 characters are lowercased to form the password.
 
 This sizeable, predictable password can be used to request a Kerberos TGT, so

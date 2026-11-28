@@ -13,7 +13,8 @@ ad-kit check dns
 
 ## Commands run
 
-ad-kit uses bloodyAD to add and remove a temporary `dnsRecord`:
+ad-kit uses bloodyAD to add and remove a temporary
+[`dnsRecord`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-dnsrecord):
 
 ```bash
 bloodyAD -u <username> -p <password> -d <domain> --dc-ip <dc_ip> add dnsRecord <name> <ip>
@@ -25,8 +26,12 @@ The [`add dnsRecord`](https://github.com/CravateRouge/bloodyAD/wiki/User-Guide#a
 ## What it checks
 
 ad-kit verifies whether a standard domain user can modify DNS data by adding a
-temporary `dnsRecord` entry, checking the exact node and A value using an
-authenticated LDAP base search in the default domain DNS partition, and
+temporary
+[`dnsRecord`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-dnsrecord)
+entry, checking the exact node and A value using an
+authenticated LDAP base search with Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+in the default domain DNS partition, and
 attempting to remove it. This confirms the directory record, not DNS
 resolution. A failed or inconclusive confirmation is marked incomplete
 and does not prevent cleanup or invalidate a confirmed creation. If removal cannot be

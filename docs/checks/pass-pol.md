@@ -13,11 +13,15 @@ ad-kit check pass-pol
 
 ## LDAP queries
 
-AD-KIT reads the default domain policy with authenticated Impacket LDAP. If the
+AD-KIT reads the default domain policy with Impacket's authenticated
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py).
+If the
 optional fine-grained policy assessment is selected, it also queries password
 settings objects and their assignments. Evidence is saved in
 `ad-kit/evidence/password-policy-fine-grained.txt`.
-The check also queries the testing account's `msDS-ResultantPSO` attribute.
+The check also queries the testing account's
+[`msDS-ResultantPSO`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-msds-resultantpso)
+attribute.
 When a policy is returned, a second query identifies its full distinguished
 name and matches its settings to the enumerated policies. These outputs are
 saved as `password-policy-resultant.txt` and `password-policy-resultant-pso.txt`

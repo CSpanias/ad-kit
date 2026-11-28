@@ -32,7 +32,8 @@ than the "with PAC" TGT indicates the controller is vulnerable.
 NoPAC chains two issues:
 
 - [`CVE-2021-42278`](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42278)
-  is `sAMAccountName` spoofing: an account can be renamed to match a Domain
+  is [`sAMAccountName`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-samaccountname)
+  spoofing: an account can be renamed to match a Domain
   Controller (minus the trailing `$`).
 - [`CVE-2021-42287`](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42287)
   is a KDC lookup flaw: requesting a service ticket for a nonexistent account
@@ -47,9 +48,13 @@ a privileged user such as Administrator.
 ## Why it matters
 
 A vulnerable controller can be abused to escalate a standard domain account up
-to Domain Administrator. NoPAC and `sAMAccountName` spoofing are independent
+to Domain Administrator. NoPAC and
+[`sAMAccountName`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-samaccountname)
+spoofing are independent
 conditions: a controller may be NoPAC-vulnerable while still blocking the
-rename (for example with `ms-DS-MachineAccountQuota` set to zero). Patching is
+rename (for example with
+[`ms-DS-MachineAccountQuota`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-ms-ds-machineaccountquota)
+set to zero). Patching is
 the only complete fix.
 
 ## Findings

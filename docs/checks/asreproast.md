@@ -22,8 +22,9 @@ in unauthenticated mode against the filtered domain user list:
 GetNPUsers.py <domain>/ -dc-ip <dc_ip> -format hashcat -outputfile <outfile> -usersfile <users_file> -no-pass
 ```
 
-When credentials are available, AD-KIT also uses Impacket for authenticated
-LDAP group membership searches and records the search evidence.
+When credentials are available, AD-KIT also uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+for authenticated group membership searches and records the search evidence.
 
 ## What it checks
 

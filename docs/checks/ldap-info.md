@@ -13,16 +13,22 @@ ad-kit check ldap-info
 
 ## Probes and evidence
 
-AD-KIT uses Impacket to search the domain for the four attributes in one
-authenticated, paged LDAP query. The login password is not recorded.
+AD-KIT uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+to search the domain for the four attributes in one authenticated, paged LDAP
+query. The login password is not recorded.
 
 ## What it checks
 
 ad-kit collects account attributes:
 
-- `description` on user objects.
-- `info` informational fields.
-- `userPassword` and `unixUserPassword` password attributes.
+- [`description`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-description)
+  on user objects.
+- [`info`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-info)
+  informational fields.
+- [`userPassword`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-userpassword)
+  and [`unixUserPassword`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-unixuserpassword)
+  password attributes.
 
 Description and info values are checked for whole credential-related terms,
 such as password, secret, credential, and token. Generic service names such as
@@ -36,9 +42,13 @@ evidence. Finding evidence and saved LDAP output retain the full values.
 
 ## How it works
 
-Administrators sometimes leave operational notes in the `description` and
-`info` fields that include passwords, account details, or infrastructure
-information. The `userPassword` and `unixUserPassword` attributes can expose
+Administrators sometimes leave operational notes in the
+[`description`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-description)
+and [`info`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-info)
+fields that include passwords, account details, or infrastructure information.
+The [`userPassword`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-userpassword)
+and [`unixUserPassword`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-unixuserpassword)
+attributes can expose
 password or hash values to authenticated users depending on the directory
 configuration and its access controls. Keyword matches and returned
 password-attribute values require review; they do not prove that usable

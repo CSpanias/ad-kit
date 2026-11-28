@@ -20,8 +20,9 @@ ad-kit runs Impacket
 GetUserSPNs.py <domain>/<username>:<password> -dc-ip <dc_ip> -request -outputfile <outfile>
 ```
 
-AD-KIT also uses Impacket for authenticated LDAP group membership searches
-and records the search evidence.
+AD-KIT also uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+for authenticated group membership searches and records the search evidence.
 
 ## What it checks
 

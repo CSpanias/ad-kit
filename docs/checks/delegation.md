@@ -14,7 +14,9 @@ ad-kit check delegation
 
 ## Probes and evidence
 
-AD-KIT uses authenticated Impacket LDAP searches for delegation attributes.
+AD-KIT uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+for authenticated searches of delegation attributes.
 Resource-based delegation security descriptors are read and their trustee SIDs
 are resolved in batches. Failed or unresolved trustee lookups are recorded as
 incomplete.

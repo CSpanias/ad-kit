@@ -1,7 +1,7 @@
 # Password Not Required Check
 
 Identifies enabled user accounts configured without a required password
-(`PASSWD_NOTREQD`).
+([`PASSWD_NOTREQD`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)).
 
 ```bash
 ad-kit check password-not-required
@@ -12,8 +12,11 @@ ad-kit check password-not-required
 
 ## Probes and evidence
 
-AD-KIT uses Impacket to authenticate and search the domain naming context for
-the `PASSWD_NOTREQD` flag. It records the LDAP filter and returned account names
+AD-KIT uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+to authenticate and search the domain naming context for the
+[`PASSWD_NOTREQD`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)
+flag. It records the LDAP filter and returned account names
 as evidence without recording the password. If the authenticated identity or
 search cannot be confirmed, the check is reported as incomplete.
 
@@ -22,7 +25,9 @@ and primary-group membership in monitored privileged groups.
 
 ## What it checks
 
-ad-kit lists accounts with the `PASSWD_NOTREQD` flag set and reports enabled
+ad-kit lists accounts with the
+[`PASSWD_NOTREQD`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)
+flag set and reports enabled
 user accounts. Machine accounts (names ending in `$`) are excluded because this
 flag is expected on them and does not indicate a weak or blank password.
 When accounts are found, ad-kit queries the monitored privileged groups together

@@ -24,8 +24,10 @@ arguments directly rather than invoking a shell.
 
 ### Domain discovery, credential validation and DC enumeration
 
-ad-kit reads the selected DC's LDAP RootDSE, performs identity-verified
-authenticated LDAP binds, and checks privileged group membership using LDAP.
+ad-kit uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+to read the selected DC's LDAP RootDSE, perform identity-verified authenticated
+LDAP binds, and check privileged group membership.
 It queries LDAP for DC computer accounts and resolves their hostnames using
 the selected DC's DNS service. DNS or LDAP failures are reported rather than
 silently excluding controllers.

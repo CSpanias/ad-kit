@@ -12,8 +12,11 @@ ad-kit check maq
 
 ## Probes and commands
 
-AD-KIT reads the quota and linked policy scopes using authenticated Impacket
-LDAP, then checks linked SYSVOL security templates over SMB for an
+AD-KIT reads the quota and linked policy scopes using Impacket's authenticated
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py),
+then checks linked SYSVOL security templates using its
+[`SMBConnection`](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py)
+for an
 `Authenticated Users` machine-account privilege assignment. This is not an
 effective-policy calculation; the table's Linked Policy Assignment is not proof
 that the assignment applies to a particular domain controller. Unreadable
@@ -28,7 +31,7 @@ password is not recorded in the evidence.
 
 ad-kit:
 
-1. Reads the [`ms-DS-MachineAccountQuota`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/default-workstation-numbers-join-domain)
+1. Reads the [`ms-DS-MachineAccountQuota`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-ms-ds-machineaccountquota)
    value and checks for an `Authenticated Users` assignment in linked policies.
 2. If the quota is greater than zero, attempts to create a test machine account.
 3. Authenticates as the machine account, then deletes it and records the

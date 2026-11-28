@@ -12,17 +12,22 @@ ad-kit check privileged
 
 ## Probes and evidence
 
-AD-KIT uses authenticated Impacket LDAP searches to read enabled users,
+AD-KIT uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+for authenticated searches to read enabled users,
 privileged groups, the domain SID, built-in account status, and DCSync trustee
 status. It batches SID lookups and records LDAP evidence without credentials.
-It also runs Impacket's DACL reader:
+It also runs Impacket's
+[`dacledit.py`](https://github.com/fortra/impacket/blob/master/examples/dacledit.py)
+DACL reader:
 
 ```bash
 dacledit.py -action read -rights DCSync -ace-type allowed -target-sid <domain_sid> -dc-ip <dc_ip> <domain>/<username>:<password>
 ```
 
 The LDAP query selects enabled normal user accounts and reads their
-`adminCount` attributes.
+[`adminCount`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-admincount)
+attributes.
 
 Privileged group searches cover direct and primary-group membership, not nested
 membership. Large groups use ranged member retrieval.
@@ -30,14 +35,16 @@ membership. Large groups use ranged member retrieval.
 ## What it checks
 
 The console shows counts, percentages, and assessments for each group and the
-`adminCount=1` indicator. `adminCount=1` can be stale and does not by itself
+[`adminCount=1`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-admincount)
+indicator. This value can be stale and does not by itself
 confirm current privileged access.
 
 ad-kit:
 
 - Compares membership of high-privilege groups against the number of enabled
   users (flagged above 10%).
-- Counts enabled user accounts marked with `adminCount=1` (flagged at 25% or
+- Counts enabled user accounts marked with
+  [`adminCount=1`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-admincount) (flagged at 25% or
   more of enabled users). Disabled and computer accounts are excluded from
   both counts. User-type service accounts remain included unless excluded
   during enumeration; account type does not establish whether an account is
@@ -91,7 +98,8 @@ reported allow entry does not guarantee effective access.
 
 - **Group membership** proportional to the domain indicates that privileged
   access is distributed more broadly than intended.
-- **`adminCount=1`** marks accounts protected by privileged groups, but can
+- **[`adminCount=1`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-admincount)**
+  marks accounts protected by privileged groups, but can
   remain set after membership is removed, so it flags accounts needing review.
 - **Built-in Guest and Administrator** are well-known, high-value identities
   that should be controlled carefully.

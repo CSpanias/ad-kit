@@ -13,7 +13,9 @@ ad-kit check ldap
 
 ## Probes and evidence
 
-For each Domain Controller, AD-KIT uses Impacket directly:
+For each Domain Controller, AD-KIT uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+directly:
 
 - It attempts an unsigned NTLM/SASL LDAP bind with an empty username and password.
 - It tests LDAPS channel binding with a randomly generated test identity and

@@ -12,11 +12,14 @@ ad-kit check scriptPath
 
 ## Probes and evidence
 
-AD-KIT reads user logon script paths with an authenticated Impacket LDAP
+AD-KIT reads user logon script paths with an authenticated Impacket
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
 search and records the search and results as evidence without the login password.
 
 The resolved SMB paths are then inspected using write-capable file handles
-(Impacket, in-process - no separate shell command).
+(Impacket's
+[`SMBConnection`](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py),
+in-process - no separate shell command).
 If an ACL query fails, ad-kit records the incomplete check and still attempts
 the write-access probe where possible.
 The console shows access status and adds a Notes column when there are errors;
