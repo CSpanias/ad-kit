@@ -1237,7 +1237,7 @@ def test_admin_cleanup_failure_warns(monkeypatch, kind, cleanup):
         run = policy.run_dns_checks
         expected = ("DNS record", "ad-kit-test.example.test", "dns-record-create")
 
-    if cleanup == "error":
+    if cleanup == "error" and kind == "dns":
         with pytest.raises(CheckExecutionError):
             run("password")
     else:

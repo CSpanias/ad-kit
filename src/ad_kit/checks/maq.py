@@ -5,6 +5,7 @@ Machine Account Quota assessment checks.
 import io
 import re
 import secrets
+import sys
 from typing import TypeVar
 
 from impacket import nt_errors
@@ -370,18 +371,20 @@ def maq_check(
                         "machine account", f"{machine_name}$", "maq-create-machine"
                     )
                 if results["machine_created"]:
+                    interrupted = sys.exc_info()[0] is not None
                     try:
                         results["machine_deleted"] = delete_machine_account(
                             "maq-delete-machine", dc_ip, domain, username, password, machine_name
                         )
                     except CheckExecutionError as exc:
-                        record_incomplete("MAQ machine cleanup", dc_ip, str(exc))
+                        record_incomplete("MAQ machine cleanup", dc_ip, str(exc), notify=False)
                     finally:
                         if not results["machine_deleted"]:
                             results["cleanup_method"] = "Domain Admin Required"
-                            warn_test_artifact_remaining(
-                                "machine account", f"{machine_name}$", "maq-create-machine"
-                            )
+                            if interrupted or sys.exc_info()[0] is not None:
+                                warn_test_artifact_remaining(
+                                    "machine account", f"{machine_name}$", "maq-create-machine"
+                                )
                     if results["machine_deleted"]:
                         results["cleanup_method"] = "Standard User"
 

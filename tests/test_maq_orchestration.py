@@ -8,6 +8,7 @@ from rich.table import Table
 
 from ad_kit.commands.checks import policy
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence
+from ad_kit.core.exceptions import CheckExecutionError
 
 
 @pytest.mark.parametrize(
@@ -141,7 +142,7 @@ def test_maq_admin_cleanup_can_be_declined(monkeypatch):
 
 
 @pytest.mark.parametrize("retry", [True, False])
-def test_maq_separates_cleanup_warning_and_prompt(monkeypatch, retry):
+def test_maq_explains_cleanup_before_prompt_and_warns_only_at_end(monkeypatch, retry):
     output = io.StringIO()
     console = Console(file=output, width=160)
     monkeypatch.setattr(policy, "console", console)
@@ -151,14 +152,13 @@ def test_maq_separates_cleanup_warning_and_prompt(monkeypatch, retry):
     })
     monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
     result = {
-        "machine_account_quota": "0", "machine_join_group": "Authenticated Users",
-        "machine_created": True, "machine_deleted": False,
+        "machine_account_quota": "10", "machine_join_group": "Authenticated Users",
+        "machine_created": True, "machine_authenticated": True, "machine_deleted": False,
         "cleanup_method": "Domain Admin Required", "machine_name": "ADKIT-TEST",
         "machine_password": "machine-secret",
     }
 
     def check(*_args):
-        console.print("[!] Cleanup was not confirmed.", markup=False)
         return result
 
     def confirm(message, **_kwargs):
@@ -178,11 +178,18 @@ def test_maq_separates_cleanup_warning_and_prompt(monkeypatch, retry):
         lambda *_args: console.print("[!] Manual cleanup required.", markup=False),
     )
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
+    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
     policy.run_maq_checks("password")
     text = output.getvalue()
-    assert "Cleanup was not confirmed.\n\nRetry machine account cleanup" in text
-    expected = "Domain Administrator Username:" if retry else "[!] Manual cleanup required."
-    assert f"[y/N]: {'y' if retry else 'n'}\n\n{expected}" in text
+    prompt = text.index("Retry machine account cleanup")
+    assert text.index("Machine Account Quota: 10") < prompt
+    assert text.index("Created machine account ADKIT-TEST$") < prompt
+    assert "standard user cleanup was not confirmed" in text[:prompt]
+    if retry:
+        assert "[y/N]: y\n\nDomain Administrator Username:" in text
+        assert "Manual cleanup required." not in text
+    else:
+        assert text.rstrip().endswith("[!] Manual cleanup required.")
 
 
 def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeypatch):
@@ -199,6 +206,7 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
         append_captured_evidence([
             CheckEvidence("maq", [], "Quota: 10", ""),
             CheckEvidence("maq-computer-containers", [], "Object: container\n" * 120, ""),
+            CheckEvidence("maq-policy", [], "Target: dc\nResult: Unknown", ""),
             CheckEvidence("maq-create-machine", [], "LDAP result: insufficientAccessRights", ""),
         ])
         return {
@@ -212,9 +220,85 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     monkeypatch.setattr(policy, "record_findings", findings.extend)
     policy.run_maq_checks("password")
     text = output.getvalue()
-    assert "Quota: 10" in text
+    assert "ms-DS-MachineAccountQuota: 10" in text
     assert "insufficientAccessRights" in text
-    assert "maq-computer-containers.txt" in text
+    assert "maq-computer-containers.txt" not in text
     assert "Object: container" not in text
+    assert "1. Checking MAQ" in text
+    assert "2. Creating a machine account" in text
+    assert text.count("1. Checking MAQ") == 1
+    assert "Result: Unknown" in text
     assert len(text.splitlines()) < 30
     assert not any("manual remediation" in item for item in findings[0].evidence)
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_maq_failed_admin_cleanup_warns_after_evidence(monkeypatch, raises):
+    output = io.StringIO()
+    console = Console(file=output, width=160)
+    incomplete = []
+    monkeypatch.setattr(policy, "console", console)
+    monkeypatch.setattr(policy, "print_section", lambda title: print(title, file=output))
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+    })
+    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
+
+    def check(*_args):
+        append_captured_evidence([CheckEvidence("maq", [], "Quota: 10", "")])
+        return {
+            "machine_account_quota": "10", "machine_join_group": "Unknown",
+            "machine_created": True, "machine_authenticated": True,
+            "machine_deleted": False, "cleanup_method": "Domain Admin Required",
+            "machine_name": "ADKIT-TEST",
+        }
+
+    def cleanup(*_args):
+        append_captured_evidence([
+            CheckEvidence("maq-delete-machine-da", [], "Error: cleanup failed", "")
+        ])
+        if raises:
+            raise CheckExecutionError("maq-delete-machine-da", [], stderr="cleanup failed")
+        return False
+
+    monkeypatch.setattr(policy, "maq_check", check)
+    monkeypatch.setattr(policy.typer, "confirm", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(policy, "authenticate_domain_admin", lambda: ("admin", "secret"))
+    monkeypatch.setattr(policy, "delete_machine_account", cleanup)
+    monkeypatch.setattr(
+        policy, "record_incomplete", lambda *args, **kwargs: incomplete.append(args)
+    )
+    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
+    monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
+    monkeypatch.setattr(
+        policy, "warn_test_artifact_remaining",
+        lambda *_args: console.print("[!] Manual cleanup required.", markup=False),
+    )
+    policy.run_maq_checks("password")
+    text = output.getvalue()
+    assert "5. Removing the machine account as Domain Administrator" in text
+    assert "Error: cleanup failed" in text
+    assert text.rstrip().endswith("[!] Manual cleanup required.")
+    assert bool(incomplete) is raises
+
+
+def test_maq_interrupted_cleanup_prompt_warns(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user",
+    })
+    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(policy, "maq_check", lambda *_args: {
+        "machine_account_quota": "10", "machine_join_group": "Unknown",
+        "machine_created": True, "machine_deleted": False,
+        "cleanup_method": "Domain Admin Required", "machine_name": "ADKIT-TEST",
+    })
+
+    def interrupt(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(policy.typer, "confirm", interrupt)
+    monkeypatch.setattr(policy, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
+    with pytest.raises(KeyboardInterrupt):
+        policy.run_maq_checks("password")
+    assert warnings == [("machine account", "ADKIT-TEST$", "maq-create-machine")]

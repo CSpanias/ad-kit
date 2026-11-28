@@ -171,7 +171,7 @@ def _probe(monkeypatch, tmp_path, add=0, delete=0, auth_error=None, admin_delete
     monkeypatch.setattr(maq, "verify_ldap_identity", lambda *_args: "u:EXAMPLE\\user")
     warnings, incomplete, requests, connections = [], [], [], []
     monkeypatch.setattr(maq, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
-    monkeypatch.setattr(maq, "record_incomplete", lambda *args: incomplete.append(args))
+    monkeypatch.setattr(maq, "record_incomplete", lambda *args, **_kwargs: incomplete.append(args))
 
     class LDAP:
         def __init__(self, *_args, **kwargs):
@@ -307,6 +307,18 @@ def test_maq_interrupted_auth_still_attempts_cleanup(monkeypatch, tmp_path):
     assert len(requests) == 2 and not warnings
 
 
+@pytest.mark.parametrize(
+    ("auth_error", "delete"),
+    [(KeyboardInterrupt(), 50), (None, KeyboardInterrupt())],
+)
+def test_maq_interruption_warns_if_cleanup_unconfirmed(monkeypatch, tmp_path, auth_error, delete):
+    requests, _, warnings, _ = _probe(monkeypatch, tmp_path, auth_error=auth_error, delete=delete)
+    with pytest.raises(KeyboardInterrupt):
+        maq.maq_check("dc", "user", "standard-secret")
+    assert len(requests) == 2
+    assert warnings == [("machine account", "ADKIT-AAAA$", "maq-create-machine")]
+
+
 def test_maq_admin_retry_uses_direct_ldap_and_captures_evidence(monkeypatch, tmp_path):
     requests, _, _, _ = _probe(monkeypatch, tmp_path, delete=50, admin_delete=0)
     output = io.StringIO()
@@ -318,6 +330,8 @@ def test_maq_admin_retry_uses_direct_ldap_and_captures_evidence(monkeypatch, tmp
     monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(policy.typer, "confirm", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(policy, "authenticate_domain_admin", lambda: ("admin", "admin-secret"))
+    warnings = []
+    monkeypatch.setattr(policy, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
     findings = []
     monkeypatch.setattr(policy, "record_findings", findings.extend)
     policy.run_maq_checks("standard-secret")
@@ -325,6 +339,17 @@ def test_maq_admin_retry_uses_direct_ldap_and_captures_evidence(monkeypatch, tmp
     assert "Domain Administrator" in output.getvalue()
     assert "insufficientAccessRights" in output.getvalue()
     assert "LDAP result: success" in output.getvalue()
+    text = output.getvalue()
+    headings = [
+        "2. Creating a machine account",
+        "3. Authenticating as the machine account via SMB",
+        "4. Removing the machine account as standard user",
+        "5. Removing the machine account as Domain Administrator",
+    ]
+    assert [text.index(heading) for heading in headings] == sorted(
+        text.index(heading) for heading in headings
+    )
+    assert not warnings
     assert "standard-secret" not in output.getvalue() and "admin-secret" not in output.getvalue()
     assert "AAAAAAAA" not in output.getvalue()
     assert "success" in (tmp_path / "maq-delete-machine-da.txt").read_text(encoding="utf-8")
@@ -337,4 +362,4 @@ def test_maq_unconfirmed_cleanup_requires_admin(monkeypatch, tmp_path, delete):
     results = maq.maq_check("dc", "user", "standard-secret")
     assert len(requests) == 2 and not results["machine_deleted"]
     assert results["cleanup_method"] == "Domain Admin Required"
-    assert warnings == [("machine account", "ADKIT-AAAA$", "maq-create-machine")]
+    assert not warnings

@@ -696,51 +696,46 @@ def run_maq_checks(
         ),
     )
 
-    retry_cleanup = False
     if maq_results["cleanup_method"] == "Domain Admin Required":
-        console.print()
-        retry_cleanup = typer.confirm(
-            "Retry machine account cleanup using Domain Administrator credentials?",
-            default=False,
-        )
-        console.print()
-
-    if retry_cleanup:
-
+        cleanup_decided = False
         try:
-            da_user, da_pass = authenticate_domain_admin()
+            console.print(
+                f"Machine Account Quota: {maq_value}\n"
+                f"Created machine account {maq_results['machine_name']}$; "
+                "standard user cleanup was not confirmed.",
+                markup=False,
+            )
+            console.print()
+            retry_cleanup = typer.confirm(
+                "Retry machine account cleanup using Domain Administrator credentials?",
+                default=False,
+            )
+            console.print()
 
-            with capture_check_evidence() as cleanup_evidence:
-                maq_results["machine_deleted"] = delete_machine_account(
-                    "maq-delete-machine-da", session_data["dc_ip"],
-                    session_data["domain"], da_user, da_pass,
-                    maq_results["machine_name"],
+            if retry_cleanup:
+                da_user, da_pass = authenticate_domain_admin()
+                with capture_check_evidence() as cleanup_evidence:
+                    try:
+                        maq_results["machine_deleted"] = delete_machine_account(
+                            "maq-delete-machine-da", session_data["dc_ip"],
+                            session_data["domain"], da_user, da_pass,
+                            maq_results["machine_name"],
+                        )
+                    except CheckExecutionError as exc:
+                        record_incomplete("MAQ administrator cleanup", session_data["dc_ip"],
+                                          str(exc), notify=False)
+                evidence.extend(cleanup_evidence)
+            maq_results["cleanup_method"] = (
+                "Domain Administrator" if maq_results["machine_deleted"]
+                else "Manual Intervention Required"
+            )
+            cleanup_decided = True
+        finally:
+            if not cleanup_decided and not maq_results["machine_deleted"]:
+                warn_test_artifact_remaining(
+                    "machine account", f"{maq_results['machine_name']}$",
+                    "maq-create-machine",
                 )
-            evidence.extend(cleanup_evidence)
-        except (ADKitError, KeyboardInterrupt):
-            warn_test_artifact_remaining(
-                "machine account", f"{maq_results['machine_name']}$",
-                "maq-create-machine",
-            )
-            raise
-
-        if maq_results["machine_deleted"]:
-
-            maq_results["cleanup_method"] = "Domain Administrator"
-
-        else:
-
-            maq_results["cleanup_method"] = "Manual Intervention Required"
-            warn_test_artifact_remaining(
-                "machine account", f"{maq_results['machine_name']}$",
-                "maq-create-machine",
-            )
-    elif maq_results["cleanup_method"] == "Domain Admin Required":
-        maq_results["cleanup_method"] = "Manual Intervention Required"
-        warn_test_artifact_remaining(
-            "machine account", f"{maq_results['machine_name']}$",
-            "maq-create-machine",
-        )
 
     table.add_row("Machine Cleanup", maq_results["cleanup_method"])
 
@@ -800,18 +795,38 @@ def run_maq_checks(
 
     if generated_findings and evidence:
         print_section("Machine Account Quota - Probe Evidence")
-        for index, record in enumerate(evidence):
-            if index:
-                console.print()
-            excerpt = None
+        titles = {
+            "maq": "1. Checking MAQ",
+            "maq-policy": "1. Checking MAQ",
+            "maq-create-machine": "2. Creating a machine account",
+            "maq-auth-machine": "3. Authenticating as the machine account via SMB",
+            "maq-delete-machine": "4. Removing the machine account as standard user",
+            "maq-delete-machine-da": "5. Removing the machine account as Domain Administrator",
+        }
+        previous_title = None
+        for record in evidence:
             if record.name == "maq-computer-containers":
-                excerpt = (
-                    "Full computer-container search results are available in "
-                    "maq-computer-containers.txt."
+                continue
+            title = titles.get(record.name, record.name)
+            if previous_title is not None:
+                console.print()
+            if title != previous_title:
+                console.print(Text(title, style="bold cyan"))
+            excerpt = None
+            if record.name == "maq":
+                excerpt = f"Target: {session_data['dc_ip']}\nms-DS-MachineAccountQuota: {maq_value}"
+            elif record.name == "maq-policy" and previous_title == title:
+                excerpt = "\n".join(
+                    line for line in record.stdout.splitlines() if not line.startswith("Target: ")
                 )
             console.print(format_check_evidence(record, excerpt), markup=False, highlight=False)
+            previous_title = title
 
     record_findings(generated_findings)
+    if maq_results["cleanup_method"] == "Manual Intervention Required":
+        warn_test_artifact_remaining(
+            "machine account", f"{maq_results['machine_name']}$", "maq-create-machine",
+        )
 
 def run_dns_checks(
     std_pass: str | None = None,
