@@ -961,26 +961,25 @@ def test_ldap_anonymous_evidence_limits_results_and_marks_missing_rows(monkeypat
     monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
     records = [
         unauthenticated.CheckEvidence(
-            "ldap-DC", ["nxc", "ldap", "DC"], "standalone login", "",
+            "ldap-DC", [], "standalone login", "",
         ),
         unauthenticated.CheckEvidence(
-            "ldap-anonymous-users-DC",
-            ["nxc", "ldap", "DC", "-u", "", "-p", "", "--users"],
-            "LDAP dc 389 DC Enumerated 12 domain users: EXAMPLE\n"
-            "LDAP dc 389 DC -Username- -Last PW Set- -BadPW- -Description-\n"
-            + "".join(
-                f"LDAP dc 389 DC user{i:02} 2024-01-01 0 example\n" for i in range(12)
-            ),
-            "",
+            "ldap-anonymous-users-DC", [],
+            "Target: DC\nBind: NTLM/SASL with empty username and password\n"
+            "Filter: (sAMAccountType=805306368)\n"
+            "Search response: success; 12 user entries returned\nUsers:\n"
+            + "".join(f"  user{i:02}\n" for i in range(12)), "",
         )
     ]
     result = [{"dc_hostname": "DC", "anonymous_bind": "[red]✗ Permitted[/red]"}]
     unauthenticated._show_anonymous_evidence(records, result, "ldap")
     text = output.getvalue()
-    assert "Anonymous evidence - DC\n\n$ nxc ldap" in text
-    assert "$ nxc ldap DC -u '' -p '' --users" in text
+    assert "Anonymous evidence - DC\n\nTarget: DC" in text
+    assert "Bind: NTLM/SASL with empty username and password" in text
+    assert "Filter: (sAMAccountType=805306368)" in text
+    assert "$ nxc" not in text
     assert "standalone login" not in text
-    assert "Enumerated 12 domain users" in text
+    assert "12 user entries returned" in text
     assert "user09" in text and "user10" not in text
     monkeypatch.setattr(console_helpers, "console", unauthenticated.console)
     console_helpers.print_section("Password Policy")
@@ -990,12 +989,10 @@ def test_ldap_anonymous_evidence_limits_results_and_marks_missing_rows(monkeypat
     output.seek(0)
     output.truncate()
     records[1] = unauthenticated.CheckEvidence(
-        "ldap-anonymous-users-DC", ["nxc", "ldap", "DC", "--users"],
-        "LDAP dc 389 DC [-] search denied", "",
+        "ldap-anonymous-users-DC", [], "search denied", "",
     )
     unauthenticated._show_anonymous_evidence(records, result, "ldap")
-    assert "search denied" in output.getvalue()
-    assert "No user or share rows confirmed" in output.getvalue()
+    assert output.getvalue() == ""
 
 
 def test_missing_anonymous_evidence_leaves_section_spacing_to_heading(monkeypatch):
@@ -1015,8 +1012,10 @@ def test_anonymous_evidence_separates_records_without_trailing_blank(monkeypatch
     monkeypatch.setattr(unauthenticated, "console", console)
     monkeypatch.setattr(console_helpers, "console", console)
     records = [
-        unauthenticated.CheckEvidence("ldap-DC", ["first"], "first output", ""),
-        unauthenticated.CheckEvidence("ldap-anonymous-users-DC", ["second"], "denied", ""),
+        unauthenticated.CheckEvidence("ldap-DC", [], "first output", ""),
+        unauthenticated.CheckEvidence(
+            "ldap-anonymous-users-DC", [], "Bind: empty credentials\nUsers:\n  alice", ""
+        ),
     ]
     unauthenticated._show_anonymous_evidence(
         records, [{"dc_hostname": "DC", "anonymous_bind": "[red]✗ Permitted[/red]"}], "ldap"
@@ -1024,8 +1023,7 @@ def test_anonymous_evidence_separates_records_without_trailing_blank(monkeypatch
     console_helpers.print_section("Next")
     text = output.getvalue()
     assert "first output" not in text
-    assert "$ second\n" in text
-    assert "No user or share rows confirmed in this output.\n\n[Next]\n" in text
+    assert "Bind: empty credentials\nUsers:\n  alice\n\n[Next]\n" in text
 
 
 @pytest.mark.parametrize("with_host", [False, True])
@@ -1142,18 +1140,13 @@ def test_ldap_selects_one_sample_with_users_over_unconfirmed_results(monkeypatch
     monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
     records = [
         unauthenticated.CheckEvidence(
-            "ldap-anonymous-users-DC1", ["nxc", "ldap", "DC1", "--users"],
-            "LDAP dc1 389 DC1 [-] search denied", "",
+            "ldap-anonymous-users-DC1", [], "search denied", "",
         ),
         unauthenticated.CheckEvidence(
-            "ldap-anonymous-users-DC2", ["nxc", "ldap", "DC2", "--users"],
-            "LDAP dc2 389 DC2 -Username- -Last PW Set- -BadPW- -Description-\n"
-            "LDAP dc2 389 DC2 alice 2024-01-01 0 example\n", "",
+            "ldap-anonymous-users-DC2", [], "Users:\n  alice", "",
         ),
         unauthenticated.CheckEvidence(
-            "ldap-anonymous-users-DC3", ["nxc", "ldap", "DC3", "--users"],
-            "LDAP dc3 389 DC3 -Username- -Last PW Set- -BadPW- -Description-\n"
-            "LDAP dc3 389 DC3 bob 2024-01-01 0 example\n", "",
+            "ldap-anonymous-users-DC3", [], "Users:\n  bob", "",
         ),
     ]
     results = [

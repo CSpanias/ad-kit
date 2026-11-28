@@ -42,14 +42,14 @@ def _warn_missing_tools(tools: dict[str, str]) -> bool:
 def check_preflight(modules: list[str]) -> None:
     """Warn about known prerequisites without preventing partial execution."""
     print_section("Preflight")
-    tools = {"nxc": "netexec"}
+    tools = {"nxc": "netexec"} if any(module != "ldap" for module in modules) else {}
     for module in modules:
         tools.update(CHECK_TOOLS.get(module, ()))
     missing = _warn_missing_tools(tools)
 
     session_path = ARTEFACTS_DIR / "session.json"
     session = None
-    if any(module != "ldap" for module in modules):
+    if modules:
         try:
             session = json.loads(session_path.read_text(encoding="utf-8"))
             if not isinstance(session, dict):
@@ -75,7 +75,10 @@ def check_preflight(modules: list[str]) -> None:
             missing = True
 
     if session is not None:
-        for key, label in (("domain", "domain"), ("dc_ip", "Domain Controller IP")):
+        required_session = [("domain", "domain")]
+        if any(module != "ldap" for module in modules):
+            required_session.append(("dc_ip", "Domain Controller IP"))
+        for key, label in required_session:
             if not isinstance(session.get(key), str) or not session[key].strip():
                 print_warning(f"Assessment session has no {label}. Run 'ad-kit enum'.")
                 missing = True

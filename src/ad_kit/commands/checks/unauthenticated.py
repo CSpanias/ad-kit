@@ -1,4 +1,5 @@
 import re
+from collections.abc import Mapping, Sequence
 
 from rich.table import Table
 from rich.text import Text
@@ -90,7 +91,7 @@ def _enumeration_excerpt(output: str, kind: str) -> tuple[str, bool]:
 
 
 def _show_anonymous_evidence(
-    records: list[CheckEvidence], results: list[dict], protocol: str
+    records: list[CheckEvidence], results: Sequence[Mapping[str, object]], protocol: str
 ) -> bool:
     if protocol == "smb":
         smb_sample: tuple[str, list[tuple[CheckEvidence, str]]] | None = None
@@ -99,6 +100,8 @@ def _show_anonymous_evidence(
             if not (result["null_auth"] is True or result.get("guest_auth", False)):
                 continue
             host = result["host"]
+            if not isinstance(host, str):
+                raise TypeError("SMB evidence host must be a string")
             excerpts = []
             kinds = set()
             for name, kind in (
@@ -128,8 +131,6 @@ def _show_anonymous_evidence(
             console.print(format_check_evidence(record, excerpt), markup=False, highlight=False)
         return True
 
-    sample: tuple[str, CheckEvidence] | None = None
-    best_rank = 3
     for result in results:
         host = result["dc_hostname"]
         if result["anonymous_bind"] != "[red]✗ Permitted[/red]":
@@ -140,26 +141,21 @@ def _show_anonymous_evidence(
         )
         if ldap_record is None:
             continue
-        rank = 0 if _enumeration_excerpt(ldap_record.stdout, "users")[1] else 2
-        if rank < best_rank:
-            sample = (host, ldap_record)
-            best_rank = rank
-            if rank == 0:
-                break
-
-    if sample is None:
-        return False
-    host, record = sample
-    console.print(f"\nAnonymous evidence - {host}\n", markup=False)
-    excerpt, found = _enumeration_excerpt(record.stdout, "users")
-    if not found:
-        lines = record.stdout.splitlines()
-        excerpt = "\n".join(lines[:10])
-        if len(lines) > 10:
-            excerpt += "\n... Additional output omitted."
-        excerpt += "\nNo user or share rows confirmed in this output."
-    console.print(format_check_evidence(record, excerpt), markup=False, highlight=False)
-    return True
+        lines = ldap_record.stdout.splitlines()
+        try:
+            users_index = lines.index("Users:")
+        except ValueError:
+            continue
+        rows = lines[users_index + 1:]
+        if not rows:
+            continue
+        excerpt_lines = lines[:users_index + 1] + rows[:10]
+        if len(rows) > 10:
+            excerpt_lines.append(f"... {len(rows) - 10} additional row(s) omitted.")
+        console.print(f"\nAnonymous evidence - {host}\n", markup=False)
+        console.print("\n".join(excerpt_lines), markup=False, highlight=False)
+        return True
+    return False
 
 
 def run_ldap_checks() -> None:

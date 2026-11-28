@@ -1,243 +1,221 @@
 import threading
 
 import pytest
+from impacket.ldap.ldap import LDAPSearchError, LDAPSessionError
+from impacket.ldap.ldapasn1 import SearchResultEntry
 
 from ad_kit.checks import ldap
 from ad_kit.core import util
-from ad_kit.core.checks import CheckEvidence, append_captured_evidence, capture_check_evidence
-from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.findings import load_finding
+from ad_kit.core.checks import CheckEvidence, capture_check_evidence, format_check_evidence
 from ad_kit.reporting.html import render_html
 from ad_kit.reporting.markdown import format_finding_sections, format_paragraphs
 
+UNKNOWN = "[yellow]⚠ Unknown[/yellow]"
 
-@pytest.mark.parametrize(("signing", "binding", "expected_signing", "expected_binding"), [
-    ("Enforced", "When Supported", "Enforced", "When Supported"),
-    ("ENFORCED", "WHEN SUPPORTED", "ENFORCED", "WHEN SUPPORTED"),
-    ("NoNe", "NeVeR", "[red]✗ Not Required[/red]", "[red]✗ Not Enforced[/red]"),
-    ("Enforced", "NO TLS CERT", "Enforced", "[yellow]⚠ Unknown[/yellow]"),
+
+def entry(name):
+    row = SearchResultEntry()
+    row["objectName"] = f"CN={name},DC=example,DC=test"
+    attribute = row["attributes"].getComponentType().clone()
+    attribute["type"] = "sAMAccountName"
+    attribute["vals"].setComponentByPosition(0, name.encode())
+    row["attributes"].setComponentByPosition(0, attribute)
+    return row
+
+
+class Connection:
+    def __init__(self, *, bind_error=None, search_error=None, rows=()):
+        self.bind_error = bind_error
+        self.search_error = search_error
+        self.rows = rows
+        self.channel_binding_value = b"0123456789abcdef"
+        self.closed = False
+
+    def login(self, **kwargs):
+        self.login_args = kwargs
+        if self.bind_error:
+            raise self.bind_error
+
+    def search(self, **kwargs):
+        self.search_args = kwargs
+        if self.search_error:
+            raise self.search_error
+        return self.rows
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize(("first", "second", "expected"), [
+    ("cbt-rejected", None, "Always"),
+    ("success", "cbt-rejected", "When Supported"),
+    ("invalid-credentials", "cbt-rejected", "When Supported"),
+    ("success", "success", "[red]✗ Not Enforced[/red]"),
+    ("invalid-credentials", "invalid-credentials", "[red]✗ Not Enforced[/red]"),
+    ("success", "invalid-credentials", UNKNOWN),
+    ("invalid-credentials", "success", UNKNOWN),
+    ("success", "unknown", UNKNOWN),
+    ("unknown", None, UNKNOWN),
 ])
-def test_ldap_preserves_reported_casing_without_changing_classification(
-    monkeypatch, signing, binding, expected_signing, expected_binding
-):
-    monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: ["DC"])
-    monkeypatch.setattr(ldap, "record_incomplete", lambda *_args: None)
-    monkeypatch.setattr(
-        ldap, "run_check",
-        lambda *_args, **_kwargs: f"LDAP dc 389 DC (signing:{signing}) "
-        f"(channel binding:{binding})",
-    )
-    results, findings = ldap.ldap_check()
-    assert results[0]["signing"] == expected_signing
-    assert results[0]["channel_binding"] == expected_binding
-    assert {finding.id for finding in findings} == (
-        {"LDAP-001", "LDAP-002"} if signing.casefold() == "none" else set()
-    )
+def test_channel_binding_interprets_both_probe_responses(monkeypatch, first, second, expected):
+    calls = []
+
+    def bind(host, domain, base_dn, username, password, *, invalid):
+        calls.append((username, password, invalid))
+        return (second if invalid else first), "server response"
+
+    monkeypatch.setattr(ldap, "_cbt_bind", bind)
+    status, evidence = ldap._channel_binding("dc", "example.test", "DC=example,DC=test")
+
+    assert status == expected
+    assert len(calls) == (1 if second is None else 2)
+    if len(calls) == 2:
+        assert calls[0][:2] == calls[1][:2]
+        assert [call[2] for call in calls] == [False, True]
+    assert calls[0][1] not in "\n".join(evidence)
 
 
-@pytest.mark.parametrize(
-    ("output", "expected_status", "expected_finding"),
-    [
-        (
-            "LDAP 192.168.239.130 389 MOLLYSEC-DC01 [-] Error in "
-            "searchRequest -> operationsError: successful bind must be "
-            "completed on the connection.\n"
-            "LDAP 192.168.239.130 389 MOLLYSEC-DC01 [+] "
-            "molly.sec\\:********\n",
-            "[red]✗ Permitted[/red]",
-            "LDAP-003",
-        ),
-        (
-            "LDAP 192.168.239.130 389 MOLLYSEC-DC01 [-] Error in "
-            "searchRequest -> operationsError: successful bind must be "
-            "completed on the connection.\n",
-            "[green]✓ Disabled[/green]",
-            None,
-        ),
-        (
-            "LDAP 192.168.239.130 389 MOLLYSEC-DC01 [+] "
-            "molly.sec\\:********\n",
-            "[red]✗ Permitted[/red]",
-            "LDAP-003",
-        ),
-    ],
-)
-def test_ldap_check_reports_null_bind_result(
-    monkeypatch,
-    output,
-    expected_status,
-    expected_finding,
-):
-    dc_hostname = "MOLLYSEC-DC01.MOLLY.SEC"
-    loaded_findings = []
-    commands = []
-
-    monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: [dc_hostname])
-    monkeypatch.setattr(ldap, "record_incomplete", lambda *_args: None)
-
-    def fake_run_check(name, command, **_kwargs):
-        commands.append(command)
-        if name == f"ldap-anonymous-users-{dc_hostname}":
-            return "LDAP dc 389 DC Enumerated 1 domain users: EXAMPLE"
-        assert name == f"ldap-{dc_hostname}"
-        assert command == [
-            "nxc", "ldap", dc_hostname, "-u", "", "-p", "",
-        ]
-        return output
-
-    def fake_load_finding(category, finding_id):
-        assert category == "ldap"
-        loaded_findings.append(finding_id)
-        return ldap.Finding(
-            id=finding_id,
-            title=finding_id,
-            commentary="",
-            remediation="",
-        )
-
-    monkeypatch.setattr(ldap, "run_check", fake_run_check)
-    monkeypatch.setattr(ldap, "load_finding", fake_load_finding)
-
-    results, findings = ldap.ldap_check()
-
-    assert results[0]["anonymous_bind"] == expected_status
-    assert [finding.id for finding in findings] == (
-        [expected_finding] if expected_finding else []
-    )
-    assert loaded_findings == ([expected_finding] if expected_finding else [])
-    assert len(commands) == (2 if expected_finding else 1)
-    if expected_finding:
-        assert commands[1][-1] == "--users"
-    if findings:
-        assert findings[0].affected_assets == [dc_hostname]
-
-
-def test_ldap_user_search_without_results_is_not_treated_as_denied(monkeypatch):
-    incomplete = []
-    monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: ["DC"])
-    monkeypatch.setattr(
-        ldap, "run_check",
-        lambda name, _command, **_kwargs: (
-            "LDAP dc 389 DC [+] example\\:********"
-            if name == "ldap-DC"
-            else "LDAP dc 389 DC [-] searchRequest operationsError"
-        ),
-    )
-    monkeypatch.setattr(ldap, "record_incomplete", lambda *args: incomplete.append(args))
-    monkeypatch.setattr(
-        ldap, "load_finding", lambda *_args: ldap.Finding("LDAP-003", "", "", "")
-    )
-    results, findings = ldap.ldap_check()
-    assert results[0]["anonymous_bind"] == "[yellow]⚠ Unknown[/yellow]"
-    assert not findings
-    assert any("No confirmed user enumeration" in entry[2] for entry in incomplete)
-
-
-@pytest.mark.parametrize("after_bind", [True, False])
-def test_ldap_explicit_user_search_rejection_is_not_a_coverage_gap(monkeypatch, after_bind):
-    incomplete = []
-    prefix = "LDAP dc 389 DC "
-    denial = (
-        prefix + "[-] Error in searchRequest -> operationsError: "
-        "In order to perform this operation a successful bind must be completed on the connection."
-    )
-    bind = prefix + "[+] example.test\\:********"
-    monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: ["DC"])
-    monkeypatch.setattr(ldap, "record_incomplete", lambda *args: incomplete.append(args))
-    monkeypatch.setattr(
-        ldap, "run_check",
-        lambda name, *_args, **_kwargs: (
-            f"{prefix}(signing:Enforced) (channel binding:When Supported)\n{bind}"
-            if name == "ldap-DC"
-            else f"{denial}\n{bind}\n{denial if after_bind else ''}"
-        ),
-    )
-    results, findings = ldap.ldap_check()
-    assert results[0]["anonymous_bind"] == (
-        "[green]✓ Disabled[/green]" if after_bind else "[yellow]⚠ Unknown[/yellow]"
-    )
-    assert not findings
-    assert bool(incomplete) is not after_bind
-
-
-@pytest.mark.parametrize(("outputs", "expected"), [
-    (
-        [2],
-        "Anonymous user account enumeration was confirmed on the affected domain controller.",
-    ),
-    (
-        [2] * 7,
-        "Anonymous user account enumeration was confirmed on all affected domain controllers.",
-    ),
-    (
-        [5, 0, None],
-        "Anonymous user account enumeration was confirmed on the affected domain controller.",
-    ),
-    (
-        [3] * 10 + [None],
-        "Anonymous user account enumeration was confirmed on all affected domain controllers.",
-    ),
+@pytest.mark.parametrize(("message", "expected"), [
+    ("invalidCredentials: data 80090346", "cbt-rejected"),
+    ("invalidCredentials: data 52e", "invalid-credentials"),
+    ("invalidCredentials: data 533", "unknown"),
 ])
-def test_ldap_anonymous_finding_reports_user_enumeration(monkeypatch, outputs, expected):
-    hosts = [f"DC{i}" for i in range(len(outputs))]
-    output_by_host = dict(zip(hosts, outputs, strict=True))
-    incomplete = []
-    monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: hosts)
-    monkeypatch.setattr(ldap, "record_incomplete", lambda *args: incomplete.append(args))
+def test_cbt_bind_classifies_ldap_errors_and_closes(monkeypatch, message, expected):
+    connection = Connection(bind_error=LDAPSessionError(errorString=message))
+    monkeypatch.setattr(ldap, "_connect", lambda *_args, **_kwargs: connection)
 
-    def fake_run(name, command, **_kwargs):
-        if name.startswith("ldap-anonymous-users-"):
-            host = name.removeprefix("ldap-anonymous-users-")
-            count = output_by_host[host]
-            if count is None:
-                raise CheckExecutionError(name, command, returncode=1)
-            if count == "inconclusive":
-                return "LDAP dc 389 DC [-] searchRequest operationsError"
-            return f"LDAP dc 389 DC Enumerated {count} domain users: EXAMPLE"
-        return "LDAP dc 389 DC [+] example\\:********"
+    status, response = ldap._cbt_bind(
+        "dc", "example.test", "DC=example,DC=test", "test-user", "test-password", invalid=True
+    )
 
-    monkeypatch.setattr(ldap, "run_check", fake_run)
-    results, findings = ldap.ldap_check()
-    finding = next(finding for finding in findings if finding.id == "LDAP-003")
+    assert status == expected
+    assert message in response
+    assert connection.channel_binding_value == b"1123456789abcdef"
+    assert connection.closed
 
-    for result in results:
-        output = output_by_host[result["dc_hostname"]]
-        assert result["anonymous_users"] == (output if isinstance(output, int) else None)
-        if isinstance(output, int) and output > 0:
-            assert result["anonymous_bind"] == "[red]✗ Permitted[/red]"
-        elif isinstance(output, int):
-            assert result["anonymous_bind"] == "[green]✓ Disabled[/green]"
-        else:
-            assert result["anonymous_bind"] == "[yellow]⚠ Unknown[/yellow]"
-    assert format_paragraphs(finding.commentary).endswith(expected)
-    assert expected in render_html([finding])
-    assert "shares" not in expected
-    incomplete_enumerations = [
-        entry for entry in incomplete if entry[0] == "LDAP anonymous user enumeration"
+
+def test_cbt_tls_failure_is_unknown(monkeypatch):
+    def fail(*_args, **_kwargs):
+        raise OSError("TLS unavailable")
+
+    monkeypatch.setattr(ldap, "_connect", fail)
+    status, response = ldap._cbt_bind(
+        "dc", "example.test", "DC=example,DC=test", "user", "password", invalid=False
+    )
+    assert status == "unknown"
+    assert "TLS unavailable" in response
+
+
+@pytest.mark.parametrize(("rows", "error", "expected", "count", "incomplete"), [
+    ([entry("alice"), entry("bob")], None, "[red]✗ Permitted[/red]", 2, False),
+    ([], None, "[green]✓ Disabled[/green]", 0, False),
+    ([], LDAPSearchError(errorString="operationsError: a successful bind must be completed"),
+     "[green]✓ Disabled[/green]", None, False),
+    ([], LDAPSearchError(errorString="operationsError: other failure"), UNKNOWN, None, True),
+])
+def test_user_search_uses_empty_sasl_bind_and_records_actual_results(
+    monkeypatch, tmp_path, rows, error, expected, count, incomplete
+):
+    signing = Connection()
+    users = Connection(search_error=error, rows=rows)
+    calls = []
+
+    def connect(host, base_dn, *, tls=False, signing=False):
+        calls.append((host, base_dn, tls, signing))
+        return users if signing else signing_connection
+
+    signing_connection = signing
+    monkeypatch.setattr(ldap, "_connect", connect)
+    monkeypatch.setattr(ldap, "_channel_binding", lambda *_args: ("Always", ["CBT response"]))
+    monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
+    result, failures, evidence = ldap._check_controller("dc.example.test", "example.test")
+
+    assert result["anonymous_bind"] == expected
+    assert result["anonymous_users"] == count
+    assert bool(failures) is incomplete
+    assert users.login_args == {"domain": "example.test"}
+    assert users.search_args["searchFilter"] == "(sAMAccountType=805306368)"
+    assert users.search_args["attributes"] == [
+        "sAMAccountName", "description", "badPwdCount", "pwdLastSet"
     ]
-    assert len(incomplete_enumerations) == (
-        outputs.count(None) + outputs.count("inconclusive")
+    assert calls == [
+        ("dc.example.test", "DC=example,DC=test", False, False),
+        ("dc.example.test", "DC=example,DC=test", False, True),
+    ]
+    assert signing.closed and users.closed
+    output = evidence[1].stdout
+    assert evidence[1].command == []
+    assert format_check_evidence(evidence[1]) == output
+    assert "Bind: NTLM/SASL with empty username and password" in output
+    assert output + "\n" == (tmp_path / "ldap-anonymous-users-dc.example.test.txt").read_text(
+        encoding="utf-8"
     )
+    if rows:
+        assert "'alice'" in output and "'bob'" in output
+        assert "2 user entries returned" in output
 
 
-def test_ldap_anonymous_summary_excludes_controllers_without_confirmed_bind(monkeypatch):
-    monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: ["DC1", "DC2"])
-    monkeypatch.setattr(ldap, "record_incomplete", lambda *_args: None)
+def test_failed_bind_cannot_be_reported_as_disabled(monkeypatch, tmp_path):
+    signing = Connection(bind_error=LDAPSessionError(errorString="strongerAuthRequired"))
+    users = Connection(bind_error=LDAPSessionError(errorString="invalidCredentials"))
     monkeypatch.setattr(
-        ldap, "run_check",
-        lambda name, *_args, **_kwargs: (
-            "LDAP dc 389 DC Enumerated 3 domain users: EXAMPLE"
-            if name == "ldap-anonymous-users-DC1"
-            else "LDAP dc 389 DC [+] example\\:********"
-            if name == "ldap-DC1"
-            else "LDAP dc 389 DC [-] STATUS_LOGON_FAILURE"
-        ),
+        ldap, "_connect", lambda *_args, **kwargs: users if kwargs.get("signing") else signing
     )
-    _, findings = ldap.ldap_check()
-    finding = next(finding for finding in findings if finding.id == "LDAP-003")
+    monkeypatch.setattr(ldap, "_channel_binding", lambda *_args: (UNKNOWN, ["TLS failure"]))
+    monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
 
-    assert finding.affected_assets == ["DC1"]
-    assert "enumeration was confirmed on the affected domain controller" in finding.commentary
+    result, incomplete, _ = ldap._check_controller("dc", "example.test")
+    assert result["signing"] == "Enforced"
+    assert result["channel_binding"] == UNKNOWN
+    assert result["anonymous_bind"] == UNKNOWN
+    assert {item[0] for item in incomplete} == {
+        "LDAP channel binding", "LDAP anonymous user enumeration"
+    }
+    assert signing.closed and users.closed
+
+
+@pytest.mark.parametrize(("policy", "expected"), [
+    ("Never", "[red]✗ Not Enforced[/red]"),
+    ("When Supported", "When Supported"),
+    ("Always", "Always"),
+])
+def test_controller_combines_direct_probes_and_evidence(monkeypatch, tmp_path, policy, expected):
+    connections = []
+
+    class ProbeConnection(Connection):
+        def __init__(self, tls, signing):
+            super().__init__(rows=[entry("alice")])
+            self.tls = tls
+            self.signing = signing
+
+        def login(self, **kwargs):
+            self.login_args = kwargs
+            if self.tls and (
+                policy == "Always"
+                or (policy == "When Supported" and self.channel_binding_value is not None)
+            ):
+                raise LDAPSessionError(errorString="invalidCredentials: data 80090346")
+
+    def connect(_host, _base_dn, *, tls=False, signing=False):
+        connection = ProbeConnection(tls, signing)
+        connections.append(connection)
+        return connection
+
+    monkeypatch.setattr(ldap, "_connect", connect)
+    monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
+    result, incomplete, evidence = ldap._check_controller("dc", "example.test")
+
+    assert result["signing"] == "[red]✗ Not Required[/red]"
+    assert result["channel_binding"] == expected
+    assert result["anonymous_bind"] == "[red]✗ Permitted[/red]"
+    assert result["anonymous_users"] == 1
+    assert not incomplete
+    assert all(connection.closed for connection in connections)
+    assert "'alice'" in evidence[1].stdout
+    assert "Channel binding result: " + policy in evidence[0].stdout
+    for connection in connections:
+        if connection.tls:
+            assert connection.login_args["password"] not in evidence[0].stdout
 
 
 @pytest.mark.parametrize(("count", "noun", "count_word"), [
@@ -245,18 +223,18 @@ def test_ldap_anonymous_summary_excludes_controllers_without_confirmed_bind(monk
     (2, "Domain Controllers (DCs)", "two"),
     (10, "Domain Controllers (DCs)", "10"),
 ])
-def test_ldap_commentary_counts_affected_controllers(monkeypatch, count, noun, count_word):
-    monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: [f"DC{i}" for i in range(count)])
+def test_ldap_findings_keep_existing_commentary(monkeypatch, count, noun, count_word):
+    hosts = [f"DC{i}" for i in range(count)]
+    monkeypatch.setattr(ldap, "require_session", lambda: {"domain": "example.test"})
+    monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: hosts)
     monkeypatch.setattr(ldap, "record_incomplete", lambda *_args: None)
-    monkeypatch.setattr(ldap, "load_finding", load_finding)
-    monkeypatch.setattr(
-        ldap, "run_check",
-        lambda *_args, **_kwargs: (
-            "LDAP dc 389 DC (signing:None) (channel binding:Never)\n"
-            "LDAP dc 389 DC [+] example\\:********\n"
-            "LDAP dc 389 DC Enumerated 1 domain users: EXAMPLE"
-        ),
-    )
+    monkeypatch.setattr(ldap, "_check_controller", lambda host, _domain: ({
+        "dc_hostname": host,
+        "signing": "[red]✗ Not Required[/red]",
+        "channel_binding": "[red]✗ Not Enforced[/red]",
+        "anonymous_bind": "[red]✗ Permitted[/red]",
+        "anonymous_users": 2,
+    }, [], []))
     _, findings = ldap.ldap_check()
     by_id = {finding.id: finding for finding in findings}
     assert f"{count_word} {noun} did not require LDAP signing" in by_id["LDAP-001"].commentary
@@ -275,59 +253,32 @@ def test_ldap_commentary_counts_affected_controllers(monkeypatch, count, noun, c
         format_paragraphs(by_id["LDAP-003"].commentary)
     )
     assert "`When Supported` only as an interim measure" in by_id["LDAP-002"].remediation
+    assert "Anonymous user account enumeration was confirmed" in render_html(findings)
 
 
-def test_missing_tls_certificate_does_not_confirm_channel_binding_is_disabled(monkeypatch):
-    incomplete = []
-    monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: ["DC"])
-    monkeypatch.setattr(ldap, "record_incomplete", lambda *args: incomplete.append(args))
-    monkeypatch.setattr(
-        ldap, "run_check",
-        lambda *_args, **_kwargs: (
-            "LDAP dc 389 DC (signing:Enforced) (channel binding:No TLS cert)\n"
-            "LDAP dc 389 DC [-] STATUS_LOGON_FAILURE"
-        ),
-    )
-
-    results, findings = ldap.ldap_check()
-
-    assert results[0]["channel_binding"] == "[yellow]⚠ Unknown[/yellow]"
-    assert not any(finding.id == "LDAP-002" for finding in findings)
-    assert any("channel binding could not be verified" in reason for _, _, reason in incomplete)
-
-
-def test_ldap_parallel_controllers_keep_per_host_evidence_and_order(monkeypatch):
+def test_ldap_parallel_controllers_keep_evidence_and_incomplete_results(monkeypatch):
     barrier = threading.Barrier(2)
-    calls = []
-    lock = threading.Lock()
+    incomplete = []
+    monkeypatch.setattr(ldap, "require_session", lambda: {"domain": "example.test"})
     monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: ["DC1", "DC2", "dc1."])
-    monkeypatch.setattr(ldap, "record_incomplete", lambda *_args: None)
-    monkeypatch.setattr(
-        ldap, "load_finding", lambda _category, name: ldap.Finding(name, name, "", "")
-    )
+    monkeypatch.setattr(ldap, "record_incomplete", lambda *args: incomplete.append(args))
 
-    def run(name, command, **_kwargs):
-        with lock:
-            calls.append(name)
-        if name.startswith("ldap-anonymous-users-"):
-            output = "LDAP dc 389 DC Enumerated 1 domain users: EXAMPLE"
-        else:
-            barrier.wait(timeout=5)
-            output = (
-                "LDAP (signing:None) (channel binding:Always)\n"
-                "LDAP dc 389 DC [+] example\\:********"
-            )
-        append_captured_evidence([CheckEvidence(name, command, output, "")])
-        return output
+    def check(host, domain):
+        assert domain == "example.test"
+        barrier.wait(timeout=5)
+        return ({
+            "dc_hostname": host,
+            "signing": UNKNOWN if host == "DC2" else "[red]✗ Not Required[/red]",
+            "channel_binding": "Always",
+            "anonymous_bind": UNKNOWN,
+            "anonymous_users": None,
+        }, [("LDAP signing", "connection failed")] if host == "DC2" else [],
+            [CheckEvidence(f"ldap-{host}", [], host, "")])
 
-    monkeypatch.setattr(ldap, "run_check", run)
+    monkeypatch.setattr(ldap, "_check_controller", check)
     with util.check_workers(2), capture_check_evidence() as evidence:
         results, findings = ldap.ldap_check()
-
     assert [item["dc_hostname"] for item in results] == ["DC1", "DC2"]
-    assert [finding.id for finding in findings] == ["LDAP-001", "LDAP-003"]
-    assert [record.name for record in evidence] == [
-        "ldap-DC1", "ldap-anonymous-users-DC1", "ldap-DC2", "ldap-anonymous-users-DC2",
-    ]
-    for dc in ("DC1", "DC2"):
-        assert calls.index(f"ldap-{dc}") < calls.index(f"ldap-anonymous-users-{dc}")
+    assert findings[0].affected_assets == ["DC1"]
+    assert [record.name for record in evidence] == ["ldap-DC1", "ldap-DC2"]
+    assert incomplete == [("LDAP signing", "DC2", "connection failed")]

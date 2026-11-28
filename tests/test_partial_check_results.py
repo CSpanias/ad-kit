@@ -254,16 +254,19 @@ def test_smb_summarises_anonymous_enumeration_failures(monkeypatch, tmp_path):
 def test_ldap_and_nopac_continue_after_failed_controller(monkeypatch):
     results.reset()
     monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: ["DC1.EXAMPLE", "DC2.EXAMPLE"])
+    monkeypatch.setattr(ldap, "require_session", lambda: {"domain": "example.test"})
 
-    def ldap_run(name, _command, **_kwargs):
-        if name.endswith("DC2.EXAMPLE"):
-            raise failure(name)
-        return (
-            "LDAP (signing:None) (channel binding:Always)\n"
-            "LDAP successful bind must be completed"
-        )
+    def ldap_check(host, _domain):
+        failed = host == "DC2.EXAMPLE"
+        return ({
+            "dc_hostname": host,
+            "signing": "[yellow]⚠ Unknown[/yellow]" if failed else "[red]✗ Not Required[/red]",
+            "channel_binding": "Always",
+            "anonymous_bind": "[yellow]⚠ Unknown[/yellow]",
+            "anonymous_users": None,
+        }, [("LDAP", "connection failed")] if failed else [], [])
 
-    monkeypatch.setattr(ldap, "run_check", ldap_run)
+    monkeypatch.setattr(ldap, "_check_controller", ldap_check)
     ldap_results, ldap_findings = ldap.ldap_check()
     assert ldap_findings[0].affected_assets == ["DC1.EXAMPLE"]
     assert ldap_results[1]["signing"] == "[yellow]⚠ Unknown[/yellow]"
@@ -277,7 +280,7 @@ def test_ldap_and_nopac_continue_after_failed_controller(monkeypatch):
     nopac_results, nopac_findings = nopac.nopac_check(["192.0.2.1", "192.0.2.2"], "user", "secret")
     assert nopac_findings[0].affected_assets == ["192.0.2.1"]
     assert nopac_results[1]["status"] == "Unable to assess"
-    assert len(results._incomplete) == 3
+    assert len(results._incomplete) == 2
     results.reset()
 
 

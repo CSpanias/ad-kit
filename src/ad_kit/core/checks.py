@@ -113,7 +113,9 @@ def clean_check_stderr(stderr: str) -> str:
 
 def format_check_evidence(record: CheckEvidence, stdout: str | None = None) -> str:
     output = record.stdout if stdout is None else stdout
-    text = f"$ {shlex.join(record.command)}\n{output.rstrip()}"
+    text = output.rstrip()
+    if record.command:
+        text = f"$ {shlex.join(record.command)}\n{text}"
     stderr = clean_check_stderr(record.stderr)
     if stderr:
         text += f"\n[stderr]\n{stderr}"

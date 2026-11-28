@@ -11,29 +11,30 @@ ad-kit check ldap
     Requires the Domain Controller hostname inventory from `ad-kit enum`. The
     check itself is unauthenticated.
 
-## Commands run
+## Probes and evidence
 
-For each Domain Controller, ad-kit runs NetExec directly:
+For each Domain Controller, AD-KIT uses Impacket directly:
 
-```bash
-nxc ldap <controller> -u '' -p ''
-nxc ldap <controller> -u '' -p '' --users
-```
+- It attempts an unsigned NTLM/SASL LDAP bind with an empty username and password.
+- It tests LDAPS channel binding with a randomly generated test identity and
+  password. It compares responses to missing and invalid channel binding tokens;
+  these probes may generate failed-logon events.
+- It performs a paged LDAP user search after an empty-credential NTLM/SASL bind.
 
-The user enumeration command runs when NetExec reports a successful anonymous
-bind. Anonymous enumeration is marked as permitted only when NetExec confirms
-that domain users were returned. A successful zero-result search or an explicit
+Anonymous enumeration is marked as permitted only when the search returns user
+entries. A successful zero-result search or an explicit
 search rejection requiring a successful bind is reported as disabled, without
-a coverage gap. An attempted user search with an inconclusive output or command
-failure is reported as unknown and recorded as incomplete. It does not report SMB shares.
-If NetExec reports `No TLS cert`, channel binding is recorded as unknown rather
-than not enforced, because the TLS connection did not establish its setting.
+a coverage gap. An inconclusive bind or search is reported as unknown and
+recorded as incomplete. It does not report SMB shares. TLS failures and
+unrecognized channel-binding responses are also reported as unknown.
+Channel-binding results are inferred from server responses; unusual server
+behavior can make a result inconclusive.
 Controllers are checked concurrently, with four workers by default; use
 `--workers` to choose between one and 16.
-The console shows one current-run confirmed anonymous user enumeration
-command and its output, including up to ten user rows when available. It
-prefers a controller that returned user rows; evidence for both commands on
-every controller remains in the evidence directory.
+The console shows one current-run confirmed anonymous user search, including
+the target, bind method, search filter, and up to ten user entries. Full
+per-controller probe responses and returned usernames are saved in the evidence
+directory. Evidence describes the operations actually performed, not a command.
 
 ## What it checks
 
@@ -95,7 +96,7 @@ These controls affect credential-relay exposure and directory reconnaissance.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check.
+- [Impacket](https://github.com/fortra/impacket): used directly by this check.
 - [windapsearch](https://github.com/ropnop/windapsearch): LDAP enumeration.
 - [ldapsearch-ad](https://github.com/yaap7/ldapsearch-ad): LDAP enumeration.
 - [ldapdomaindump](https://github.com/dirkjanm/ldapdomaindump): directory dump.

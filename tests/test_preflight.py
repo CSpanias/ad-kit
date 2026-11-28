@@ -29,6 +29,25 @@ def test_preflight_reports_only_selected_missing_tools_and_inventory(monkeypatch
     assert not any("domain-users-filtered.txt" in warning for warning in warnings)
 
 
+def test_ldap_preflight_requires_domain_but_not_netexec(monkeypatch, tmp_path):
+    warnings = []
+    seen = []
+    monkeypatch.setattr(preflight, "ARTEFACTS_DIR", tmp_path)
+    monkeypatch.setattr(preflight, "print_warning", warnings.append)
+    monkeypatch.setattr(preflight, "which", lambda command: seen.append(command) or None)
+    (tmp_path / "dc-hostnames.txt").write_text("dc.example.test")
+    (tmp_path / "session.json").write_text(json.dumps({"domain": "example.test"}))
+
+    preflight.check_preflight(["ldap"])
+
+    assert not seen
+    assert not warnings
+    (tmp_path / "session.json").write_text("{}")
+    preflight.check_preflight(["ldap"])
+    assert any("no domain" in warning for warning in warnings)
+    assert not any("Domain Controller IP" in warning for warning in warnings)
+
+
 def test_enum_preflight_checks_only_selected_optional_tools(monkeypatch):
     seen = []
     monkeypatch.setattr(preflight, "which", lambda command: seen.append(command) or command)
