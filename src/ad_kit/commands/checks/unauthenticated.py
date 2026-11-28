@@ -1,5 +1,8 @@
 from collections.abc import Mapping, Sequence
 
+from rich import box
+from rich.padding import Padding
+from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
@@ -49,15 +52,15 @@ from .credentials import authenticate_standard_user
 
 
 def _print_evidence_banner(message: str) -> None:
-    lines = Text(message).wrap(console, max(1, console.width - 4))
-    width = max(line.cell_len for line in lines)
-    banner = Text(style="#f30d23 on #ffffcc")
-    # Fill the border cells to avoid gaps caused by glyph antialiasing.
-    banner.append("\U0001fb7d" + "▔" * (width + 2) + "\U0001fb7e\n")
-    for line in lines:
-        banner.append(f"▏ {line.plain}{' ' * (width - line.cell_len)} ▕\n")
-    banner.append("\U0001fb7c" + "▁" * (width + 2) + "\U0001fb7f")
-    console.print(banner, soft_wrap=True)
+    console.print(
+        Panel(
+            Padding(Text(message, style="#f30d23"), (1, 1), style="on #ffffcc"),
+            box=box.SQUARE,
+            border_style="#f30d23",
+            expand=False,
+            padding=0,
+        )
+    )
     console.print()
 
 
