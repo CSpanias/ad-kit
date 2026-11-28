@@ -7,7 +7,7 @@ from rich.text import Text
 
 from ad_kit.checks.dns import dns_confirmation_excerpt, dns_record_creation_check
 from ad_kit.checks.local_admin import local_admin_check
-from ad_kit.checks.maq import maq_check
+from ad_kit.checks.maq import delete_machine_account, maq_check
 from ad_kit.checks.password_never_expires import password_never_expires_check
 from ad_kit.checks.password_not_required import password_not_required_check
 from ad_kit.checks.passwords import (
@@ -690,8 +690,8 @@ def run_maq_checks(
     table.add_row(
         "Machine Creation",
         (
-            "[red]✗ Allowed[/red]"
-            if maq_results["machine_created"]
+            "[red]✗ Allowed[/red]" if maq_results["machine_created"]
+            else "[dim]Not tested[/dim]" if int(maq_value) == 0
             else "[green]✓ Denied[/green]"
         ),
     )
@@ -711,18 +711,10 @@ def run_maq_checks(
             da_user, da_pass = authenticate_domain_admin()
 
             with capture_check_evidence() as cleanup_evidence:
-                maq_results["machine_deleted"] = cleanup_test_artifact(
-                    "maq-delete-machine-da",
-                    [
-                        "nxc", "ldap", session_data["dc_ip"],
-                        "-u", da_user,
-                        "-p", da_pass,
-                        "-M", "add-computer",
-                        "-o",
-                        f"NAME={maq_results['machine_name']}",
-                        f"PASSWORD={maq_results['machine_password']}",
-                        "DELETE=True",
-                    ],
+                maq_results["machine_deleted"] = delete_machine_account(
+                    "maq-delete-machine-da", session_data["dc_ip"],
+                    session_data["domain"], da_user, da_pass,
+                    maq_results["machine_name"],
                 )
             evidence.extend(cleanup_evidence)
         except (ADKitError, KeyboardInterrupt):
@@ -797,7 +789,7 @@ def run_maq_checks(
                     "creating account."
                 )
 
-        else:
+        elif maq_results["machine_created"]:
 
             finding.evidence.append(
                 "The machine account could not be removed following "
@@ -807,11 +799,17 @@ def run_maq_checks(
         generated_findings.append(finding)
 
     if generated_findings and evidence:
-        print_section("Machine Account Quota - Command Evidence")
+        print_section("Machine Account Quota - Probe Evidence")
         for index, record in enumerate(evidence):
             if index:
                 console.print()
-            console.print(format_check_evidence(record), markup=False, highlight=False)
+            excerpt = None
+            if record.name == "maq-computer-containers":
+                excerpt = (
+                    "Full computer-container search results are available in "
+                    "maq-computer-containers.txt."
+                )
+            console.print(format_check_evidence(record, excerpt), markup=False, highlight=False)
 
     record_findings(generated_findings)
 

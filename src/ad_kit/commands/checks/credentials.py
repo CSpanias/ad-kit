@@ -88,8 +88,6 @@ def authenticate_domain_admin() -> tuple[str, str]:
     while True:
 
         da_user = typer.prompt("Domain Administrator Username")
-
-        console.print()
         da_pass = typer.prompt("Domain Administrator Password", hide_input=True)
 
         console.print()

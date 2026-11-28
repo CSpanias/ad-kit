@@ -81,7 +81,7 @@ def test_credential_prompts_and_retry_are_separated(monkeypatch, admin):
     if admin:
         credentials.authenticate_domain_admin()
         assert (
-            "Domain Administrator Username: (input)\n\n"
+            "Domain Administrator Username: (input)\n"
             "Domain Administrator Password:"
         ) in output.getvalue()
         first_prompt = "Domain Administrator Username:"

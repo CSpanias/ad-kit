@@ -19,25 +19,10 @@ effective-policy calculation; the table's Linked Policy Assignment is not proof
 that the assignment applies to a particular domain controller. Unreadable
 policy data is reported as incomplete.
 
-If the Machine Account Quota is greater than zero, ad-kit attempts to create a
-test machine account using NetExec's `add-computer` module:
-
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> -M add-computer -o NAME=<name> PASSWORD=<password>
-```
-
-It then authenticates as the machine account over SMB:
-
-```bash
-nxc smb <dc_ip> -u <name>$ -p <password>
-```
-
-And removes the test machine account using NetExec's `add-computer` module with
-`DELETE=True`:
-
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> -M add-computer -o NAME=<name> PASSWORD=<password> DELETE=True
-```
+If the Machine Account Quota is greater than zero, ad-kit uses Impacket to
+create a test machine account under `CN=Computers` over encrypted NTLM/SASL
+LDAP, authenticate as the account over SMB, and delete it over LDAP. The
+password is not recorded in the evidence.
 
 ## What it checks
 
@@ -49,17 +34,19 @@ ad-kit:
 3. Authenticates as the machine account, then deletes it and records the
    cleanup method.
 
-If cleanup cannot be confirmed, ad-kit warns with the machine account name and
-the creation evidence path. It may prompt for Domain Administrator credentials
-to retry cleanup over LDAP; otherwise, check whether the account remains and
-remove it.
+If creation is confirmed, ad-kit attempts cleanup even if authentication fails
+or is interrupted. If creation's response is lost, ad-kit warns that the account
+may remain but does not delete it automatically because ownership is uncertain.
+Check the named account manually. If cleanup cannot be confirmed, ad-kit warns
+with the account name and creation evidence path.
 If the Standard User cannot remove the test account, ad-kit asks whether to
 retry with Domain Administrator credentials. Declining continues the assessment
 and reports that manual cleanup is required.
 
-When a finding is generated, the console shows the current probe evidence and
-redacted command output, including attempted cleanup, without repeating any
-state-changing commands. Evidence files are retained regardless.
+When a finding is generated, the console shows concise probe evidence,
+including attempted cleanup, without repeating state-changing operations. The
+full computer-container search results and other evidence are retained in
+evidence files.
 
 ## How it works
 
@@ -82,8 +69,8 @@ represents a deviation from least privilege when left at its default.
 
 ## Tooling
 
-- [Impacket](https://github.com/fortra/impacket): LDAP and SYSVOL policy reads.
-- [NetExec](https://github.com/Pennyw0rth/NetExec): machine creation, authentication and cleanup.
+- [Impacket](https://github.com/fortra/impacket): LDAP and SMB probes, including
+  machine creation, authentication and cleanup.
 
 ## References
 

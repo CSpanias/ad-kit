@@ -50,6 +50,91 @@ def test_validation_failure_does_not_infer_success(monkeypatch, returncode, stdo
         enum.validate_credentials("192.0.2.1", "alice", "secret")
 
 
+@pytest.mark.parametrize("retry", [True, False])
+def test_standard_user_password_retry_uses_corrected_credentials(monkeypatch, retry):
+    output = io.StringIO()
+    console = Console(file=output, width=160)
+    prompts = iter(["192.0.2.1", "alice", "wrong", "correct"])
+    validations, downstream, saved = [], [], []
+
+    def prompt(label, **kwargs):
+        if label == "Enter the Standard User password":
+            assert kwargs["hide_input"] is True
+        console.print(f"{label}: [input]")
+        return next(prompts)
+
+    def confirm(label, **kwargs):
+        choices = {
+            "Validate Standard User account?": True,
+            "Validate Domain Admin account?": False,
+            "Run RustHound collection?": False,
+            "Generate SCP retrieval command?": False,
+            "Try again?": retry,
+        }
+        if label == "Try again?":
+            assert kwargs["default"] is True
+        console.print(f"{label} {'yes' if choices[label] else 'no'}")
+        return choices[label]
+
+    def validate(dc, username, password):
+        validations.append((dc, username, password))
+        return password == "correct", False
+
+    def controllers(dc, username, password):
+        downstream.append((dc, username, password))
+        return [("DC01.EXAMPLE.TEST", "192.0.2.1")]
+
+    monkeypatch.setattr(enum, "console", console)
+    monkeypatch.setattr(enum, "print_error", lambda message: console.print(message))
+    monkeypatch.setattr(enum.typer, "prompt", prompt)
+    monkeypatch.setattr(enum.typer, "confirm", confirm)
+    monkeypatch.setattr(enum, "enum_preflight", lambda **_kwargs: None)
+    monkeypatch.setattr(enum, "confirm_enum_impact", lambda **_kwargs: True)
+    monkeypatch.setattr(enum, "identify_domain_controller", lambda _dc: ("DC01", "EXAMPLE.TEST"))
+    monkeypatch.setattr(enum, "configure_nxc", lambda: None)
+    monkeypatch.setattr(enum, "validate_credentials", validate)
+    monkeypatch.setattr(enum, "enumerate_domain_controllers", controllers)
+    monkeypatch.setattr(enum, "write_results", lambda *_args: None)
+    monkeypatch.setattr(enum, "save_session", lambda data: saved.append(data.copy()))
+    monkeypatch.setattr(enum, "progress", lambda _message: nullcontext())
+    monkeypatch.setattr(enum, "export_domain_users", lambda *_args: (2, 1))
+    monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: 1)
+    monkeypatch.setattr(enum, "print_summary", lambda _data: None)
+
+    assert enum.run_enumeration() is retry
+    assert validations == [("192.0.2.1", "alice", "wrong")] + (
+        [("192.0.2.1", "alice", "correct")] if retry else []
+    )
+    assert downstream == ([("192.0.2.1", "alice", "correct")] if retry else [])
+    assert bool(saved) is retry
+    text = output.getvalue()
+    answer = "yes" if retry else "no"
+    assert f"Standard user LDAP authentication failed.\n\nTry again? {answer}\n\n" in text
+    if retry:
+        assert "Try again? yes\n\nEnter the Standard User password:" in text
+    assert "wrong" not in text and "correct" not in text
+
+
+def test_privileged_standard_user_is_rejected_without_retry(monkeypatch):
+    prompts = iter(["192.0.2.1", "alice", "secret"])
+    confirms = iter([True, False, False, False])
+    errors = []
+    monkeypatch.setattr(enum.typer, "prompt", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(enum.typer, "confirm", lambda *_args, **_kwargs: next(confirms))
+    monkeypatch.setattr(enum, "enum_preflight", lambda **_kwargs: None)
+    monkeypatch.setattr(enum, "confirm_enum_impact", lambda **_kwargs: True)
+    monkeypatch.setattr(enum, "identify_domain_controller", lambda _dc: ("DC01", "EXAMPLE.TEST"))
+    monkeypatch.setattr(enum, "configure_nxc", lambda: None)
+    monkeypatch.setattr(enum, "validate_credentials", lambda *_args: (True, True))
+    monkeypatch.setattr(enum, "print_error", errors.append)
+    monkeypatch.setattr(
+        enum, "enumerate_domain_controllers",
+        lambda *_args: pytest.fail("A privileged standard user must not be used for enumeration"),
+    )
+    assert enum.run_enumeration() is False
+    assert errors == ["Standard user is marked privileged by NetExec LDAP."]
+
+
 @pytest.mark.parametrize(
     "admin_output",
     [
@@ -151,15 +236,15 @@ def test_enumeration_prompts_are_separated(monkeypatch):
     for preceding, following in [
         ("Domain Controller IP Address: input", "Validate Standard User account?"),
         ("Validate Standard User account? yes", "Standard User Username:"),
-        ("Standard User Username: input", "Enter the Standard User password:"),
         ("Enter the Standard User password: input", "Validate Domain Admin account?"),
         ("Validate Domain Admin account? yes", "Domain Admin Username:"),
-        ("Domain Admin Username: input", "Domain Admin Password:"),
         ("Domain Admin Password: input", "Run RustHound collection?"),
         ("Run RustHound collection? yes", "Dump NTDS hashes?"),
         ("Dump NTDS hashes? yes", "Generate SCP retrieval command?"),
     ]:
         assert f"{preceding}\n\n{following}" in text
+    assert "Standard User Username: input\nEnter the Standard User password:" in text
+    assert "Domain Admin Username: input\nDomain Admin Password:" in text
 
 
 def test_scp_retrieval_selects_interface_and_quotes_actual_paths(monkeypatch, tmp_path):

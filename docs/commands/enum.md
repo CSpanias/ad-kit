@@ -41,6 +41,9 @@ For each account selected for validation, ad-kit runs:
 nxc ldap <dc-ip> -u '<username>' -p '<password>'
 ```
 
+If standard user authentication fails, ad-kit offers to retry the password
+or cancel enumeration.
+
 It uses the validated standard user for subsequent LDAP operations, or the
 validated privileged account if no standard user is available:
 

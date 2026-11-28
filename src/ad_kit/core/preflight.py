@@ -44,7 +44,7 @@ def check_preflight(modules: list[str]) -> None:
     print_section("Preflight")
     direct_checks = {
         "ldap", "ldap-info", "scriptPath", "password-not-required",
-        "password-never-expires", "pass-pol", "privileged", "delegation",
+        "password-never-expires", "pass-pol", "privileged", "delegation", "maq",
     }
     tools = {"nxc": "netexec"} if any(module not in direct_checks for module in modules) else {}
     for module in modules:

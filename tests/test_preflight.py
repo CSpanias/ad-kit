@@ -59,14 +59,15 @@ def test_privileged_preflight_does_not_require_bloodyad(monkeypatch, tmp_path):
     assert set(seen) == {"dacledit.py"}
 
 
-def test_password_policy_preflight_does_not_require_netexec(monkeypatch, tmp_path):
+@pytest.mark.parametrize("module", ["pass-pol", "maq"])
+def test_direct_check_preflight_does_not_require_netexec(monkeypatch, tmp_path, module):
     seen = []
     monkeypatch.setattr(preflight, "ARTEFACTS_DIR", tmp_path)
     monkeypatch.setattr(preflight, "which", lambda command: seen.append(command) or command)
     (tmp_path / "session.json").write_text(json.dumps({
         "domain": "example.test", "dc_ip": "192.0.2.1", "standard_user": "alice",
     }))
-    preflight.check_preflight(["pass-pol"])
+    preflight.check_preflight([module])
     assert not seen
 
 

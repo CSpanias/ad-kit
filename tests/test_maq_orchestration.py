@@ -7,6 +7,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ad_kit.commands.checks import policy
+from ad_kit.core.checks import CheckEvidence, append_captured_evidence
 
 
 @pytest.mark.parametrize(
@@ -76,15 +77,15 @@ def test_maq_admin_cleanup_uses_ldap(monkeypatch):
     }
     commands = []
     monkeypatch.setattr(policy, "require_session", lambda: {
-        "dc_ip": "192.0.2.1", "standard_user": "test-user",
+        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "test-user",
     })
     monkeypatch.setattr(policy, "progress", lambda _message: nullcontext())
     monkeypatch.setattr(policy, "maq_check", lambda *_args: results)
     monkeypatch.setattr(policy.typer, "confirm", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(policy, "authenticate_domain_admin", lambda: ("admin", "admin-secret"))
     monkeypatch.setattr(
-        policy, "cleanup_test_artifact",
-        lambda name, command: commands.append((name, command)) or True,
+        policy, "delete_machine_account",
+        lambda *args: commands.append(args) or True,
     )
     monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
@@ -92,12 +93,8 @@ def test_maq_admin_cleanup_uses_ldap(monkeypatch):
     policy.run_maq_checks("standard-secret")
 
     assert commands == [(
-        "maq-delete-machine-da",
-        [
-            "nxc", "ldap", "192.0.2.1", "-u", "admin", "-p", "admin-secret",
-            "-M", "add-computer", "-o", "NAME=ADKIT-TEST",
-            "PASSWORD=machine-secret", "DELETE=True",
-        ],
+        "maq-delete-machine-da", "192.0.2.1", "example.test",
+        "admin", "admin-secret", "ADKIT-TEST",
     )]
     assert results["machine_deleted"] is True
     assert results["cleanup_method"] == "Domain Administrator"
@@ -127,7 +124,7 @@ def test_maq_admin_cleanup_can_be_declined(monkeypatch):
         lambda: pytest.fail("Declined cleanup must not request credentials"),
     )
     monkeypatch.setattr(
-        policy, "cleanup_test_artifact",
+        policy, "delete_machine_account",
         lambda *_args: pytest.fail("Declined cleanup must not run"),
     )
     monkeypatch.setattr(policy, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
@@ -150,7 +147,7 @@ def test_maq_separates_cleanup_warning_and_prompt(monkeypatch, retry):
     monkeypatch.setattr(policy, "console", console)
     monkeypatch.setattr(policy, "print_section", lambda *_args: None)
     monkeypatch.setattr(policy, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user",
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
     })
     monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
     result = {
@@ -175,7 +172,7 @@ def test_maq_separates_cleanup_warning_and_prompt(monkeypatch, retry):
     monkeypatch.setattr(policy, "maq_check", check)
     monkeypatch.setattr(policy.typer, "confirm", confirm)
     monkeypatch.setattr(policy, "authenticate_domain_admin", authenticate)
-    monkeypatch.setattr(policy, "cleanup_test_artifact", lambda *_args: True)
+    monkeypatch.setattr(policy, "delete_machine_account", lambda *_args: True)
     monkeypatch.setattr(
         policy, "warn_test_artifact_remaining",
         lambda *_args: console.print("[!] Manual cleanup required.", markup=False),
@@ -186,3 +183,38 @@ def test_maq_separates_cleanup_warning_and_prompt(monkeypatch, retry):
     assert "Cleanup was not confirmed.\n\nRetry machine account cleanup" in text
     expected = "Domain Administrator Username:" if retry else "[!] Manual cleanup required."
     assert f"[y/N]: {'y' if retry else 'n'}\n\n{expected}" in text
+
+
+def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeypatch):
+    output = io.StringIO()
+    findings = []
+    monkeypatch.setattr(policy, "console", Console(file=output, width=160))
+    monkeypatch.setattr(policy, "print_section", lambda title: print(title, file=output))
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user",
+    })
+    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
+
+    def check(*_args):
+        append_captured_evidence([
+            CheckEvidence("maq", [], "Quota: 10", ""),
+            CheckEvidence("maq-computer-containers", [], "Object: container\n" * 120, ""),
+            CheckEvidence("maq-create-machine", [], "LDAP result: insufficientAccessRights", ""),
+        ])
+        return {
+            "machine_account_quota": "10", "machine_join_group": "Unknown",
+            "machine_created": False, "machine_authenticated": False,
+            "machine_deleted": False, "cleanup_method": "None", "machine_name": "ADKIT-TEST",
+        }
+
+    monkeypatch.setattr(policy, "maq_check", check)
+    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
+    monkeypatch.setattr(policy, "record_findings", findings.extend)
+    policy.run_maq_checks("password")
+    text = output.getvalue()
+    assert "Quota: 10" in text
+    assert "insufficientAccessRights" in text
+    assert "maq-computer-containers.txt" in text
+    assert "Object: container" not in text
+    assert len(text.splitlines()) < 30
+    assert not any("manual remediation" in item for item in findings[0].evidence)

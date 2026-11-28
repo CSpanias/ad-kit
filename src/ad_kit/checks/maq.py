@@ -5,27 +5,127 @@ Machine Account Quota assessment checks.
 import io
 import re
 import secrets
+from typing import TypeVar
 
 from impacket import nt_errors
+from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
+from impacket.ldap.ldapasn1 import AddRequest, AddResponse, DelRequest, DelResponse
 from impacket.nmb import NetBIOSError, NetBIOSTimeout
 from impacket.smbconnection import SessionError, SMBConnection
+from OpenSSL import SSL
+from pyasn1.error import PyAsn1Error
 
 from ad_kit.checks.ldap import (
     authenticated_ldap_search,
     domain_base_dn,
     escape_ldap_filter,
     ldap_attributes,
+    verify_ldap_identity,
 )
 from ad_kit.core.checks import (
     CheckEvidence,
     append_captured_evidence,
     get_evidence_dir,
-    run_check,
     warn_test_artifact_remaining,
 )
-from ad_kit.core.exceptions import ADKitError, CheckExecutionError
+from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.util import require_session
 from ad_kit.reporting.results import record_incomplete
+
+_LDAP_ERRORS = (LDAPSessionError, OSError, SSL.Error, EOFError, PyAsn1Error, ValueError)
+_LDAPResponse = TypeVar("_LDAPResponse", AddResponse, DelResponse)
+
+
+def _machine_evidence(
+    name: str, details: list[str], *secrets_to_hide: str, capture: bool = True
+) -> None:
+    output = "\n".join(details)
+    for secret in secrets_to_hide:
+        if secret:
+            output = output.replace(secret, "[REDACTED]")
+    (get_evidence_dir() / f"{name}.txt").write_text(output + "\n", encoding="utf-8")
+    if capture:
+        append_captured_evidence([CheckEvidence(name, [], output, "")])
+
+
+def _machine_connection(dc_ip: str, domain: str, username: str, password: str) -> LDAPConnection:
+    connection = LDAPConnection(
+        f"ldap://{domain.rstrip('.')}", baseDN=domain_base_dn(domain),
+        dstIp=dc_ip, signing=True,
+    )
+    authenticated = False
+    try:
+        connection.login(user=username, password=password, domain=domain.rstrip("."))
+        verify_ldap_identity(connection, username)
+        authenticated = True
+    finally:
+        if not authenticated:
+            connection.close()
+    return connection
+
+
+def _machine_response(
+    connection: LDAPConnection, request: AddRequest | DelRequest,
+    response_type: type[_LDAPResponse],
+) -> _LDAPResponse:
+    responses = connection.sendReceive(request)
+    if len(responses) != 1:
+        raise ValueError("LDAP returned an unexpected operation response.")
+    response = responses[0]["protocolOp"].getComponent()
+    if not isinstance(response, response_type):
+        raise ValueError("LDAP returned an unexpected operation response.")
+    return response
+
+
+def delete_machine_account(
+    name: str, dc_ip: str, domain: str, username: str, password: str, machine_name: str
+) -> bool:
+    dn = f"CN={machine_name},CN=Computers,{domain_base_dn(domain)}"
+    details = [
+        f"Target: {dc_ip}", "Method: authenticated NTLM/SASL LDAP delete",
+        f"Account: {machine_name}$", f"Distinguished name: {dn}",
+    ]
+    connection = None
+    try:
+        connection = _machine_connection(dc_ip, domain, username, password)
+        response = _machine_response(connection, DelRequest(dn), DelResponse)
+        code = int(response["resultCode"])
+        details.append(f"LDAP result: {response['resultCode'].prettyPrint()}")
+        if code:
+            details.append(f"Diagnostic: {response['diagnosticMessage']}")
+        return code == 0
+    except _LDAP_ERRORS as exc:
+        message = str(exc).replace(password, "[REDACTED]") if password else str(exc)
+        details.append(f"Error: {type(exc).__name__}: {message}")
+        raise CheckExecutionError(name, [], stderr=message) from None
+    finally:
+        if connection is not None:
+            connection.close()
+        _machine_evidence(name, details, password)
+
+
+def _authenticate_machine(dc_ip: str, domain: str, machine_name: str, password: str) -> bool:
+    details = [
+        f"Target: {dc_ip}", "Method: SMB authentication",
+        f"Account: {machine_name}$",
+    ]
+    connection = None
+    try:
+        connection = SMBConnection(dc_ip, dc_ip)
+        connection.login(f"{machine_name}$", password, domain.rstrip("."))
+        if connection.isGuestSession():
+            raise ValueError("SMB returned a guest session instead of machine authentication.")
+        details.append("Result: authenticated")
+        return True
+    except (SessionError, OSError, NetBIOSError, NetBIOSTimeout, ValueError) as exc:
+        message = str(exc).replace(password, "[REDACTED]") if password else str(exc)
+        details.append(f"Error: {type(exc).__name__}: {message}")
+        record_incomplete("MAQ machine authentication", dc_ip, message)
+        return False
+    finally:
+        if connection is not None:
+            connection.close()
+        _machine_evidence("maq-auth-machine", details, password)
 
 
 def _read_maq(dc_ip: str, domain: str, username: str, password: str) -> tuple[str, str]:
@@ -182,7 +282,8 @@ def maq_check(
         machine-account creation test results.
     """
 
-    quota, join_group = _read_maq(dc_ip, require_session()["domain"], username, password)
+    domain = require_session()["domain"]
+    quota, join_group = _read_maq(dc_ip, domain, username, password)
 
     machine_name = f"ADKIT-{secrets.token_hex(4).upper()}"
     machine_password = secrets.token_hex(8)
@@ -202,66 +303,86 @@ def maq_check(
     }
 
     if int(quota) > 0:
-
-        create_output = run_check(
-            "maq-create-machine",
-            [
-                "nxc", "ldap", dc_ip,
-                "-u", username,
-                "-p", password,
-                "-M", "add-computer",
-                "-o",
-                f"NAME={machine_name}",
-                f"PASSWORD={machine_password}",
+        dn = f"CN={machine_name},CN=Computers,{domain_base_dn(domain)}"
+        request = AddRequest()
+        request["entry"] = dn
+        attributes = {
+            "objectClass": ["top", "person", "organizationalPerson", "user", "computer"],
+            "sAMAccountName": [f"{machine_name}$"],
+            "unicodePwd": [f'"{machine_password}"'.encode("utf-16le")],
+            "userAccountControl": ["4096"],
+            "dNSHostName": [f"{machine_name}.{domain.rstrip('.')}"],
+            "servicePrincipalName": [
+                f"HOST/{machine_name}", f"HOST/{machine_name}.{domain.rstrip('.')}",
+                f"RestrictedKrbHost/{machine_name}",
+                f"RestrictedKrbHost/{machine_name}.{domain.rstrip('.')}",
             ],
-        )
+        }
+        for index, (key, values) in enumerate(attributes.items()):
+            request["attributes"][index]["type"] = key
+            request["attributes"][index]["vals"].setComponents(*values)
 
-        if "successfully added" in create_output.lower():
-
-            results["machine_created"] = True
-
-            # Machine validation
+        details = [
+            f"Target: {dc_ip}", "Method: authenticated NTLM/SASL LDAP add",
+            f"Account: {machine_name}$", f"Distinguished name: {dn}",
+            "Password: [REDACTED]",
+        ]
+        connection = None
+        awaiting_response = False
+        try:
+            _machine_evidence(
+                "maq-create-machine", details, password, machine_password, capture=False
+            )
+            connection = _machine_connection(dc_ip, domain, username, password)
+            awaiting_response = True
+            response = _machine_response(connection, request, AddResponse)
+            code = int(response["resultCode"])
+            results["machine_created"] = code == 0
+            awaiting_response = False
+            details.append(f"LDAP result: {response['resultCode'].prettyPrint()}")
+            if code:
+                details.append(f"Diagnostic: {response['diagnosticMessage']}")
+                if code != 50:
+                    raise ValueError(
+                        f"LDAP machine creation failed: {response['resultCode'].prettyPrint()}: "
+                        f"{response['diagnosticMessage']}"
+                    )
+            _machine_evidence("maq-create-machine", details, password, machine_password)
+            if results["machine_created"]:
+                results["machine_authenticated"] = _authenticate_machine(
+                    dc_ip, domain, machine_name, machine_password
+                )
+        except _LDAP_ERRORS as exc:
+            message = str(exc)
+            for secret in (password, machine_password):
+                if secret:
+                    message = message.replace(secret, "[REDACTED]")
+            details.append(f"Error: {type(exc).__name__}: {message}")
+            _machine_evidence("maq-create-machine", details, password, machine_password)
+            raise CheckExecutionError("maq-create-machine", [], stderr=message) from None
+        finally:
             try:
-                auth_output = run_check(
-                    "maq-auth-machine",
-                    [
-                        "nxc", "smb", dc_ip,
-                        "-u", f"{machine_name}$",
-                        "-p", machine_password,
-                    ],
-                )
-
-                if "[+]" in auth_output:
-                    results["machine_authenticated"] = True
-
-                delete_output = run_check(
-                    "maq-delete-machine",
-                    [
-                        "nxc", "ldap", dc_ip,
-                        "-u", username,
-                        "-p", password,
-                        "-M", "add-computer",
-                        "-o",
-                        f"NAME={machine_name}",
-                        f"PASSWORD={machine_password}",
-                        "DELETE=True",
-                    ],
-                )
-            except (ADKitError, KeyboardInterrupt):
-                warn_test_artifact_remaining(
-                    "machine account", f"{machine_name}$", "maq-create-machine"
-                )
-                raise
-
-            if "successfully deleted" in delete_output.lower():
-
-                results["machine_deleted"] = True
-                results["cleanup_method"] = "Standard User"
-
-            else:
-                warn_test_artifact_remaining(
-                    "machine account", f"{machine_name}$", "maq-create-machine"
-                )
-                results["cleanup_method"] = "Domain Admin Required"
+                if connection is not None:
+                    connection.close()
+            finally:
+                if awaiting_response:
+                    warn_test_artifact_remaining(
+                        "machine account", f"{machine_name}$", "maq-create-machine"
+                    )
+                if results["machine_created"]:
+                    try:
+                        results["machine_deleted"] = delete_machine_account(
+                            "maq-delete-machine", dc_ip, domain, username, password, machine_name
+                        )
+                    except CheckExecutionError as exc:
+                        record_incomplete("MAQ machine cleanup", dc_ip, str(exc))
+                    finally:
+                        if not results["machine_deleted"]:
+                            results["cleanup_method"] = "Domain Admin Required"
+                            warn_test_artifact_remaining(
+                                "machine account", f"{machine_name}$", "maq-create-machine"
+                            )
+                    if results["machine_deleted"]:
+                        results["cleanup_method"] = "Standard User"
 
     return results

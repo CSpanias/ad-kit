@@ -590,7 +590,6 @@ def run_enumeration() -> bool:
         if validate_std:
 
             std_user = typer.prompt("Standard User Username")
-            console.print()
             std_pass = typer.prompt("Enter the Standard User password", hide_input=True)
             console.print()
 
@@ -604,7 +603,6 @@ def run_enumeration() -> bool:
         if validate_da:
     
             da_user = typer.prompt("Domain Admin Username")
-            console.print()
             da_pass = typer.prompt("Domain Admin Password", hide_input=True)
             console.print()
 
@@ -665,12 +663,18 @@ def run_enumeration() -> bool:
 
         # Standard user
         if validate_std:
-
-            valid, pwned = validate_credentials(dc_ip, std_user, std_pass)
-
-            if not valid:
+            while True:
+                valid, pwned = validate_credentials(dc_ip, std_user, std_pass)
+                if valid:
+                    break
                 print_error("Standard user LDAP authentication failed.")
-                return False
+                console.print()
+                retry = typer.confirm("Try again?", default=True)
+                console.print()
+                if not retry:
+                    return False
+                std_pass = typer.prompt("Enter the Standard User password", hide_input=True)
+                console.print()
 
             if pwned:
                 print_error("Standard user is marked privileged by NetExec LDAP.")

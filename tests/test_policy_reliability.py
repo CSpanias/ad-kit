@@ -108,9 +108,8 @@ def stub_optional_fgpp_by_default(monkeypatch):
     monkeypatch.setattr(policy, "resultant_password_policy", lambda *_args: None)
 
 
-@pytest.mark.parametrize("kind", ["maq", "dns"])
 def test_current_command_evidence_includes_cleanup_without_replaying(
-    monkeypatch, tmp_path, kind
+    monkeypatch, tmp_path
 ):
     output = io.StringIO()
     commands = []
@@ -125,23 +124,11 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     monkeypatch.setattr(policy, "progress", no_progress)
     monkeypatch.setattr(checks, "progress", no_progress)
     monkeypatch.setattr(checks, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(maq.secrets, "token_hex", lambda length: "f" * length)
-    if kind == "maq":
-        monkeypatch.setattr(maq, "require_session", lambda: {"domain": "example.test"})
-        monkeypatch.setattr(maq, "_read_maq", lambda *_args: ("10", "Unknown"))
+    monkeypatch.setattr(dns.secrets, "token_hex", lambda length: "f" * length)
 
     def fake_run(command, **_kwargs):
         commands.append(command)
-        if kind == "maq":
-            if "maq" in command:
-                result = "MachineAccountQuota: 10"
-            elif "smb" in command:
-                result = "[+] machine authenticated"
-            elif "DELETE=True" in command:
-                result = "successfully deleted" if "admin" in command else "delete denied"
-            else:
-                result = "successfully added"
-        elif "dnsDump" in command:
+        if "dnsDump" in command:
             result = (
                 "recordName: unrelated.example.test\nA: 203.0.113.1\n\n"
                 "recordName: ad-kit-ffff.example.test\nA: 192.0.2.1\n"
@@ -153,27 +140,22 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
         return subprocess.CompletedProcess(command, 0, stdout=result, stderr="")
 
     monkeypatch.setattr(checks.subprocess, "run", fake_run)
-    if kind == "maq":
-        policy.run_maq_checks("standard-secret")
-        assert len(commands) == 4
-    else:
-        policy.run_dns_checks("standard-secret")
-        assert len(commands) == 4
+    policy.run_dns_checks("standard-secret")
+    assert len(commands) == 4
 
     text = output.getvalue()
     assert text.count("$ ") == len(commands)
     assert "successfully added" in text
-    assert "successfully deleted" in text if kind == "maq" else "successfully removed" in text
+    assert "successfully removed" in text
     assert "standard-secret" not in text and "admin-secret" not in text
     assert "ffffffffffffffff" not in text
     assert "[REDACTED]" in text
-    if kind == "dns":
-        assert "recordName: ad-kit-ffff.example.test" in text
-        assert "unrelated.example.test" not in text
-        assert [command[-2:] for command in commands[:3]] == [
-            ["ad-kit-ffff", "192.0.2.1"], ["get", "dnsDump"],
-            ["ad-kit-ffff", "192.0.2.1"],
-        ]
+    assert "recordName: ad-kit-ffff.example.test" in text
+    assert "unrelated.example.test" not in text
+    assert [command[-2:] for command in commands[:3]] == [
+        ["ad-kit-ffff", "192.0.2.1"], ["get", "dnsDump"],
+        ["ad-kit-ffff", "192.0.2.1"],
+    ]
     assert text.count("\n\n$ ") == len(commands) - 1
     assert text.endswith("\n") and not text.endswith("\n\n")
     assert len(recorded) == 1
@@ -205,7 +187,7 @@ def test_maq_without_finding_does_not_display_evidence(monkeypatch, tmp_path):
         ),
     )
     policy.run_maq_checks("secret")
-    assert "Machine Account Quota - Command Evidence" not in output.getvalue()
+    assert "Machine Account Quota - Probe Evidence" not in output.getvalue()
     assert "STALE" not in output.getvalue()
 
 
@@ -1182,39 +1164,6 @@ def test_unknown_lockout_threshold_does_not_assume_lockout_is_enabled(monkeypatc
     ))
 
 
-@pytest.mark.parametrize("failed_step", ["maq-auth-machine", "maq-delete-machine"])
-def test_machine_failure_warns_and_propagates(monkeypatch, failed_step):
-    monkeypatch.setattr(maq.secrets, "token_hex", lambda size: "a" * size)
-    monkeypatch.setattr(maq, "require_session", lambda: {"domain": "example.test"})
-    monkeypatch.setattr(maq, "_read_maq", lambda *_args: ("10", "Unknown"))
-    warnings = []
-    monkeypatch.setattr(maq, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
-
-    def run(name, _command):
-        if name == failed_step:
-            raise CheckExecutionError(name, [], stderr="failed")
-        return {"maq": "MachineAccountQuota: 10", "maq-create-machine": "Successfully added",
-                "maq-auth-machine": "[+]"}[name]
-
-    monkeypatch.setattr(maq, "run_check", run)
-    with pytest.raises(CheckExecutionError):
-        maq.maq_check("dc", "user", "password")
-    assert warnings == [("machine account", "ADKIT-AAAA$", "maq-create-machine")]
-
-
-def test_unconfirmed_machine_deletion_attempts_admin_cleanup(monkeypatch):
-    monkeypatch.setattr(maq.secrets, "token_hex", lambda size: "a" * size)
-    monkeypatch.setattr(maq, "require_session", lambda: {"domain": "example.test"})
-    monkeypatch.setattr(maq, "_read_maq", lambda *_args: ("10", "Unknown"))
-    warnings = []
-    monkeypatch.setattr(maq, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
-    output = {"maq": "MachineAccountQuota: 10", "maq-create-machine": "Successfully added",
-              "maq-auth-machine": "[+]", "maq-delete-machine": "unexpected output"}
-    monkeypatch.setattr(maq, "run_check", lambda name, _command: output[name])
-    assert maq.maq_check("dc", "user", "password")["cleanup_method"] == "Domain Admin Required"
-    assert warnings == [("machine account", "ADKIT-AAAA$", "maq-create-machine")]
-
-
 @pytest.mark.parametrize("remove_output", ["error", "unconfirmed"])
 def test_dns_unconfirmed_cleanup_warns(monkeypatch, remove_output):
     monkeypatch.setattr(dns.secrets, "token_hex", lambda _size: "abcd")
@@ -1261,12 +1210,13 @@ def test_admin_cleanup_failure_warns(monkeypatch, kind, cleanup):
     warnings = []
     monkeypatch.setattr(policy, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
 
-    def cleanup_artifact(name, _command):
+    def cleanup_artifact(name, *_args):
         if cleanup == "error":
             raise CheckExecutionError(name, [], stderr="failed")
         return False
 
     monkeypatch.setattr(policy, "cleanup_test_artifact", cleanup_artifact)
+    monkeypatch.setattr(policy, "delete_machine_account", cleanup_artifact)
     if kind == "machine":
         results = {
             "machine_account_quota": "10", "machine_join_group": "users",
