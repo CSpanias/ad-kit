@@ -293,17 +293,17 @@ def test_smb_anonymous_evidence_limits_lists_without_invented_commands(monkeypat
     )
     text = output.getvalue()
     assert "[SMB Share and User Enumeration - Empty Credentials]" in text
-    assert "SHARE NAMES AND USER ACCOUNTS RETURNED WITH EMPTY CREDENTIALS" in text
+    assert "Share names and user accounts returned with empty credentials" in text
     assert "public" in text and "user09" in text and "user10" not in text
     assert "2 additional row(s) omitted" in text
     assert "partial enumeration" in text and "$ nxc" not in text
 
 
 @pytest.mark.parametrize(("shares", "users", "title", "banner"), [
-    ("  public\n", "", "SMB Share Enumeration", "SHARE NAMES"),
-    ("", "  alice\n", "SMB User Enumeration", "USER ACCOUNTS"),
+    ("  public\n", "", "SMB Share Enumeration", "Share names"),
+    ("", "  alice\n", "SMB User Enumeration", "User accounts"),
     ("  public\n", "  alice\n", "SMB Share and User Enumeration",
-     "SHARE NAMES AND USER ACCOUNTS"),
+     "Share names and user accounts"),
 ])
 def test_smb_evidence_banner_matches_observed_names(monkeypatch, shares, users, title, banner):
     output = io.StringIO()
@@ -318,15 +318,15 @@ def test_smb_evidence_banner_matches_observed_names(monkeypatch, shares, users, 
     )
     text = output.getvalue()
     assert f"[{title} - Empty Credentials]" in text
-    assert f"{banner} RETURNED WITH EMPTY CREDENTIALS" in text
+    assert f"{banner} returned with empty credentials" in text
     assert "identity unverified" in text
 
 
-def test_ldap_evidence_banner_is_highlighted_in_a_terminal(monkeypatch):
+def test_ldap_evidence_banner_has_red_text_and_border_on_pale_yellow(monkeypatch):
     output = io.StringIO()
     monkeypatch.setattr(
         unauthenticated, "console",
-        Console(file=output, width=200, force_terminal=True, color_system="standard"),
+        Console(file=output, width=200, force_terminal=True, color_system="truecolor"),
     )
     record = unauthenticated.CheckEvidence(
         "ldap-anonymous-users-DC", [], "Target: DC\nUsers:\n  alice", "",
@@ -334,7 +334,11 @@ def test_ldap_evidence_banner_is_highlighted_in_a_terminal(monkeypatch):
     assert unauthenticated._show_anonymous_evidence(
         [record], [{"dc_hostname": "DC", "anonymous_bind": "[red]✗ Permitted[/red]"}], "ldap"
     )
-    assert "\x1b[1;30;43m USER ENTRIES RETURNED WITH EMPTY CREDENTIALS " in output.getvalue()
+    text = output.getvalue()
+    assert "\x1b[38;2;243;13;35;48;2;255;255;204m" in text
+    assert "User entries returned with empty credentials" in text
+    assert "┌" in text and "┐" in text and "└" in text and "┘" in text
+    assert "\x1b[1;38;2;243;13;35;48;2;255;255;204m" not in text
 
 
 def test_smb_orchestration_scopes_users_and_runs_hosts_in_parallel(monkeypatch, tmp_path):
@@ -821,7 +825,7 @@ def test_ldap_anonymous_evidence_limits_results_and_marks_missing_rows(monkeypat
     unauthenticated._show_anonymous_evidence(records, result, "ldap")
     text = output.getvalue()
     assert "[LDAP User Enumeration - Empty Credentials]" in text
-    assert "USER ENTRIES RETURNED WITH EMPTY CREDENTIALS" in text
+    assert "User entries returned with empty credentials" in text
     assert "Target: DC" in text
     assert "Bind: NTLM/SASL with empty username and password" in text
     assert "Filter: (sAMAccountType=805306368)" in text

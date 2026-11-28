@@ -1,5 +1,7 @@
 from collections.abc import Mapping, Sequence
 
+from rich import box
+from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
@@ -46,6 +48,19 @@ from ad_kit.core.util import (
 from ad_kit.reporting.results import record_findings, record_incomplete
 
 from .credentials import authenticate_standard_user
+
+
+def _print_evidence_banner(message: str) -> None:
+    console.print(
+        Panel(
+            Text(message, style="#f30d23"),
+            box=box.SQUARE,
+            border_style="#f30d23",
+            style="on #ffffcc",
+            expand=False,
+            padding=(0, 1),
+        )
+    )
 
 
 def _show_anonymous_evidence(
@@ -99,15 +114,15 @@ def _show_anonymous_evidence(
         excerpt, kinds = smb_sample
         if kinds == {"shares", "users"}:
             title = "SMB Share and User Enumeration - Empty Credentials"
-            banner = " SHARE NAMES AND USER ACCOUNTS RETURNED WITH EMPTY CREDENTIALS "
+            banner = "Share names and user accounts returned with empty credentials"
         elif "users" in kinds:
             title = "SMB User Enumeration - Empty Credentials"
-            banner = " USER ACCOUNTS RETURNED WITH EMPTY CREDENTIALS "
+            banner = "User accounts returned with empty credentials"
         else:
             title = "SMB Share Enumeration - Empty Credentials"
-            banner = " SHARE NAMES RETURNED WITH EMPTY CREDENTIALS "
+            banner = "Share names returned with empty credentials"
         console.print(f"\n[{title}]\n", style="bold cyan", markup=False)
-        console.print(banner, style="bold black on yellow", markup=False)
+        _print_evidence_banner(banner)
         console.print(excerpt, markup=False, highlight=False)
         return True
 
@@ -137,11 +152,7 @@ def _show_anonymous_evidence(
             style="bold cyan",
             markup=False,
         )
-        console.print(
-            " USER ENTRIES RETURNED WITH EMPTY CREDENTIALS ",
-            style="bold black on yellow",
-            markup=False,
-        )
+        _print_evidence_banner("User entries returned with empty credentials")
         console.print("\n".join(excerpt_lines), markup=False, highlight=False)
         return True
     return False
