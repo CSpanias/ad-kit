@@ -80,7 +80,7 @@ Report filenames identify the checks in the current run:
 
 With `--csacyber`, XML is written instead of JSON using the same suffix.
 The XML contains the domain item and separate items for affected hosts for
-LDAP, NoPAC, coercion, SMB, and DC local-administrator findings. Only confirmed
+LDAP, NoPAC, coercion, and SMB findings. Only confirmed
 affected hosts receive each finding. Domain-wide findings remain on the domain
 item. Findings without a SureFormat mapping are omitted with a warning.
 

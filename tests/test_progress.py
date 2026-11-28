@@ -203,6 +203,30 @@ def test_export_computers_raises_on_invalid_account(monkeypatch, tmp_path):
         local_admin._export_computers("dc", "example.test", "user", "pw")
 
 
+def test_local_admin_records_denied_access_as_incomplete(monkeypatch, tmp_path):
+    (tmp_path / "domain-computers.txt").write_text("host.example.test\n", encoding="utf-8")
+    incomplete = []
+    monkeypatch.setattr(local_admin, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(local_admin, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(local_admin, "load_dc_hostnames", lambda: [])
+    monkeypatch.setattr(
+        local_admin, "filter_hosts_without_dns", lambda hosts, *_args: (hosts, [], [])
+    )
+    monkeypatch.setattr(
+        local_admin, "record_incomplete", lambda *args, **_kw: incomplete.append(args)
+    )
+    monkeypatch.setattr(
+        local_admin, "_probe_local_admin",
+        lambda host, *_args: ("not-admin", ["Result: ADMIN$ denied"]),
+    )
+    result = local_admin.local_admin_check("dc", "example.test", "user", "pw")
+    assert result["hosts"] == [] and result["domain_controllers"] == []
+    assert incomplete == [
+        ("Local administrator access", "host.example.test",
+         "ADMIN$ access denied; administrator status was not confirmed")
+    ]
+
+
 @pytest.mark.parametrize("targets", [["host.example.test", "uncertain.example.test"], []])
 def test_local_admin_filters_targets_and_records_dns_errors(monkeypatch, tmp_path, targets):
     inventory = tmp_path / "domain-computers.txt"
@@ -222,7 +246,7 @@ def test_local_admin_filters_targets_and_records_dns_errors(monkeypatch, tmp_pat
     monkeypatch.setattr(
         local_admin,
         "_probe_local_admin",
-        lambda host, *_args: calls.append(host) or ("not-admin", ["Target: " + host]),
+        lambda host, *_args: calls.append(host) or ("admin", ["Target: " + host]),
     )
     result = local_admin.local_admin_check("192.0.2.1", "example.test", "user", "password")
     assert result["no_dns_hosts"] == ["missing.example.test"]

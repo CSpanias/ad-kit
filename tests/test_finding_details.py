@@ -1377,7 +1377,7 @@ def test_other_checks_show_known_affected_objects(monkeypatch, tmp_path, kind):
     assert expected in output.getvalue()
     if kind == "local_admin":
         assert "one\ndomain-joined system" in recorded_findings[0].commentary
-        assert "one host permitted" in recorded_findings[0].evidence[-1]
+        assert "`ADMIN$` share on one host" in recorded_findings[0].evidence[-1]
     if kind == "tombstone":
         assert "on one Domain Controller" in recorded_findings[0].commentary
         assert "one deleted object on 'DC1'" in recorded_findings[0].evidence[0]

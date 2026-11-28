@@ -82,7 +82,6 @@ def test_sureformat_export_assigns_findings_to_affected_hosts(monkeypatch, tmp_p
         }
 
     assert services(dc1) == {
-        ("", "", "tcp"): ["SC-6642"],
         ("ldap", "389", "tcp"): ["SC-6080", "SC-1000"],
         ("ldaps", "636", "tcp"): ["SC-6643"],
         ("smb", "445", "tcp"): ["SC-1909"],

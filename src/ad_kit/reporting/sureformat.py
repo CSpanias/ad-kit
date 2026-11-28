@@ -42,7 +42,6 @@ FINDING_MAP = {
     "PRIV-003": "SC-10676",
     "PRIV-004": "SC-4958",
     "PRIV-005": "SC-6642",
-    "LA-002": "SC-6642",
 }
 
 HOST_FINDING_IDS = {
@@ -55,7 +54,6 @@ HOST_FINDING_IDS = {
     "SMB-002",
     "SMB-003",
     "SMB-004",
-    "LA-002",
 }
 
 HOST_FINDING_SERVICES = {

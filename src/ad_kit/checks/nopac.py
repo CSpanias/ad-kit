@@ -84,6 +84,7 @@ def nopac_check(
     user = _username(username)
     realm = domain.rstrip(".")
     results: list[NoPACResult] = []
+    auth_error: str | None = None
 
     for dc_ip in track_items(dc_ips, "NoPAC domain controllers"):
         details = [
@@ -95,31 +96,41 @@ def nopac_check(
         without_pac_size = None
         errors: list[str] = []
 
-        for include_pac, label in ((True, "with PAC"), (False, "without PAC")):
-            try:
-                size = _tgt_size(user, password, realm, dc_ip, with_pac=include_pac)
-            except KerberosError as exc:
-                reason = _redact(f"TGT {label} request failed: {exc}", password)
-                errors.append(reason)
-                details.append(f"Error: {reason}")
-                if exc.getErrorCode() in _AUTH_FAILURE_CODES:
-                    details.append(
-                        "Skipping the remaining TGT request: the KDC rejected the "
-                        "supplied credentials."
+        if auth_error is not None:
+            errors.append(auth_error)
+            details.append(f"Error: {auth_error}")
+            details.append(
+                "Skipping remaining domain controllers: the KDC already rejected "
+                "the supplied credentials."
+            )
+        else:
+            for include_pac, label in ((True, "with PAC"), (False, "without PAC")):
+                try:
+                    size = _tgt_size(user, password, realm, dc_ip, with_pac=include_pac)
+                except KerberosError as exc:
+                    reason = _redact(f"TGT {label} request failed: {exc}", password)
+                    errors.append(reason)
+                    details.append(f"Error: {reason}")
+                    if exc.getErrorCode() in _AUTH_FAILURE_CODES:
+                        auth_error = reason
+                        details.append(
+                            "Skipping remaining ticket requests: the KDC rejected "
+                            "the supplied credentials."
+                        )
+                        break
+                except _ERRORS as exc:
+                    reason = _redact(
+                        f"TGT {label} request failed ({type(exc).__name__}): {exc}",
+                        password,
                     )
-                    break
-            except _ERRORS as exc:
-                reason = _redact(
-                    f"TGT {label} request failed ({type(exc).__name__}): {exc}", password
-                )
-                errors.append(reason)
-                details.append(f"Error: {reason}")
-            else:
-                details.append(f"TGT {label} size {size}")
-                if include_pac:
-                    with_pac_size = size
+                    errors.append(reason)
+                    details.append(f"Error: {reason}")
                 else:
-                    without_pac_size = size
+                    details.append(f"TGT {label} size {size}")
+                    if include_pac:
+                        with_pac_size = size
+                    else:
+                        without_pac_size = size
 
         if with_pac_size is not None and without_pac_size is not None:
             status: Literal["Vulnerable", "Not vulnerable", "Unable to assess"] = (

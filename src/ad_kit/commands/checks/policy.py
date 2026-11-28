@@ -122,14 +122,14 @@ def run_local_admin_checks(
         for host in local_admin_results["hosts"]:
 
             finding.evidence.append(
-                f"Authenticated user `{session_data['standard_user']}` "
-                f"was identified as a local administrator on `{host}`."
+                f"The Standard User `{session_data['standard_user']}` connected to "
+                f"the `ADMIN$` share on `{host}`, indicating local administrator access."
             )
 
         finding.evidence.append(
-            f"A total of {count_text(len(local_admin_results['hosts']))} "
-            f"{count_form(len(local_admin_results['hosts']), 'host', 'hosts')} permitted "
-            "local administrator access."
+            f"The Standard User connected to the `ADMIN$` share on "
+            f"{count_text(len(local_admin_results['hosts']))} "
+            f"{count_form(len(local_admin_results['hosts']), 'host', 'hosts')}."
         )
 
         findings.append(finding)
@@ -147,15 +147,14 @@ def run_local_admin_checks(
         for host in local_admin_results["domain_controllers"]:
 
             finding.evidence.append(
-                f"Authenticated user `{session_data['standard_user']}` "
-                "was identified as an administrator on DC "
-                f"`{host}`."
+                f"The Standard User `{session_data['standard_user']}` connected to "
+                f"the `ADMIN$` share on DC `{host}`, indicating administrative access."
             )
 
         finding.evidence.append(
-            f"A total of {count_text(controller_count)} "
-            f"{count_form(controller_count, 'DC', 'DCs')} "
-            "permitted administrative access."
+            f"The Standard User connected to the `ADMIN$` share on "
+            f"{count_text(controller_count)} "
+            f"{count_form(controller_count, 'DC', 'DCs')}."
         )
 
         findings.append(finding)

@@ -58,7 +58,7 @@ def test_nopac_check_compares_ticket_sizes_and_finds_vulnerable_dc(monkeypatch, 
     )
 
 
-def test_nopac_skips_second_ticket_after_auth_failure(monkeypatch, tmp_path):
+def test_nopac_stops_all_requests_after_auth_failure(monkeypatch, tmp_path):
     monkeypatch.setattr(nopac, "get_evidence_dir", lambda: tmp_path)
     monkeypatch.setattr(nopac, "append_captured_evidence", lambda *_args: None)
     monkeypatch.setattr(nopac, "record_incomplete", lambda *_args, **_kwargs: None)
@@ -67,18 +67,19 @@ def test_nopac_skips_second_ticket_after_auth_failure(monkeypatch, tmp_path):
     def get_tgt(
         client_name, password, domain, lmhash, nthash, kdcHost=None, requestPAC=True, **_kwargs
     ):
-        calls.append(requestPAC)
+        calls.append((kdcHost, requestPAC))
         raise nopac.KerberosError(
             error=nopac.constants.ErrorCodes.KDC_ERR_PREAUTH_FAILED.value
         )
 
     monkeypatch.setattr(nopac, "getKerberosTGT", get_tgt)
     results, findings = nopac.nopac_check(
-        ["192.0.2.1"], "poppy", "Password123!", "example.test"
+        ["192.0.2.1", "192.0.2.2", "192.0.2.3"], "poppy", "Password123!", "example.test"
     )
 
-    assert [result["status"] for result in results] == ["Unable to assess"]
+    assert [result["status"] for result in results] == ["Unable to assess"] * 3
     assert findings == []
-    assert calls == [True]
-    evidence = (tmp_path / "nopac-192.0.2.1.txt").read_text(encoding="utf-8")
-    assert "Skipping the remaining TGT request" in evidence
+    assert calls == [("192.0.2.1", True)]
+    assert "Skipping remaining domain controllers" in (
+        tmp_path / "nopac-192.0.2.2.txt"
+    ).read_text(encoding="utf-8")

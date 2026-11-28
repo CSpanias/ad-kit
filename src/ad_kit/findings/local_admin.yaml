@@ -16,9 +16,8 @@ LA-001:
   title: Standard User Has Local Administrator Access
 
   commentary: |
-    A review of local administrative permissions identified {count}
-    domain-joined {subject} on which a standard user account possessed local
-    administrator privileges.
+    The Standard User connected to the `ADMIN$` share on {count}
+    domain-joined {subject}, indicating local administrator access.
 
     Local administrator access provides extensive control over a system and
     permits actions including software installation, service modification,
@@ -65,9 +64,8 @@ LA-002:
   title: Standard User Has Administrative Access to Domain Controller
 
   commentary: |
-    A review of administrative permissions identified {count} {subject}
-    on which a standard user account possessed administrative
-    access.
+    The Standard User connected to the `ADMIN$` share on {count} {subject},
+    indicating administrative access.
 
     Administrative access to a DC represents a critical
     security exposure because DCs host Active Directory (AD) services and 
