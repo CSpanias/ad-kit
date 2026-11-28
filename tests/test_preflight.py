@@ -59,7 +59,9 @@ def test_privileged_preflight_does_not_require_bloodyad(monkeypatch, tmp_path):
     assert set(seen) == {"dacledit.py"}
 
 
-@pytest.mark.parametrize("module", ["pass-pol", "maq", "smb", "pre2k", "tombstone"])
+@pytest.mark.parametrize(
+    "module", ["pass-pol", "maq", "smb", "pre2k", "tombstone", "nopac", "local-admin"]
+)
 def test_direct_check_preflight_does_not_require_netexec(monkeypatch, tmp_path, module):
     seen = []
     monkeypatch.setattr(preflight, "ARTEFACTS_DIR", tmp_path)
@@ -71,7 +73,7 @@ def test_direct_check_preflight_does_not_require_netexec(monkeypatch, tmp_path, 
     assert not seen
 
 
-@pytest.mark.parametrize("module", ["local-admin", "coercion", "nopac"])
+@pytest.mark.parametrize("module", ["coercion"])
 def test_netexec_checks_warn_when_it_is_missing(monkeypatch, tmp_path, module):
     seen = []
     warnings = []
@@ -97,7 +99,7 @@ def test_netexec_check_preflight_configures_audit_mode(monkeypatch, tmp_path):
     (tmp_path / "session.json").write_text(json.dumps({
         "domain": "example.test", "dc_ip": "192.0.2.1", "standard_user": "alice",
     }))
-    preflight.check_preflight(["nopac"])
+    preflight.check_preflight(["coercion"])
     assert config.read_text() == "[nxc]\naudit_mode = *\nother = value\n"
 
 

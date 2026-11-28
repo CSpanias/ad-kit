@@ -217,7 +217,7 @@ def test_smb_configuration_warnings_precede_share_access(monkeypatch, tmp_path):
 
 
 
-def test_ldap_and_nopac_continue_after_failed_controller(monkeypatch):
+def test_ldap_and_nopac_continue_after_failed_controller(monkeypatch, tmp_path):
     results.reset()
     monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: ["DC1.EXAMPLE", "DC2.EXAMPLE"])
     monkeypatch.setattr(ldap, "require_session", lambda: {"domain": "example.test"})
@@ -237,13 +237,18 @@ def test_ldap_and_nopac_continue_after_failed_controller(monkeypatch):
     assert ldap_findings[0].affected_assets == ["DC1.EXAMPLE"]
     assert ldap_results[1]["signing"] == "[yellow]⚠ Unknown[/yellow]"
 
-    def nopac_run(name, _command, sensitive_values, *, kerberos_dc):
-        if name.endswith("2"):
-            raise failure(name)
-        return "TGT with PAC size 1800\nTGT without PAC size 1700\nVULNERABLE"
+    monkeypatch.setattr(nopac, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(nopac, "append_captured_evidence", lambda *_args: None)
 
-    monkeypatch.setattr(nopac, "run_check", nopac_run)
-    nopac_results, nopac_findings = nopac.nopac_check(["192.0.2.1", "192.0.2.2"], "user", "secret")
+    def nopac_get_tgt(client_name, password, domain, lmhash, nthash, kdcHost=None, requestPAC=True):
+        if kdcHost == "192.0.2.2":
+            raise OSError("KDC unavailable")
+        return (b"\x00" * (1800 if requestPAC else 1700), None, b"", b"")
+
+    monkeypatch.setattr(nopac, "getKerberosTGT", nopac_get_tgt)
+    nopac_results, nopac_findings = nopac.nopac_check(
+        ["192.0.2.1", "192.0.2.2"], "user", "secret", "example.test"
+    )
     assert nopac_findings[0].affected_assets == ["192.0.2.1"]
     assert nopac_results[1]["status"] == "Unable to assess"
     assert len(results._incomplete) == 2

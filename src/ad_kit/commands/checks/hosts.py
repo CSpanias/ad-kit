@@ -39,6 +39,7 @@ def run_nopac_checks(
             dc_ips,
             standard_user,
             std_pass,
+            session_data["domain"],
         )
 
     table = Table(title="NoPAC Assessment")

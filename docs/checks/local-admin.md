@@ -13,32 +13,30 @@ ad-kit check local-admin
 ## Commands run
 
 ad-kit uses the computer inventory created by `ad-kit enum`. If the inventory
-file is missing, it falls back to retrieving computer accounts with NetExec:
-
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> --computers
-```
+file is missing, it falls back to an authenticated LDAP search for computer
+accounts with Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py).
 
 Computer accounts with confirmed missing A and AAAA records are skipped and
 counted in the console. Other DNS failures remain incomplete; they are not
 treated as proof that records are missing. The account inventory is unchanged.
 
-Then it attempts an SMB login with the Standard User against each host:
-
-```bash
-nxc smb <hosts_file> -u <username> -p <password> --dns-server <dc_ip>
-```
-
-For interactive multi-host scans, ad-kit displays NetExec's progress when
-available. Otherwise, it keeps the activity spinner. NetExec controls its own
-thread count; ad-kit's `--workers` does not limit this bulk scan.
+Then, for each host, ad-kit authenticates over SMB with the Standard User using
+Impacket's
+[`SMBConnection`](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py)
+and connects to the `ADMIN$` share. A successful connection confirms local
+administrator access; no files are created. A successful login followed by an
+`ADMIN$` access denial confirms no administrator access. A login failure, a
+Guest-mapped session, or a failed `ADMIN$` connection is recorded as incomplete,
+not treated as a lack of access. Host checks run in parallel, bounded by ad-kit's
+`--workers` setting.
 The results table lists affected hosts and Domain Controllers.
 
 ## What it checks
 
-ad-kit attempts an SMB login with the Standard User against each host and
-detects success (`Pwn3d!`). Results are split into member systems and Domain
-Controllers.
+ad-kit authenticates with the Standard User over SMB against each host and
+detects success by connecting to the `ADMIN$` share. Results are split into
+member systems and Domain Controllers.
 
 ## How it works
 
@@ -64,7 +62,7 @@ accounts reduces the impact of a compromised Standard User.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check.
+- [Impacket](https://github.com/fortra/impacket): used by this check.
 
 ## References
 

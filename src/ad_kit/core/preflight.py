@@ -16,9 +16,7 @@ CHECK_TOOLS = {
     "privileged": (("dacledit.py", "impacket"),),
     "dns": (("bloodyAD", "bloodyad"),),
     "adcs": (("certipy", "certipy"),),
-    "local-admin": (("nxc", "netexec"),),
     "coercion": (("nxc", "netexec"),),
-    "nopac": (("nxc", "netexec"),),
 }
 
 CHECK_IMPACTS = {

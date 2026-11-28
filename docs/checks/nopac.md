@@ -15,11 +15,11 @@ ad-kit check nopac
 
 ## Commands run
 
-ad-kit runs NetExec against each Domain Controller:
-
-```bash
-nxc smb <dc_ip> -u <username> -p <password> -M nopac
-```
+ad-kit requests two Kerberos TGTs for the Standard User against each Domain
+Controller using Impacket's
+[`getKerberosTGT`](https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py):
+one with a Privilege Attribute Certificate (PAC) requested and one without. It
+then compares the encoded ticket sizes in-process; no separate command is run.
 
 ## What it checks
 
@@ -65,7 +65,7 @@ the only complete fix.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): `-M nopac` (used by this check).
+- [Impacket](https://github.com/fortra/impacket): `getKerberosTGT` (used by this check).
 - [noPac](https://github.com/cube0x0/noPac): scanner and exploitation.
 
 ## References

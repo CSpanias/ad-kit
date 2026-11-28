@@ -1,29 +1,38 @@
 from ad_kit.checks import nopac
 
 
-def test_nopac_check_compares_ticket_sizes_and_finds_vulnerable_dc(monkeypatch):
-    outputs = iter(
-        [
-            "NOPAC TGT with PAC size 1800\n"
-            "NOPAC TGT without PAC size 1700\nNOPAC VULNERABLE",
-            "NOPAC TGT with PAC size 1800\n"
-            "NOPAC TGT without PAC size 1800",
-            "NOPAC could not obtain a TGT",
-        ]
-    )
-    commands = []
+def _tgt(length):
+    return (b"\x00" * length, None, b"old-key", b"session-key")
 
-    def fake_run_check(name, command, sensitive_values, *, kerberos_dc):
-        commands.append((name, command, sensitive_values))
-        assert kerberos_dc in {"192.0.2.1", "192.0.2.2", "192.0.2.3"}
-        return next(outputs)
 
-    monkeypatch.setattr(nopac, "run_check", fake_run_check)
+def test_username_strips_domain_and_upn():
+    assert nopac._username("poppy") == "poppy"
+    assert nopac._username("EXAMPLE\\poppy") == "poppy"
+    assert nopac._username("poppy@example.test") == "poppy"
+
+
+def test_nopac_check_compares_ticket_sizes_and_finds_vulnerable_dc(monkeypatch, tmp_path):
+    monkeypatch.setattr(nopac, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(nopac, "append_captured_evidence", lambda *_args: None)
+    monkeypatch.setattr(nopac, "record_incomplete", lambda *_args, **_kwargs: None)
+    requests = []
+
+    def get_tgt(
+        client_name, password, domain, lmhash, nthash, kdcHost=None, requestPAC=True, **_kwargs
+    ):
+        requests.append((kdcHost, requestPAC, domain))
+        if kdcHost == "192.0.2.3":
+            raise OSError("KDC unavailable")
+        size = 1800 if requestPAC else (1700 if kdcHost == "192.0.2.1" else 1800)
+        return _tgt(size)
+
+    monkeypatch.setattr(nopac, "getKerberosTGT", get_tgt)
 
     results, findings = nopac.nopac_check(
         ["192.0.2.1", "192.0.2.2", "192.0.2.3"],
         "poppy",
         "Password123!",
+        "example.test",
     )
 
     assert [result["status"] for result in results] == [
@@ -33,15 +42,17 @@ def test_nopac_check_compares_ticket_sizes_and_finds_vulnerable_dc(monkeypatch):
     ]
     assert [finding.id for finding in findings] == ["NOPAC-001"]
     assert findings[0].affected_assets == ["192.0.2.1"]
-    assert commands[0][1] == [
-        "nxc",
-        "smb",
-        "192.0.2.1",
-        "-u",
-        "poppy",
-        "-p",
-        "Password123!",
-        "-M",
-        "nopac",
+    assert findings[0].evidence[0] == (
+        "192.0.2.1 returned a TGT of 1800 bytes with a PAC and 1700 bytes without a PAC."
+    )
+    assert requests == [
+        ("192.0.2.1", True, "example.test"),
+        ("192.0.2.1", False, "example.test"),
+        ("192.0.2.2", True, "example.test"),
+        ("192.0.2.2", False, "example.test"),
+        ("192.0.2.3", True, "example.test"),
+        ("192.0.2.3", False, "example.test"),
     ]
-    assert commands[0][2] == ["Password123!"]
+    assert "Password123!" not in (tmp_path / "nopac-192.0.2.1.txt").read_text(
+        encoding="utf-8"
+    )

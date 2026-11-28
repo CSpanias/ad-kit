@@ -1,21 +1,26 @@
-"""
-NoPAC vulnerability assessment.
-"""
+"""NoPAC vulnerability assessment using direct Impacket Kerberos requests."""
 
-import re
 from typing import Literal, TypedDict
 
-from ad_kit.core.checks import run_check
-from ad_kit.core.exceptions import CheckExecutionError
+from impacket.krb5 import constants
+from impacket.krb5.crypto import InvalidChecksum
+from impacket.krb5.kerberosv5 import KerberosError, SessionKeyDecryptionError, getKerberosTGT
+from impacket.krb5.types import Principal
+
+from ad_kit.core.checks import CheckEvidence, append_captured_evidence, get_evidence_dir
 from ad_kit.core.finding import Finding
 from ad_kit.core.findings import load_finding
 from ad_kit.core.util import track_items
 from ad_kit.reporting.results import record_incomplete
 
-PAC_TGT_SIZE_PATTERN = re.compile(r"TGT with PAC size\s+(\d+)", re.IGNORECASE)
-NO_PAC_TGT_SIZE_PATTERN = re.compile(
-    r"TGT without PAC size\s+(\d+)",
-    re.IGNORECASE,
+_ERRORS = (
+    KerberosError,
+    SessionKeyDecryptionError,
+    InvalidChecksum,
+    OSError,
+    EOFError,
+    ValueError,
+    UnicodeError,
 )
 
 
@@ -26,76 +31,102 @@ class NoPACResult(TypedDict):
     status: Literal["Vulnerable", "Not vulnerable", "Unable to assess"]
 
 
-def _tgt_size(pattern: re.Pattern[str], output: str) -> int | None:
-    match = pattern.search(output)
-    return int(match.group(1)) if match is not None else None
+def _username(username: str) -> str:
+    if "\\" in username:
+        return username.rsplit("\\", 1)[-1]
+    if "@" in username:
+        return username.rsplit("@", 1)[0]
+    return username
 
 
-def _parse_result(dc_ip: str, output: str) -> NoPACResult:
-    with_pac_size = _tgt_size(PAC_TGT_SIZE_PATTERN, output)
-    without_pac_size = _tgt_size(NO_PAC_TGT_SIZE_PATTERN, output)
+def _redact(text: str, *secrets: str) -> str:
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "[REDACTED]")
+    return text
 
-    if "VULNERABLE" in output.upper() or (
-        with_pac_size is not None
-        and without_pac_size is not None
-        and without_pac_size < with_pac_size
-    ):
-        status: Literal["Vulnerable", "Not vulnerable", "Unable to assess"] = (
-            "Vulnerable"
-        )
-    elif with_pac_size is not None and without_pac_size is not None:
-        status = "Not vulnerable"
-    else:
-        status = "Unable to assess"
 
-    return {
-        "dc_ip": dc_ip,
-        "with_pac_size": with_pac_size,
-        "without_pac_size": without_pac_size,
-        "status": status,
-    }
+def _evidence(name: str, details: list[str], password: str = "") -> None:
+    output = _redact("\n".join(details), password)
+    (get_evidence_dir() / f"{name}.txt").write_text(output + "\n", encoding="utf-8")
+    append_captured_evidence([CheckEvidence(name, [], output, "")])
+
+
+def _tgt_size(
+    username: str, password: str, domain: str, dc_ip: str, *, with_pac: bool
+) -> int:
+    """Request a Kerberos TGT and return the encoded ticket length."""
+    tgt, _cipher, _old_key, _session_key = getKerberosTGT(
+        Principal(username, type=constants.PrincipalNameType.NT_PRINCIPAL.value),
+        password,
+        domain,
+        "",
+        "",
+        kdcHost=dc_ip,
+        requestPAC=with_pac,
+    )
+    return len(tgt)
 
 
 def nopac_check(
     dc_ips: list[str],
     username: str,
     password: str,
+    domain: str,
 ) -> tuple[list[NoPACResult], list[Finding]]:
-    """
-    Compare PAC and non-PAC TGT responses from each discovered Domain Controller.
+    """Compare PAC and non-PAC TGT responses from each discovered Domain Controller."""
 
-    The NetExec module requests Kerberos tickets but does not modify directory
-    objects or account passwords.
-    """
-
+    user = _username(username)
+    realm = domain.rstrip(".")
     results: list[NoPACResult] = []
 
     for dc_ip in track_items(dc_ips, "NoPAC domain controllers"):
-        try:
-            output = run_check(
-                f"nopac-{dc_ip.replace(':', '-')}",
-                [
-                    "nxc", "smb", dc_ip,
-                    "-u", username,
-                    "-p", password,
-                    "-M", "nopac",
-                ],
-                sensitive_values=[password],
-                kerberos_dc=dc_ip,
+        details = [
+            f"Target DC: {dc_ip}",
+            "Method: Kerberos AS-REQ with and without a requested PAC "
+            "(Impacket getKerberosTGT)",
+        ]
+        with_pac_size = None
+        without_pac_size = None
+        errors: list[str] = []
+
+        for include_pac, label in ((True, "with PAC"), (False, "without PAC")):
+            try:
+                size = _tgt_size(user, password, realm, dc_ip, with_pac=include_pac)
+            except _ERRORS as exc:
+                reason = _redact(
+                    f"TGT {label} request failed ({type(exc).__name__}): {exc}", password
+                )
+                errors.append(reason)
+                details.append(f"Error: {reason}")
+            else:
+                details.append(f"TGT {label} size {size}")
+                if include_pac:
+                    with_pac_size = size
+                else:
+                    without_pac_size = size
+
+        if with_pac_size is not None and without_pac_size is not None:
+            status: Literal["Vulnerable", "Not vulnerable", "Unable to assess"] = (
+                "Vulnerable" if without_pac_size < with_pac_size else "Not vulnerable"
             )
-        except CheckExecutionError as exc:
-            record_incomplete("NoPAC", dc_ip, str(exc))
-            results.append(_parse_result(dc_ip, ""))
-            continue
-        result = _parse_result(dc_ip, output)
-        if result["status"] == "Unable to assess":
-            record_incomplete("NoPAC", dc_ip, "Unable to assess ticket responses")
-        results.append(result)
+        else:
+            status = "Unable to assess"
+            record_incomplete(
+                "NoPAC", dc_ip, "; ".join(errors) or "Unable to assess ticket responses"
+            )
+
+        details.append(f"Result: {status}")
+        _evidence(f"nopac-{dc_ip.replace(':', '-')}", details, password)
+        results.append({
+            "dc_ip": dc_ip,
+            "with_pac_size": with_pac_size,
+            "without_pac_size": without_pac_size,
+            "status": status,
+        })
 
     vulnerable_results = [
-        result
-        for result in results
-        if result["status"] == "Vulnerable"
+        result for result in results if result["status"] == "Vulnerable"
     ]
     findings: list[Finding] = []
 
