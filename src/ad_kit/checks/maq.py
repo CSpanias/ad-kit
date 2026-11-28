@@ -6,7 +6,7 @@ import io
 import re
 import secrets
 import sys
-from typing import TypeVar
+from typing import Callable, TypeVar
 
 from impacket import nt_errors
 from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
@@ -257,6 +257,7 @@ def maq_check(
     dc_ip: str,
     username: str,
     password: str,
+    on_step: Callable[[int], None] | None = None,
 ) -> dict:
     """
     Retrieve and assess the domain Machine Account
@@ -278,11 +279,16 @@ def maq_check(
         password:
             Domain password.
 
+        on_step:
+            Optional callback invoked before each attempted probe step.
+
     Returns:
         Dictionary containing Machine Account Quota configuration and 
         machine-account creation test results.
     """
 
+    if on_step is not None:
+        on_step(1)
     domain = require_session()["domain"]
     quota, join_group = _read_maq(dc_ip, domain, username, password)
 
@@ -304,6 +310,8 @@ def maq_check(
     }
 
     if int(quota) > 0:
+        if on_step is not None:
+            on_step(2)
         dn = f"CN={machine_name},CN=Computers,{domain_base_dn(domain)}"
         request = AddRequest()
         request["entry"] = dn
@@ -350,6 +358,8 @@ def maq_check(
                     )
             _machine_evidence("maq-create-machine", details, password, machine_password)
             if results["machine_created"]:
+                if on_step is not None:
+                    on_step(3)
                 results["machine_authenticated"] = _authenticate_machine(
                     dc_ip, domain, machine_name, machine_password
                 )
@@ -373,18 +383,23 @@ def maq_check(
                 if results["machine_created"]:
                     interrupted = sys.exc_info()[0] is not None
                     try:
-                        results["machine_deleted"] = delete_machine_account(
-                            "maq-delete-machine", dc_ip, domain, username, password, machine_name
-                        )
-                    except CheckExecutionError as exc:
-                        record_incomplete("MAQ machine cleanup", dc_ip, str(exc), notify=False)
+                        if on_step is not None:
+                            on_step(4)
                     finally:
-                        if not results["machine_deleted"]:
-                            results["cleanup_method"] = "Domain Admin Required"
-                            if interrupted or sys.exc_info()[0] is not None:
-                                warn_test_artifact_remaining(
-                                    "machine account", f"{machine_name}$", "maq-create-machine"
-                                )
+                        try:
+                            results["machine_deleted"] = delete_machine_account(
+                                "maq-delete-machine", dc_ip, domain, username, password,
+                                machine_name,
+                            )
+                        except CheckExecutionError as exc:
+                            record_incomplete("MAQ machine cleanup", dc_ip, str(exc), notify=False)
+                        finally:
+                            if not results["machine_deleted"]:
+                                results["cleanup_method"] = "Domain Admin Required"
+                                if interrupted or sys.exc_info()[0] is not None:
+                                    warn_test_artifact_remaining(
+                                        "machine account", f"{machine_name}$", "maq-create-machine"
+                                    )
                     if results["machine_deleted"]:
                         results["cleanup_method"] = "Standard User"
 

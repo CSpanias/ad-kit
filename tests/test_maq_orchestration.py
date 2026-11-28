@@ -142,7 +142,7 @@ def test_maq_admin_cleanup_can_be_declined(monkeypatch):
 
 
 @pytest.mark.parametrize("retry", [True, False])
-def test_maq_explains_cleanup_before_prompt_and_warns_only_at_end(monkeypatch, retry):
+def test_maq_reports_failed_cleanup_before_prompt_and_warns_only_at_end(monkeypatch, retry):
     output = io.StringIO()
     console = Console(file=output, width=160)
     monkeypatch.setattr(policy, "console", console)
@@ -181,10 +181,9 @@ def test_maq_explains_cleanup_before_prompt_and_warns_only_at_end(monkeypatch, r
     monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
     policy.run_maq_checks("password")
     text = output.getvalue()
-    prompt = text.index("Retry machine account cleanup")
-    assert text.index("Machine Account Quota: 10") < prompt
-    assert text.index("Created machine account ADKIT-TEST$") < prompt
-    assert "standard user cleanup was not confirmed" in text[:prompt]
+    assert "Standard user cleanup failed.\nRetry machine account cleanup" in text
+    assert "Machine Account Quota: 10" not in text
+    assert "Created machine account ADKIT-TEST$" not in text
     if retry:
         assert "[y/N]: y\n\nDomain Administrator Username:" in text
         assert "Manual cleanup required." not in text
@@ -207,7 +206,9 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
             CheckEvidence("maq", [], "Quota: 10", ""),
             CheckEvidence("maq-computer-containers", [], "Object: container\n" * 120, ""),
             CheckEvidence("maq-policy", [], "Target: dc\nResult: Unknown", ""),
-            CheckEvidence("maq-create-machine", [], "LDAP result: insufficientAccessRights", ""),
+            CheckEvidence("maq-create-machine", [],
+                          "Target: dc\nAccount: ADKIT-TEST$\nDistinguished name: CN=ADKIT-TEST\n"
+                          "LDAP result: insufficientAccessRights", ""),
         ])
         return {
             "machine_account_quota": "10", "machine_join_group": "Unknown",
@@ -222,6 +223,9 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     text = output.getvalue()
     assert "ms-DS-MachineAccountQuota: 10" in text
     assert "insufficientAccessRights" in text
+    assert text.count("Target: dc") == 1
+    assert "Account: ADKIT-TEST$" in text
+    assert "Distinguished name:" not in text
     assert "maq-computer-containers.txt" not in text
     assert "Object: container" not in text
     assert "1. Checking MAQ" in text
@@ -230,6 +234,123 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     assert "Result: Unknown" in text
     assert len(text.splitlines()) < 30
     assert not any("manual remediation" in item for item in findings[0].evidence)
+
+
+@pytest.mark.parametrize("retry", [True, False])
+def test_maq_progress_pauses_for_prompt_and_only_shows_admin_when_attempted(monkeypatch, retry):
+    events = []
+
+    class Tracker:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def add_task(self, description, total):
+            assert total == 5
+            return 0
+
+        def update(self, _task, **kwargs):
+            events.append(("update", kwargs.get("description"), kwargs["completed"]))
+
+        def __enter__(self):
+            events.append(("start",))
+            return self
+
+        def __exit__(self, *_args):
+            events.append(("stop",))
+
+    monkeypatch.setattr(policy, "Progress", Tracker)
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+    })
+
+    def check(_dc, _user, _password, on_step):
+        for step in (1, 2, 3, 4):
+            on_step(step)
+        return {
+            "machine_account_quota": "0", "machine_join_group": "Unknown",
+            "machine_created": True, "machine_deleted": False,
+            "cleanup_method": "Domain Admin Required", "machine_name": "ADKIT-TEST",
+        }
+
+    def confirm(*_args, **_kwargs):
+        assert events[-1] == ("stop",)
+        events.append(("prompt",))
+        return retry
+
+    monkeypatch.setattr(policy, "maq_check", check)
+    monkeypatch.setattr(policy.typer, "confirm", confirm)
+    monkeypatch.setattr(policy, "authenticate_domain_admin", lambda: ("admin", "secret"))
+    monkeypatch.setattr(policy, "delete_machine_account", lambda *_args: True)
+    monkeypatch.setattr(policy, "warn_test_artifact_remaining", lambda *_args: None)
+    monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
+    policy.run_maq_checks("password")
+    descriptions = [event[1] for event in events if event[0] == "update" and event[1]]
+    assert [description[:3] for description in descriptions] == (
+        ["1/5", "2/5", "3/5", "4/5", "5/5"] if retry else ["1/5", "2/5", "3/5", "4/5"]
+    )
+    if retry:
+        assert events.index(("prompt",)) < events.index(("start",), 1)
+
+
+def test_maq_progress_renders_each_attempted_step(monkeypatch):
+    output = io.StringIO()
+    monkeypatch.setattr(policy, "console", Console(
+        file=output, width=160, force_terminal=True, color_system=None
+    ))
+    monkeypatch.setattr(policy, "print_section", lambda *_args: None)
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+    })
+
+    def check(_dc, _user, _password, on_step):
+        for step in (1, 2, 3, 4):
+            on_step(step)
+        return {
+            "machine_account_quota": "0", "machine_join_group": "Unknown",
+            "machine_created": True, "machine_deleted": False,
+            "cleanup_method": "Domain Admin Required", "machine_name": "ADKIT-TEST",
+        }
+
+    monkeypatch.setattr(policy, "maq_check", check)
+    monkeypatch.setattr(policy.typer, "confirm", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(policy, "authenticate_domain_admin", lambda: ("admin", "secret"))
+    monkeypatch.setattr(policy, "delete_machine_account", lambda *_args: True)
+    monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
+    policy.run_maq_checks("password")
+    text = output.getvalue()
+    assert all(f"{step}/5 " in text for step in range(1, 6))
+
+
+def test_maq_warns_if_progress_fails_after_standard_cleanup(monkeypatch):
+    warnings = []
+
+    class Tracker:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def add_task(self, *_args, **_kwargs):
+            return 0
+
+        def update(self, *_args, **_kwargs):
+            raise OSError("console unavailable")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+    monkeypatch.setattr(policy, "Progress", Tracker)
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user",
+    })
+    monkeypatch.setattr(policy, "maq_check", lambda *_args: {
+        "cleanup_method": "Domain Admin Required", "machine_name": "ADKIT-TEST",
+    })
+    monkeypatch.setattr(policy, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
+    with pytest.raises(OSError, match="console unavailable"):
+        policy.run_maq_checks("password")
+    assert warnings == [("machine account", "ADKIT-TEST$", "maq-create-machine")]
 
 
 @pytest.mark.parametrize("raises", [False, True])

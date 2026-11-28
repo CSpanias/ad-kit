@@ -2,6 +2,7 @@ import re
 import shlex
 
 import typer
+from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 from rich.text import Text
 
@@ -657,13 +658,48 @@ def run_maq_checks(
     if std_pass is None:
         std_pass = authenticate_standard_user()
 
-    with capture_check_evidence() as evidence, progress("Checking Machine Account Quota..."):
+    tracker = Progress(
+        SpinnerColumn(), TextColumn("[progress.description]{task.description}"),
+        BarColumn(), MofNCompleteColumn(), console=console, transient=True,
+    )
+    task = tracker.add_task("1/5 Querying MAQ", total=5)
+    step_labels = {
+        1: "Querying MAQ",
+        2: "Creating a machine account",
+        3: "Authenticating as the machine account via SMB",
+        4: "Removing the machine account as standard user",
+        5: "Removing the machine account as Domain Administrator",
+    }
 
-        maq_results = maq_check(
-            session_data["dc_ip"],
-            session_data["standard_user"],
-            std_pass,
+    def show_step(step: int) -> None:
+        tracker.update(
+            task, description=f"{step}/5 {step_labels[step]}", completed=step - 1, refresh=True
         )
+
+    maq_results = None
+    progress_finished = False
+    try:
+        with capture_check_evidence() as evidence, tracker:
+            maq_results = maq_check(
+                session_data["dc_ip"],
+                session_data["standard_user"],
+                std_pass,
+                show_step,
+            )
+            if maq_results["cleanup_method"] == "Domain Admin Required":
+                tracker.update(task, completed=4, refresh=True)
+            else:
+                tracker.update(
+                    task, completed=5, description="MAQ checks complete (remaining steps skipped)",
+                    refresh=True,
+                )
+        progress_finished = True
+    finally:
+        if (not progress_finished and maq_results is not None
+                and maq_results["cleanup_method"] == "Domain Admin Required"):
+            warn_test_artifact_remaining(
+                "machine account", f"{maq_results['machine_name']}$", "maq-create-machine",
+            )
 
     table = Table()
 
@@ -699,13 +735,7 @@ def run_maq_checks(
     if maq_results["cleanup_method"] == "Domain Admin Required":
         cleanup_decided = False
         try:
-            console.print(
-                f"Machine Account Quota: {maq_value}\n"
-                f"Created machine account {maq_results['machine_name']}$; "
-                "standard user cleanup was not confirmed.",
-                markup=False,
-            )
-            console.print()
+            console.print("Standard user cleanup failed.", markup=False)
             retry_cleanup = typer.confirm(
                 "Retry machine account cleanup using Domain Administrator credentials?",
                 default=False,
@@ -714,7 +744,8 @@ def run_maq_checks(
 
             if retry_cleanup:
                 da_user, da_pass = authenticate_domain_admin()
-                with capture_check_evidence() as cleanup_evidence:
+                with capture_check_evidence() as cleanup_evidence, tracker:
+                    show_step(5)
                     try:
                         maq_results["machine_deleted"] = delete_machine_account(
                             "maq-delete-machine-da", session_data["dc_ip"],
@@ -724,6 +755,7 @@ def run_maq_checks(
                     except CheckExecutionError as exc:
                         record_incomplete("MAQ administrator cleanup", session_data["dc_ip"],
                                           str(exc), notify=False)
+                    tracker.update(task, completed=5, refresh=True)
                 evidence.extend(cleanup_evidence)
             maq_results["cleanup_method"] = (
                 "Domain Administrator" if maq_results["machine_deleted"]
@@ -795,6 +827,7 @@ def run_maq_checks(
 
     if generated_findings and evidence:
         print_section("Machine Account Quota - Probe Evidence")
+        console.print(f"Target: {session_data['dc_ip']}", markup=False, highlight=False)
         titles = {
             "maq": "1. Checking MAQ",
             "maq-policy": "1. Checking MAQ",
@@ -808,16 +841,16 @@ def run_maq_checks(
             if record.name == "maq-computer-containers":
                 continue
             title = titles.get(record.name, record.name)
-            if previous_title is not None:
-                console.print()
+            console.print()
             if title != previous_title:
                 console.print(Text(title, style="bold cyan"))
             excerpt = None
             if record.name == "maq":
-                excerpt = f"Target: {session_data['dc_ip']}\nms-DS-MachineAccountQuota: {maq_value}"
-            elif record.name == "maq-policy" and previous_title == title:
+                excerpt = f"ms-DS-MachineAccountQuota: {maq_value}"
+            elif record.name in titles:
                 excerpt = "\n".join(
-                    line for line in record.stdout.splitlines() if not line.startswith("Target: ")
+                    line for line in record.stdout.splitlines()
+                    if not line.startswith(("Target: ", "Distinguished name: "))
                 )
             console.print(format_check_evidence(record, excerpt), markup=False, highlight=False)
             previous_title = title

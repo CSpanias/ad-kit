@@ -38,11 +38,12 @@ If creation is confirmed, ad-kit attempts cleanup even if authentication fails
 or is interrupted. If creation's response is lost, ad-kit warns that the account
 may remain but does not delete it automatically because ownership is uncertain.
 Check the named account manually. If the Standard User cannot remove a
-confirmed test account, ad-kit displays the quota and account name before
-offering a retry with Domain Administrator credentials. If cleanup remains
-unconfirmed, ad-kit warns at the end with the account name and creation
-evidence path. Declining the retry also requires manual cleanup.
+confirmed test account, ad-kit offers a retry with Domain Administrator
+credentials. If cleanup remains unconfirmed, ad-kit warns at the end with the
+account name and creation evidence path. Declining the retry also requires
+manual cleanup.
 
+The progress bar shows each attempted step; administrator cleanup is optional.
 When a finding is generated, the console labels the quota, creation,
 authentication, and attempted cleanup evidence without repeating state-changing
 operations. Full computer-container search results and other evidence are

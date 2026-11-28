@@ -242,6 +242,42 @@ def test_maq_direct_lifecycle_and_redacted_evidence(monkeypatch, tmp_path):
         assert "standard-secret" not in evidence and "AAAAAAAA" not in evidence
 
 
+def test_maq_reports_steps_when_operations_are_attempted(monkeypatch, tmp_path):
+    requests, _, _, _ = _probe(monkeypatch, tmp_path)
+    steps = []
+
+    def report(step):
+        steps.append((step, len(requests)))
+
+    maq.maq_check("dc", "user", "standard-secret", report)
+    assert steps == [(1, 0), (2, 0), (3, 1), (4, 1)]
+
+    _probe(monkeypatch, tmp_path, add=50)
+    steps = []
+    maq.maq_check("dc", "user", "standard-secret", steps.append)
+    assert steps == [1, 2]
+
+    monkeypatch.setattr(maq, "_read_maq", lambda *_args: ("0", "Unknown"))
+    steps = []
+    maq.maq_check("dc", "user", "standard-secret", steps.append)
+    assert steps == [1]
+
+
+@pytest.mark.parametrize("delete", [0, OSError("connection lost")])
+def test_maq_progress_interruption_cannot_prevent_cleanup(monkeypatch, tmp_path, delete):
+    requests, _, warnings, _ = _probe(monkeypatch, tmp_path, delete=delete)
+
+    def interrupt(step):
+        if step == 4:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        maq.maq_check("dc", "user", "standard-secret", interrupt)
+    assert [type(request) for request in requests] == [AddRequest, DelRequest]
+    expected = [("machine account", "ADKIT-AAAA$", "maq-create-machine")] if delete else []
+    assert warnings == expected
+
+
 def test_maq_denied_or_existing_account_is_never_deleted(monkeypatch, tmp_path):
     requests, _, warnings, _ = _probe(monkeypatch, tmp_path, add=50)
     result = maq.maq_check("dc", "user", "standard-secret")
@@ -340,6 +376,9 @@ def test_maq_admin_retry_uses_direct_ldap_and_captures_evidence(monkeypatch, tmp
     assert "insufficientAccessRights" in output.getvalue()
     assert "LDAP result: success" in output.getvalue()
     text = output.getvalue()
+    assert text.count("Target: dc") == 1
+    assert "Distinguished name:" not in text
+    assert "Account: ADKIT-AAAA$" in text
     headings = [
         "2. Creating a machine account",
         "3. Authenticating as the machine account via SMB",
@@ -352,7 +391,8 @@ def test_maq_admin_retry_uses_direct_ldap_and_captures_evidence(monkeypatch, tmp
     assert not warnings
     assert "standard-secret" not in output.getvalue() and "admin-secret" not in output.getvalue()
     assert "AAAAAAAA" not in output.getvalue()
-    assert "success" in (tmp_path / "maq-delete-machine-da.txt").read_text(encoding="utf-8")
+    evidence = (tmp_path / "maq-delete-machine-da.txt").read_text(encoding="utf-8")
+    assert "success" in evidence and "Distinguished name:" in evidence and "Target: dc" in evidence
     assert any("Domain Administrator" in item for item in findings[0].evidence)
 
 
