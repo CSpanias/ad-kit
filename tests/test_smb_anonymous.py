@@ -336,7 +336,8 @@ def test_ldap_evidence_banner_has_red_border_without_yellow_outside(monkeypatch)
         [record], [{"dc_hostname": "DC", "anonymous_bind": "[red]✗ Permitted[/red]"}], "ldap"
     )
     text = output.getvalue()
-    assert "\x1b[38;2;243;13;35m┌" in text
+    assert "\x1b[38;2;243;13;35;48;2;243;13;35m┌" in text
+    assert "\x1b[38;2;243;13;35;48;2;243;13;35m│" in text
     assert "\x1b[38;2;243;13;35;48;2;255;255;204m" in text
     assert "User entries returned with empty credentials" in text
     assert "┌" in text and "┐" in text and "└" in text and "┘" in text

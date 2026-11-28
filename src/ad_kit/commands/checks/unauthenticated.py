@@ -56,7 +56,7 @@ def _print_evidence_banner(message: str) -> None:
         Panel(
             Padding(Text(message, style="#f30d23"), (0, 1), style="on #ffffcc"),
             box=box.SQUARE,
-            border_style="#f30d23",
+            border_style="#f30d23 on #f30d23",
             expand=False,
             padding=0,
         )
