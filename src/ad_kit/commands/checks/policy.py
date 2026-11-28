@@ -864,7 +864,7 @@ def run_maq_checks(
             title = titles.get(record.name, record.name)
             if title != previous_title:
                 console.print()
-                console.print(Text(title, style="bold cyan"))
+                console.print(highlighted_text(title))
             excerpt = None
             if record.name == "maq":
                 excerpt = f"ms-DS-MachineAccountQuota: {maq_value}"
@@ -1141,13 +1141,13 @@ def run_pre2k_checks(
         for record in evidence:
             if record.name == "pre2k":
                 console.print(
-                    Text("1. Finding pre-created accounts and requesting TGTs", style="bold cyan")
+                    highlighted_text("1. Finding pre-created accounts and requesting TGTs")
                 )
                 console.print(format_check_evidence(record), markup=False, highlight=False)
         for index, record in enumerate(validation_evidence):
             console.print()
             if index == 0:
-                console.print(Text("2. Validating TGTs against LDAP", style="bold cyan"))
+                console.print(highlighted_text("2. Validating TGTs against LDAP"))
             console.print(format_check_evidence(record), markup=False, highlight=False)
 
     record_findings(findings)

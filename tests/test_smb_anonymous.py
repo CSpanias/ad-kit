@@ -343,15 +343,29 @@ def test_ldap_evidence_banner_is_red_on_yellow_without_border(monkeypatch):
     assert "\x1b[0m\nTarget: DC" in text
 
 
-def test_finding_highlight_wraps_without_padding_in_narrow_terminal(monkeypatch):
+def test_finding_highlight_wraps_with_horizontal_padding_in_narrow_terminal():
     output = io.StringIO()
     console = Console(file=output, width=25, force_terminal=True, color_system="truecolor")
     console.print(console_helpers.highlighted_text("Share names and user accounts returned"))
 
     lines = output.getvalue().splitlines()
     assert len(lines) == 2
-    assert all(line.startswith("\x1b[38;2;243;13;35;48;2;255;255;204m") for line in lines)
-    assert all(not line.startswith(" ") and not line.endswith(" ") for line in lines)
+    padding = "\x1b[48;2;255;255;204m \x1b[0m"
+    assert all(line.startswith(padding) and line.endswith(padding) for line in lines)
+    assert all("\x1b[38;2;243;13;35;48;2;255;255;204m" in line for line in lines)
+    plain_lines = [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in lines]
+    assert all(
+        len(line) <= 25 and line.startswith(" ") and line.endswith(" ")
+        for line in plain_lines
+    )
+
+
+def test_finding_highlight_has_one_space_on_each_side_and_treats_markup_as_text():
+    output = io.StringIO()
+    console = Console(file=output, width=80)
+    console.print(console_helpers.highlighted_text("A [literal] finding"))
+
+    assert output.getvalue() == " A [literal] finding \n"
 
 
 @pytest.mark.parametrize("protocol", ["ldap", "smb"])

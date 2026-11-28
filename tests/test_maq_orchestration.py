@@ -194,7 +194,10 @@ def test_maq_reports_failed_cleanup_before_prompt_and_warns_only_at_end(monkeypa
 def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeypatch):
     output = io.StringIO()
     findings = []
-    monkeypatch.setattr(policy, "console", Console(file=output, width=160))
+    monkeypatch.setattr(
+        policy, "console",
+        Console(file=output, width=160, force_terminal=True, color_system="truecolor"),
+    )
     monkeypatch.setattr(policy, "print_section", lambda title: print(title, file=output))
     monkeypatch.setattr(policy, "require_session", lambda: {
         "dc_ip": "dc", "standard_user": "user",
@@ -234,6 +237,8 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     assert "Object: container" not in text
     assert "1. Checking MAQ" in text
     assert "2. Creating a machine account" in text
+    assert "\x1b[38;2;243;13;35;48;2;255;255;204m1. Checking MAQ\x1b[0m" in text
+    assert "\x1b[38;2;243;13;35;48;2;255;255;204m2. Creating a machine account\x1b[0m" in text
     assert text.count("1. Checking MAQ") == 1
     assert (
         "ms-DS-MachineAccountQuota: 10\n"

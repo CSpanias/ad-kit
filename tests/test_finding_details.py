@@ -500,7 +500,7 @@ def test_pre2k_resolves_hostname_from_target_rootdse(monkeypatch):
 
 def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_path):
     output = io.StringIO()
-    console = Console(file=output, width=200)
+    console = Console(file=output, width=200, force_terminal=True, color_system="truecolor")
     monkeypatch.setattr(policy, "console", console)
     monkeypatch.setattr(
         policy, "print_section", lambda title: console.print(f"[{title}]", markup=False)
@@ -552,6 +552,10 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
     assert all(row[4] == "dc.example.test" for row in validations)
     assert "LDAP Validation" in text and "Unknown" in text
     assert "PC1$: TGT successfully obtained." in text
+    color = "\x1b[38;2;243;13;35;48;2;255;255;204m"
+    assert f"{color}1. Finding pre-created accounts and requesting TGTs\x1b[0m" in text
+    assert f"{color}2. Validating TGTs against LDAP\x1b[0m" in text
+    assert text.count("2. Validating TGTs against LDAP") == 1
     assert "nxc" not in text
     assert "authenticated as PC1$" in text and "LDAP failed" in text
     assert "[Full output:" not in text and "env KRB5CCNAME" not in text
@@ -1191,7 +1195,10 @@ def test_ldap_info_displays_accounts_without_sensitive_values(monkeypatch):
 @pytest.mark.parametrize("has_finding", [True, False])
 def test_coercion_shows_only_matching_redacted_example(monkeypatch, has_finding):
     output = io.StringIO()
-    monkeypatch.setattr(privileged, "console", Console(file=output, width=160))
+    monkeypatch.setattr(
+        privileged, "console",
+        Console(file=output, width=160, force_terminal=True, color_system="truecolor"),
+    )
     monkeypatch.setattr(privileged, "print_section", lambda title: print(title, file=output))
     monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(privileged, "record_findings", lambda *_args: None)
@@ -1230,6 +1237,11 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, has_finding)
     assert ("VULNERABLE, DFSCoerce" in text) is has_finding
     assert ("VULNERABLE, MSEven" in text) is has_finding
     assert ("DC1 WebClient Service enabled" in text) is has_finding
+    for label in ("Authentication coercion methods", "WebClient service enabled"):
+        assert (f"\x1b[38;2;243;13;35;48;2;255;255;204m{label}\x1b[0m" in text) is has_finding
+    if has_finding:
+        assert text.index("Authentication coercion methods") < text.index("VULNERABLE, DFSCoerce")
+        assert text.index("WebClient service enabled") < text.index("DC1 WebClient Service enabled")
     assert "DC2 VULNERABLE" not in text
     assert "DC2 WebClient Service enabled" not in text
     assert "password" not in text
@@ -1287,7 +1299,10 @@ def test_coercion_evidence_table_escapes_cells():
 def test_spooler_only_coercion_shows_matching_service_evidence(monkeypatch):
     output = io.StringIO()
     findings = []
-    monkeypatch.setattr(privileged, "console", Console(file=output, width=160))
+    monkeypatch.setattr(
+        privileged, "console",
+        Console(file=output, width=160, force_terminal=True, color_system="truecolor"),
+    )
     monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
     monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(privileged, "record_findings", findings.extend)
@@ -1307,6 +1322,13 @@ def test_spooler_only_coercion_shows_matching_service_evidence(monkeypatch):
     monkeypatch.setattr(privileged, "capture_check_evidence", evidence)
     privileged.run_coercion_checks("pw")
     assert "DC1 Spooler service enabled" in output.getvalue()
+    assert (
+        "\x1b[38;2;243;13;35;48;2;255;255;204mPrint Spooler service enabled\x1b[0m"
+        in output.getvalue()
+    )
+    assert output.getvalue().index("Print Spooler service enabled") < output.getvalue().index(
+        "DC1 Spooler service enabled"
+    )
     assert "DC2 Spooler service enabled" not in output.getvalue()
     assert findings[0].evidence_table is None
     assert "DC1" in findings[0].evidence[0]
