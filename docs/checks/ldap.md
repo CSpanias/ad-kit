@@ -40,6 +40,9 @@ and backslashes escaped. Full per-controller probe responses and returned
 usernames are saved in the evidence directory. Evidence describes the operations
 actually performed, not a command.
 
+The banner corners require a terminal font supporting U+1FB7C through U+1FB7F
+(for example, Unifont Upper). Restart the terminal after installing the font.
+
 ## What it checks
 
 ad-kit records:

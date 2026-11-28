@@ -111,6 +111,9 @@ per list. Names are unquoted, with control characters and backslashes escaped.
 It prefers a controller and falls back to another host with share names.
 Evidence for other hosts remains in the evidence directory.
 
+The banner corners require a terminal font supporting U+1FB7C through U+1FB7F
+(for example, Unifont Upper). Restart the terminal after installing the font.
+
 If a host or an individual enumeration probe fails, ad-kit retains confirmed
 results from other checks and hosts. The console summarises affected host
 counts beside the relevant configuration or share-access results; individual

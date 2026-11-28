@@ -53,10 +53,10 @@ def _print_evidence_banner(message: str) -> None:
     width = max(line.cell_len for line in lines)
     banner = Text(style="#f30d23 on #ffffcc")
     # Fill the border cells to avoid gaps caused by glyph antialiasing.
-    banner.append("▔" * (width + 4) + "\n")
+    banner.append("\U0001fb7d" + "▔" * (width + 2) + "\U0001fb7e\n")
     for line in lines:
         banner.append(f"▏ {line.plain}{' ' * (width - line.cell_len)} ▕\n")
-    banner.append("▁" * (width + 4))
+    banner.append("\U0001fb7c" + "▁" * (width + 2) + "\U0001fb7f")
     console.print(banner, soft_wrap=True)
     console.print()
 
