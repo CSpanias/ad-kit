@@ -156,12 +156,51 @@ def test_probe_local_admin_classifies_login_and_admin_denial(monkeypatch):
     current.clear()
     current["admin_error"] = nt_errors.STATUS_ACCESS_DENIED
     status, lines = local_admin._probe_local_admin("h", "dc", "d", "u", "p")
-    assert status == "not-admin" and any("access denied" in line for line in lines)
+    assert status == "not-admin" and any("share connection denied" in line for line in lines)
 
     current.clear()
     current["guest"] = True
     status, lines = local_admin._probe_local_admin("h", "dc", "d", "u", "p")
     assert status == "error" and any("Guest session" in line for line in lines)
+
+
+def test_probe_local_admin_treats_dns_and_netbios_errors_as_incomplete(monkeypatch):
+    import dns.resolver
+
+    def fail_dns(*_args):
+        raise dns.resolver.LifetimeTimeout("timeout")
+
+    monkeypatch.setattr(local_admin, "_resolve_host", fail_dns)
+    status, lines = local_admin._probe_local_admin("h", "dc", "d", "u", "p")
+    assert status == "error" and any("probe failed" in line for line in lines)
+
+    monkeypatch.setattr(local_admin, "_resolve_host", lambda *_args: "10.0.0.1")
+
+    def fail_netbios(*_args, **_kwargs):
+        raise local_admin.NetBIOSError("unreachable")
+
+    monkeypatch.setattr(local_admin, "SMBConnection", fail_netbios)
+    status, lines = local_admin._probe_local_admin("h", "dc", "d", "u", "p")
+    assert status == "error" and any("probe failed" in line for line in lines)
+
+
+def test_export_computers_raises_on_invalid_account(monkeypatch, tmp_path):
+    monkeypatch.setattr(local_admin, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        local_admin, "authenticated_ldap_search",
+        lambda *_args, **_kwargs: ([object()], ""),
+    )
+
+    monkeypatch.setattr(local_admin, "ldap_attributes", lambda _entry: {})
+    with pytest.raises(ValueError):
+        local_admin._export_computers("dc", "example.test", "user", "pw")
+
+    monkeypatch.setattr(
+        local_admin, "ldap_attributes",
+        lambda _entry: {"samaccountname": [b"NODOLLARSIGN"]},
+    )
+    with pytest.raises(ValueError):
+        local_admin._export_computers("dc", "example.test", "user", "pw")
 
 
 @pytest.mark.parametrize("targets", [["host.example.test", "uncertain.example.test"], []])

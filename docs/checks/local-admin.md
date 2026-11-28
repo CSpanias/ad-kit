@@ -24,12 +24,13 @@ treated as proof that records are missing. The account inventory is unchanged.
 Then, for each host, ad-kit authenticates over SMB with the Standard User using
 Impacket's
 [`SMBConnection`](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py)
-and connects to the `ADMIN$` share. A successful connection confirms local
-administrator access; no files are created. A successful login followed by an
-`ADMIN$` access denial confirms no administrator access. A login failure, a
-Guest-mapped session, or a failed `ADMIN$` connection is recorded as incomplete,
-not treated as a lack of access. Host checks run in parallel, bounded by ad-kit's
-`--workers` setting.
+and connects to the `ADMIN$` share. `ADMIN$` access is a strong indicator of
+local administrator rights, and a denial is a strong indicator that they are
+absent; no files are created. Because share ACLs and remote-access restrictions
+can vary, this indicator is not absolute proof in either direction. A login
+failure, a Guest-mapped session, or a failed `ADMIN$` connection is recorded as
+incomplete, not treated as a lack of access. Host checks run in parallel, bounded
+by ad-kit's `--workers` setting.
 The results table lists affected hosts and Domain Controllers.
 
 ## What it checks

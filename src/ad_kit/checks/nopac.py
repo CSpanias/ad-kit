@@ -13,8 +13,13 @@ from ad_kit.core.findings import load_finding
 from ad_kit.core.util import track_items
 from ad_kit.reporting.results import record_incomplete
 
+_AUTH_FAILURE_CODES = {
+    constants.ErrorCodes.KDC_ERR_PREAUTH_FAILED.value,
+    constants.ErrorCodes.KDC_ERR_CLIENT_REVOKED.value,
+    constants.ErrorCodes.KDC_ERR_C_PRINCIPAL_UNKNOWN.value,
+}
+
 _ERRORS = (
-    KerberosError,
     SessionKeyDecryptionError,
     InvalidChecksum,
     OSError,
@@ -93,6 +98,16 @@ def nopac_check(
         for include_pac, label in ((True, "with PAC"), (False, "without PAC")):
             try:
                 size = _tgt_size(user, password, realm, dc_ip, with_pac=include_pac)
+            except KerberosError as exc:
+                reason = _redact(f"TGT {label} request failed: {exc}", password)
+                errors.append(reason)
+                details.append(f"Error: {reason}")
+                if exc.getErrorCode() in _AUTH_FAILURE_CODES:
+                    details.append(
+                        "Skipping the remaining TGT request: the KDC rejected the "
+                        "supplied credentials."
+                    )
+                    break
             except _ERRORS as exc:
                 reason = _redact(
                     f"TGT {label} request failed ({type(exc).__name__}): {exc}", password

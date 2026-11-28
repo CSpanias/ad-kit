@@ -56,3 +56,29 @@ def test_nopac_check_compares_ticket_sizes_and_finds_vulnerable_dc(monkeypatch, 
     assert "Password123!" not in (tmp_path / "nopac-192.0.2.1.txt").read_text(
         encoding="utf-8"
     )
+
+
+def test_nopac_skips_second_ticket_after_auth_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(nopac, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(nopac, "append_captured_evidence", lambda *_args: None)
+    monkeypatch.setattr(nopac, "record_incomplete", lambda *_args, **_kwargs: None)
+    calls = []
+
+    def get_tgt(
+        client_name, password, domain, lmhash, nthash, kdcHost=None, requestPAC=True, **_kwargs
+    ):
+        calls.append(requestPAC)
+        raise nopac.KerberosError(
+            error=nopac.constants.ErrorCodes.KDC_ERR_PREAUTH_FAILED.value
+        )
+
+    monkeypatch.setattr(nopac, "getKerberosTGT", get_tgt)
+    results, findings = nopac.nopac_check(
+        ["192.0.2.1"], "poppy", "Password123!", "example.test"
+    )
+
+    assert [result["status"] for result in results] == ["Unable to assess"]
+    assert findings == []
+    assert calls == [True]
+    evidence = (tmp_path / "nopac-192.0.2.1.txt").read_text(encoding="utf-8")
+    assert "Skipping the remaining TGT request" in evidence

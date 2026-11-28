@@ -1,6 +1,10 @@
 """Local Administrator access assessment checks using direct Impacket SMB."""
 
+import re
+
+import dns.exception
 from impacket import nt_errors
+from impacket.nmb import NetBIOSError, NetBIOSTimeout
 from impacket.smbconnection import SessionError, SMBConnection
 
 from ad_kit.checks.ldap import authenticated_ldap_search, ldap_attributes
@@ -23,6 +27,9 @@ _ERRORS = (
     TypeError,
     IndexError,
     SessionError,
+    NetBIOSError,
+    NetBIOSTimeout,
+    dns.exception.DNSException,
 )
 
 
@@ -51,10 +58,13 @@ def _export_computers(dc_ip: str, domain: str, username: str, password: str) -> 
     for entry in entries:
         names = ldap_attributes(entry).get("samaccountname", [])
         if len(names) != 1:
-            continue
+            raise ValueError("LDAP returned a computer without a unique account name.")
         name = names[0].decode("utf-8").strip()
-        if name.endswith("$") and name[:-1]:
-            computers.append(f"{name[:-1].upper()}.{domain.rstrip('.').upper()}")
+        if not re.fullmatch(r"[A-Za-z0-9-]+\$", name):
+            raise ValueError(
+                "LDAP returned a computer name that cannot be exported as a host."
+            )
+        computers.append(f"{name[:-1].upper()}.{domain.rstrip('.').upper()}")
     hosts_file = get_artefacts_dir() / "domain-computers.txt"
     hosts_file.write_text("\n".join(sorted(set(computers))) + "\n", encoding="utf-8")
 def _probe_local_admin(
@@ -91,14 +101,18 @@ def _probe_local_admin(
         except SessionError as exc:
             if exc.getErrorCode() == nt_errors.STATUS_ACCESS_DENIED:
                 lines.append(
-                    "Result: ADMIN$ access denied; no local administrator access"
+                    "Result: ADMIN$ share connection denied "
+                    "(no local administrator access indicated)"
                 )
                 return "not-admin", lines
             lines.append(
                 f"Error: ADMIN$ connection failed: {_redact(str(exc), password)}"
             )
             return "error", lines
-        lines.append("Result: local administrator access confirmed")
+        lines.append(
+            "Result: ADMIN$ share connection succeeded "
+            "(indicates local administrator access)"
+        )
         return "admin", lines
     except _ERRORS as exc:
         lines.append(

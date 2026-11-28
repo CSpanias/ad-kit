@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Migrated NoPAC and Local Administrator checks to direct Impacket calls
+  (`getKerberosTGT` and `SMBConnection`); they no longer require NetExec.
+  Authentication coercion still requires NetExec.
+- Improved Local Administrator reporting to record login, DNS, and NetBIOS
+  failures as incomplete, and to treat `ADMIN$` access as an indicator of
+  administrator rights rather than absolute proof.
+- Avoid a second Kerberos TGT request after a NoPAC authentication failure to
+  reduce account-lockout risk.
+
 ## 0.2.0 - 2026-11-28
 
 - Replaced enumeration and several LDAP, SMB, machine-account, and Pre-Windows
