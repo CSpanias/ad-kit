@@ -300,6 +300,50 @@ def test_scriptpath_omits_empty_notes_column(monkeypatch, tmp_path, with_result)
     assert ("alice" if with_result else "No scriptPath values found") in output.getvalue()
 
 
+@pytest.mark.parametrize("with_finding", [False, True])
+@pytest.mark.parametrize("check_name", ["nopac", "scriptpath"])
+def test_host_check_tables_do_not_repeat_section_heading(
+    monkeypatch, tmp_path, check_name, with_finding
+):
+    output = io.StringIO()
+    monkeypatch.setattr(hosts, "console", Console(file=output, width=160))
+    monkeypatch.setattr(hosts, "print_section", lambda title: print(f"[{title}]", file=output))
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
+    })
+    monkeypatch.setattr(hosts, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(hosts, "record_findings", lambda *_args: None)
+    findings = [object()] if with_finding else []
+    if check_name == "nopac":
+        monkeypatch.setattr(hosts, "nopac_check", lambda *_args: ([{
+            "dc_ip": "dc", "with_pac_size": 1800, "without_pac_size": 1700,
+            "status": "Vulnerable" if with_finding else "Not vulnerable",
+        }], findings))
+        hosts.run_nopac_checks("password")
+        heading, redundant_title, highlight = (
+            "NoPAC Check", "NoPAC Assessment", "NoPAC vulnerability detected",
+        )
+        assert "TGT with PAC (bytes)" in output.getvalue()
+    else:
+        monkeypatch.setattr(hosts, "get_evidence_dir", lambda: tmp_path)
+        monkeypatch.setattr(hosts, "scriptpath_check", lambda *_args: ([{
+            "username": "alice", "script_path": "test.ps1", "resolved_path": "test.ps1",
+            "acl_entries": [], "standard_user_writable": "Yes" if with_finding else "No",
+            "error": "",
+        }], findings))
+        hosts.run_scriptpath_checks("password")
+        heading, redundant_title, highlight = (
+            "User Logon Script Paths", "User Logon Script Paths",
+            "Logon script writable by Standard User",
+        )
+        assert "alice" in output.getvalue() and "test.ps1" in output.getvalue()
+    text = output.getvalue()
+    assert text.count(heading) == 1
+    if redundant_title != heading:
+        assert redundant_title not in text
+    assert (highlight in text) is with_finding
+
+
 def test_security_descriptor_without_dacl_is_reported_as_unrestricted():
     descriptor = struct.pack(
         "<BBHLLLL",

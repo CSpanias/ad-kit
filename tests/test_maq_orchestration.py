@@ -245,7 +245,7 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
         "Method: authenticated SMB read of linked policy templates"
     ) in text
     assert "Result: Unknown" in text
-    assert len(text.splitlines()) < 30
+    assert len(text.splitlines()) < 36
     assert not any("manual remediation" in item for item in findings[0].evidence)
 
 

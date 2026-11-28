@@ -42,7 +42,7 @@ def run_nopac_checks(
             session_data["domain"],
         )
 
-    table = Table(title="NoPAC Assessment")
+    table = Table()
     table.add_column("Domain Controller", style="cyan")
     table.add_column("TGT with PAC (bytes)", style="green")
     table.add_column("TGT without PAC (bytes)", style="green")
@@ -109,7 +109,7 @@ def run_scriptpath_checks(
             std_pass,
         )
 
-    table = Table(title="User Logon Script Paths")
+    table = Table()
     table.add_column("User", style="cyan")
     table.add_column("ScriptPath", style="green")
     table.add_column("Resolved Path", style="yellow")

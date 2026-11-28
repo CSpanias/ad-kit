@@ -13,7 +13,7 @@ console = Console()
 
 
 def highlighted_text(message: str) -> Padding:
-    return Padding(Text(message, style="#f30d23"), (0, 1), style="on #ffffcc", expand=False)
+    return Padding(Text(message, style="#f30d23"), (1, 1), style="on #ffffcc", expand=False)
 
 
 def object_text(objects: list[str]) -> Text:
