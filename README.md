@@ -101,7 +101,8 @@ $ ad-kit -h
 
      ad-kit check all
      ad-kit check ldap
-     ad-kit check ldap pass-pol
+     ad-kit check ldap smb pass-pol
+     ad-kit check all --exclude maq dns
 ```
 
 `tools` displays all tools registered in AD-Kit and their installation source:

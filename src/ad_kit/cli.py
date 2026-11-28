@@ -35,7 +35,8 @@ app = typer.Typer(
 
         ad-kit check all
         ad-kit check ldap
-        ad-kit check ldap pass-pol
+        ad-kit check ldap smb pass-pol
+        ad-kit check all --exclude maq dns
     """,
     no_args_is_help=True,
     context_settings={
