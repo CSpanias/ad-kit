@@ -52,7 +52,7 @@ def _show_anonymous_evidence(
     records: list[CheckEvidence], results: Sequence[Mapping[str, object]], protocol: str
 ) -> bool:
     if protocol == "smb":
-        smb_sample: tuple[str, str] | None = None
+        smb_sample: tuple[str, set[str]] | None = None
         best_rank = 3
         for result in results:
             if not (
@@ -90,14 +90,24 @@ def _show_anonymous_evidence(
                     excerpt.append(f"... {len(rows) - 10} additional row(s) omitted.")
             rank = 0 if len(kinds) == 2 else 1 if "users" in kinds else 2
             if kinds and rank < best_rank:
-                smb_sample = (host, "\n".join(excerpt))
+                smb_sample = ("\n".join(excerpt), kinds)
                 best_rank = rank
                 if rank == 0:
                     break
         if smb_sample is None:
             return False
-        host, excerpt = smb_sample
-        console.print(f"\nAnonymous evidence - {host}\n", markup=False)
+        excerpt, kinds = smb_sample
+        if kinds == {"shares", "users"}:
+            title = "SMB Share and User Enumeration - Empty Credentials"
+            banner = " SHARE NAMES AND USER ACCOUNTS RETURNED WITH EMPTY CREDENTIALS "
+        elif "users" in kinds:
+            title = "SMB User Enumeration - Empty Credentials"
+            banner = " USER ACCOUNTS RETURNED WITH EMPTY CREDENTIALS "
+        else:
+            title = "SMB Share Enumeration - Empty Credentials"
+            banner = " SHARE NAMES RETURNED WITH EMPTY CREDENTIALS "
+        console.print(f"\n[{title}]\n", style="bold cyan", markup=False)
+        console.print(banner, style="bold black on yellow", markup=False)
         console.print(excerpt, markup=False, highlight=False)
         return True
 
@@ -122,7 +132,16 @@ def _show_anonymous_evidence(
         excerpt_lines = lines[:users_index + 1] + rows[:10]
         if len(rows) > 10:
             excerpt_lines.append(f"... {len(rows) - 10} additional row(s) omitted.")
-        console.print(f"\nAnonymous evidence - {host}\n", markup=False)
+        console.print(
+            "\n[LDAP User Enumeration - Empty Credentials]\n",
+            style="bold cyan",
+            markup=False,
+        )
+        console.print(
+            " USER ENTRIES RETURNED WITH EMPTY CREDENTIALS ",
+            style="bold black on yellow",
+            markup=False,
+        )
         console.print("\n".join(excerpt_lines), markup=False, highlight=False)
         return True
     return False

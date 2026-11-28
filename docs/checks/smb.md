@@ -105,7 +105,9 @@ and evidence sections are omitted from the report; per-host probe evidence
 remains in the evidence directory.
 
 For confirmed anonymous-enumeration findings, the console displays one current-run
-sample. It shows the actual probe and observed names, limited to ten per list.
+sample with a highlighted banner identifying the kinds of names returned with
+empty credentials. It shows the actual probe and observed names, limited to ten
+per list. Names are unquoted, with control characters and backslashes escaped.
 It prefers a controller and falls back to another host with share names.
 Evidence for other hosts remains in the evidence directory.
 

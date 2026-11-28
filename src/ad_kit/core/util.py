@@ -207,6 +207,15 @@ def unique_hosts(hosts: Sequence[str]) -> list[str]:
     return unique
 
 
+def escape_evidence_value(value: str) -> str:
+    """Keep printable characters readable while escaping controls and backslashes."""
+    return "".join(
+        "\\\\" if char == "\\" else char if char.isprintable()
+        else char.encode("unicode_escape").decode("ascii")
+        for char in value
+    )
+
+
 @contextmanager
 def check_workers(workers: int) -> Iterator[None]:
     if not 1 <= workers <= 16:

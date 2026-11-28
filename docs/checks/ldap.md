@@ -33,10 +33,12 @@ Channel-binding results are inferred from server responses; unusual server
 behavior can make a result inconclusive.
 Controllers are checked concurrently, with four workers by default; use
 `--workers` to choose between one and 16.
-The console shows one current-run confirmed anonymous user search, including
-the target, bind method, search filter, and up to ten user entries. Full
-per-controller probe responses and returned usernames are saved in the evidence
-directory. Evidence describes the operations actually performed, not a command.
+The console shows one current-run confirmed anonymous user search with a
+highlighted observation banner, including the target, bind method, search
+filter, and up to ten user entries. Names are unquoted, with control characters
+and backslashes escaped. Full per-controller probe responses and returned
+usernames are saved in the evidence directory. Evidence describes the operations
+actually performed, not a command.
 
 ## What it checks
 

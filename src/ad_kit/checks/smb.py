@@ -14,7 +14,7 @@ from impacket.smbconnection import SessionError, SMBConnection
 
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence, get_evidence_dir
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.util import parallel_items, unique_hosts
+from ad_kit.core.util import escape_evidence_value, parallel_items, unique_hosts
 
 
 class ShareAccess(TypedDict):
@@ -455,7 +455,7 @@ def smb_configuration_check(
                     "",
                     "Method: SRVS RPC share-name enumeration",
                     "Shares:",
-                    *(f"  {entry[0]}" for entry in entries),
+                    *(f"  {escape_evidence_value(entry[0])}" for entry in entries),
                 ]
                 if share_error:
                     incomplete.append(share_error)
@@ -467,7 +467,7 @@ def smb_configuration_check(
                     anonymous_users = len(users) if users or not user_error else None
                     users_complete = not user_error
                     enumeration.extend(["", "Method: SAMR RPC account enumeration", "Users:"])
-                    enumeration.extend(f"  {user}" for user in users)
+                    enumeration.extend(f"  {escape_evidence_value(user)}" for user in users)
                     if user_error:
                         incomplete.append(user_error)
                         enumeration.append(f"Error: {user_error}")

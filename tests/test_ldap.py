@@ -361,8 +361,23 @@ def test_user_search_uses_empty_sasl_bind_and_records_actual_results(
         encoding="utf-8"
     )
     if rows:
-        assert "'alice'" in output and "'bob'" in output
+        assert "\n  alice\n  bob" in output
         assert "2 user entries returned" in output
+
+
+def test_anonymous_ldap_evidence_escapes_control_characters(monkeypatch, tmp_path):
+    signing_connection = Connection()
+    users = Connection(rows=[entry("élise\n\x1b\\")])
+    monkeypatch.setattr(
+        ldap, "_connect",
+        lambda *_args, signing=False, **_kwargs: users if signing else signing_connection,
+    )
+    monkeypatch.setattr(ldap, "_channel_binding", lambda *_args: ("Always", ["CBT response"]))
+    monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
+
+    _, _, evidence = ldap._check_controller("dc.example.test", "example.test")
+
+    assert "\n  élise\\n\\x1b\\\\\n" in evidence[1].stdout + "\n"
 
 
 def test_failed_bind_cannot_be_reported_as_disabled(monkeypatch, tmp_path):
@@ -421,7 +436,7 @@ def test_controller_combines_direct_probes_and_evidence(monkeypatch, tmp_path, p
     assert result["anonymous_users"] == 1
     assert not incomplete
     assert all(connection.closed for connection in connections)
-    assert "'alice'" in evidence[1].stdout
+    assert "\n  alice" in evidence[1].stdout
     assert "Channel binding result: " + policy in evidence[0].stdout
     for connection in connections:
         if connection.tls:

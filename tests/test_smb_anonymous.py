@@ -59,10 +59,10 @@ def test_smb_empty_credentials_use_actual_session_flags(
     monkeypatch.setattr(smb, "_resolve_host", lambda *_args: "192.0.2.2")
     monkeypatch.setattr(smb, "SMBConnection", connect)
     monkeypatch.setattr(smb, "_share_names", lambda _conn: (
-        [("public", 0)], "partial share listing", False
+        [("public\n\x1b", 0)], "partial share listing", False
     ))
     monkeypatch.setattr(smb, "_user_names", lambda _conn: (
-        seen.append("users") or ["alice"], None, False
+        seen.append("users") or ["alice", "élise\n\x1b\\"], None, False
     ))
     result = smb.smb_configuration_check(
         "dc", "192.0.2.1", enumerate_users=True, domain="example.test"
@@ -73,11 +73,13 @@ def test_smb_empty_credentials_use_actual_session_flags(
     assert connection.closed
     assert result["anonymous_shares"] == 1
     assert not result["anonymous_shares_complete"]
-    assert result["anonymous_users"] == 1 and result["anonymous_users_complete"]
+    assert result["anonymous_users"] == 2 and result["anonymous_users_complete"]
     assert result["anonymous_incomplete"] == ["partial share listing"]
     assert seen == ["users"]
-    evidence = (tmp_path / "smb-anonymous-enumeration-dc.txt").read_text()
+    evidence = (tmp_path / "smb-anonymous-enumeration-dc.txt").read_text(encoding="utf-8")
     assert "public" in evidence and "alice" in evidence and "partial" in evidence
+    assert "\n  public\\n\\x1b\n" in evidence
+    assert "\n  élise\\n\\x1b\\\\\n" in evidence
     identity = "Guest" if guest else "null" if expected_null else "identity unverified"
     assert f"Session: SMB login with empty username and password ({identity})" in evidence
     assert "\n\nMethod: SRVS" in evidence and "\n\nMethod: SAMR" in evidence
@@ -290,9 +292,49 @@ def test_smb_anonymous_evidence_limits_lists_without_invented_commands(monkeypat
         [record], [{"host": "DC", "null_auth": True}], "smb"
     )
     text = output.getvalue()
+    assert "[SMB Share and User Enumeration - Empty Credentials]" in text
+    assert "SHARE NAMES AND USER ACCOUNTS RETURNED WITH EMPTY CREDENTIALS" in text
     assert "public" in text and "user09" in text and "user10" not in text
     assert "2 additional row(s) omitted" in text
     assert "partial enumeration" in text and "$ nxc" not in text
+
+
+@pytest.mark.parametrize(("shares", "users", "title", "banner"), [
+    ("  public\n", "", "SMB Share Enumeration", "SHARE NAMES"),
+    ("", "  alice\n", "SMB User Enumeration", "USER ACCOUNTS"),
+    ("  public\n", "  alice\n", "SMB Share and User Enumeration",
+     "SHARE NAMES AND USER ACCOUNTS"),
+])
+def test_smb_evidence_banner_matches_observed_names(monkeypatch, shares, users, title, banner):
+    output = io.StringIO()
+    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
+    record = unauthenticated.CheckEvidence(
+        "smb-anonymous-enumeration-DC", [],
+        "Target: DC\nSession: SMB login with empty username and password (identity unverified)\n"
+        f"Shares:\n{shares}Users:\n{users}", "",
+    )
+    assert unauthenticated._show_anonymous_evidence(
+        [record], [{"host": "DC", "null_auth": None, "empty_auth": True}], "smb"
+    )
+    text = output.getvalue()
+    assert f"[{title} - Empty Credentials]" in text
+    assert f"{banner} RETURNED WITH EMPTY CREDENTIALS" in text
+    assert "identity unverified" in text
+
+
+def test_ldap_evidence_banner_is_highlighted_in_a_terminal(monkeypatch):
+    output = io.StringIO()
+    monkeypatch.setattr(
+        unauthenticated, "console",
+        Console(file=output, width=200, force_terminal=True, color_system="standard"),
+    )
+    record = unauthenticated.CheckEvidence(
+        "ldap-anonymous-users-DC", [], "Target: DC\nUsers:\n  alice", "",
+    )
+    assert unauthenticated._show_anonymous_evidence(
+        [record], [{"dc_hostname": "DC", "anonymous_bind": "[red]✗ Permitted[/red]"}], "ldap"
+    )
+    assert "\x1b[1;30;43m USER ENTRIES RETURNED WITH EMPTY CREDENTIALS " in output.getvalue()
 
 
 def test_smb_orchestration_scopes_users_and_runs_hosts_in_parallel(monkeypatch, tmp_path):
@@ -337,7 +379,8 @@ def test_smb_orchestration_scopes_users_and_runs_hosts_in_parallel(monkeypatch, 
         ("HOST1", "192.0.2.1", False, "example.test"),
         ("HOST2", "192.0.2.1", False, "example.test"),
     ]
-    assert "Anonymous evidence - DC" in output.getvalue() and "alice" in output.getvalue()
+    assert "[SMB Share and User Enumeration - Empty Credentials]" in output.getvalue()
+    assert "Target: DC" in output.getvalue() and "alice" in output.getvalue()
     assert any(finding.id == "SMB-003" for finding in results._findings)
     results.reset()
 
@@ -777,7 +820,9 @@ def test_ldap_anonymous_evidence_limits_results_and_marks_missing_rows(monkeypat
     result = [{"dc_hostname": "DC", "anonymous_bind": "[red]✗ Permitted[/red]"}]
     unauthenticated._show_anonymous_evidence(records, result, "ldap")
     text = output.getvalue()
-    assert "Anonymous evidence - DC\n\nTarget: DC" in text
+    assert "[LDAP User Enumeration - Empty Credentials]" in text
+    assert "USER ENTRIES RETURNED WITH EMPTY CREDENTIALS" in text
+    assert "Target: DC" in text
     assert "Bind: NTLM/SASL with empty username and password" in text
     assert "Filter: (sAMAccountType=805306368)" in text
     assert "$ nxc" not in text
@@ -944,10 +989,10 @@ def test_ldap_selects_one_sample_with_users_over_unconfirmed_results(monkeypatch
             "ldap-anonymous-users-DC1", [], "search denied", "",
         ),
         unauthenticated.CheckEvidence(
-            "ldap-anonymous-users-DC2", [], "Users:\n  alice", "",
+            "ldap-anonymous-users-DC2", [], "Target: DC2\nUsers:\n  alice", "",
         ),
         unauthenticated.CheckEvidence(
-            "ldap-anonymous-users-DC3", [], "Users:\n  bob", "",
+            "ldap-anonymous-users-DC3", [], "Target: DC3\nUsers:\n  bob", "",
         ),
     ]
     results = [
@@ -956,6 +1001,6 @@ def test_ldap_selects_one_sample_with_users_over_unconfirmed_results(monkeypatch
     ]
     unauthenticated._show_anonymous_evidence(records, results, "ldap")
     text = output.getvalue()
-    assert text.count("Anonymous evidence - ") == 1
-    assert "Anonymous evidence - DC2" in text
+    assert text.count("[LDAP User Enumeration - Empty Credentials]") == 1
+    assert "Target: DC2" in text
     assert "alice" in text and "bob" not in text

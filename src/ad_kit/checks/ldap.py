@@ -29,7 +29,14 @@ from ad_kit.core.checks import (
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
-from ad_kit.core.util import count_form, count_text, parallel_items, require_session, unique_hosts
+from ad_kit.core.util import (
+    count_form,
+    count_text,
+    escape_evidence_value,
+    parallel_items,
+    require_session,
+    unique_hosts,
+)
 from ad_kit.reporting.results import record_incomplete
 
 _UNKNOWN = "[yellow]⚠ Unknown[/yellow]"
@@ -569,7 +576,8 @@ def _check_controller(
                 if str(attribute["type"]).casefold() == "samaccountname"
                 for value in attribute["vals"]
             ]
-            details.append(f"  {ascii(names[0]) if names else '<sAMAccountName not returned>'}")
+            account = escape_evidence_value(names[0]) if names else "<sAMAccountName not returned>"
+            details.append(f"  {account}")
     except _ERRORS as exc:
         details.append(f"Response: {type(exc).__name__}: {exc}")
         message = str(exc).casefold()
