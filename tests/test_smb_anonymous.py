@@ -1115,7 +1115,7 @@ def test_tombstone_progress_is_separated_from_previous_output(monkeypatch):
     console = Console(file=output)
     monkeypatch.setattr(unauthenticated, "console", console)
     monkeypatch.setattr(unauthenticated, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user",
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
     })
     monkeypatch.setattr(
         unauthenticated, "progress",

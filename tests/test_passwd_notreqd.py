@@ -10,7 +10,7 @@ from impacket.ldap.ldapasn1 import (
 )
 from pyasn1.codec.ber import encoder
 
-from ad_kit.checks import password_never_expires, password_not_required, passwords
+from ad_kit.checks import ldap, password_never_expires, password_not_required, passwords, tombstone
 from ad_kit.core.checks import capture_check_evidence
 from ad_kit.core.exceptions import CheckExecutionError
 
@@ -25,6 +25,18 @@ def entry(name, flags):
         attribute = row["attributes"].getComponentType().clone()
         attribute["type"] = key
         attribute["vals"].setComponentByPosition(0, value.encode())
+        row["attributes"].setComponentByPosition(index, attribute)
+    return row
+
+
+def directory_entry(dn, values):
+    row = SearchResultEntry()
+    row["objectName"] = dn
+    for index, (key, items) in enumerate(values.items()):
+        attribute = row["attributes"].getComponentType().clone()
+        attribute["type"] = key
+        for value_index, value in enumerate(items):
+            attribute["vals"].setComponentByPosition(value_index, value)
         row["attributes"].setComponentByPosition(index, attribute)
     return row
 
@@ -286,3 +298,120 @@ def test_ldap_bind_failure_is_recorded_and_closes(monkeypatch, tmp_path):
             "flag", "dc", "example.test", "user", "password", 32
         )
     assert connection.closed
+
+
+def test_authenticated_query_records_actual_ldap_evidence(monkeypatch, tmp_path):
+    row = directory_entry("CN=alice,DC=example,DC=test", {
+        "sAMAccountName": [b"alice"], "info": [b"credential: example fake-secret"],
+    })
+    connection = Connection(rows=[row])
+    monkeypatch.setattr(ldap, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
+    with capture_check_evidence() as captured:
+        rows, hostname = ldap.authenticated_ldap_search(
+            "info", "dc", "example.test", "user", "fake-secret",
+            "(info=*)", ["sAMAccountName", "info"],
+        )
+    assert rows == [row] and hostname == "dc"
+    controls = connection.search_args["searchControls"]
+    assert [str(control["controlType"]) for control in controls] == [
+        "1.2.840.113556.1.4.319", "1.2.840.113556.1.4.1339",
+    ]
+    assert "credential: example" in captured[0].stdout
+    assert "fake-secret" not in captured[0].stdout
+    assert "[REDACTED]" in captured[0].stdout
+    assert captured[0].command == []
+    assert connection.closed
+
+
+@pytest.mark.parametrize("failure", [
+    Connection(identity=None),
+    Connection(error=LDAPSearchError(error=4, errorString="sizeLimitExceeded")),
+])
+def test_authenticated_query_rejects_unverified_or_partial_results(monkeypatch, tmp_path, failure):
+    monkeypatch.setattr(ldap, "LDAPConnection", lambda *_args, **_kwargs: failure)
+    monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
+    with pytest.raises(CheckExecutionError):
+        ldap.authenticated_ldap_search(
+            "info", "dc", "example.test", "user", "fake-secret",
+            "(info=*)", ["sAMAccountName", "info"],
+        )
+    assert failure.closed
+    assert "Error:" in (tmp_path / "info.txt").read_text(encoding="utf-8")
+
+
+def test_authenticated_query_does_not_discard_referrals(monkeypatch, tmp_path):
+    referral = SearchResultReference()
+    referral.setComponentByPosition(0, "ldap://other.example.test/DC=other,DC=example,DC=test")
+    connection = Connection(rows=[referral])
+    monkeypatch.setattr(ldap, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
+    with pytest.raises(CheckExecutionError, match="SearchResultReference"):
+        ldap.authenticated_ldap_search(
+            "info", "dc", "example.test", "user", "password",
+            "(info=*)", ["sAMAccountName", "info"],
+        )
+    assert connection.closed
+
+
+def test_tombstone_query_uses_show_deleted_and_preserves_counts(monkeypatch, tmp_path):
+    root = directory_entry("", {"dnsHostName": [b"DC01.example.test"]})
+    container = directory_entry("CN=Deleted Objects,DC=example,DC=test", {})
+    named = directory_entry("CN=one,DC=example,DC=test", {"sAMAccountName": [b"one"]})
+    unnamed = directory_entry("CN=two,DC=example,DC=test", {})
+
+    class DeletedConnection(Connection):
+        def search(self, **kwargs):
+            if kwargs["searchBase"] == "":
+                return [root]
+            self.search_args = kwargs
+            return [container, named, unnamed]
+
+    connection = DeletedConnection()
+    monkeypatch.setattr(ldap, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
+    result = tombstone.tombstone_check("dc", "user", "fake-secret", "example.test")
+    assert result == {
+        "dc_hostname": "DC01", "deleted_objects": 2,
+        "sam_account_names": ["one"], "status": "Enumerated",
+    }
+    search = connection.search_args
+    assert search["searchBase"] == "CN=Deleted Objects,DC=example,DC=test"
+    assert search["searchFilter"] == "(isDeleted=TRUE)"
+    assert [str(control["controlType"]) for control in search["searchControls"]] == [
+        "1.2.840.113556.1.4.319", "1.2.840.113556.1.4.1339", "1.2.840.113556.1.4.417",
+    ]
+    assert "fake-secret" not in (tmp_path / "tombstone-dc.txt").read_text(encoding="utf-8")
+    assert connection.closed
+
+
+@pytest.mark.parametrize(("code", "stage", "status"), [
+    (32, "search", "Container not found"),
+    (50, "search", "Access denied"),
+    (32, "RootDSE", None),
+    (4, "search", None),
+])
+def test_tombstone_distinguishes_denial_from_incomplete(monkeypatch, code, stage, status):
+    def failed(*_args, **_kwargs):
+        raise ldap.LDAPQueryError("tombstone", "failed", code, stage, "DC01")
+
+    monkeypatch.setattr(tombstone, "authenticated_ldap_search", failed)
+    if status is None:
+        with pytest.raises(CheckExecutionError):
+            tombstone.tombstone_check("dc", "user", "password", "example.test")
+    else:
+        result = tombstone.tombstone_check("dc", "user", "password", "example.test")
+        assert result["dc_hostname"] == "DC01" and result["status"] == status
+        assert result["deleted_objects"] is None
+
+
+@pytest.mark.parametrize(("rows", "count", "status"), [
+    ([], None, "Container not found"),
+    ([directory_entry("CN=Deleted Objects,DC=example,DC=test", {})], 0, "No deleted objects"),
+])
+def test_tombstone_empty_result_cases(monkeypatch, rows, count, status):
+    monkeypatch.setattr(tombstone, "authenticated_ldap_search", lambda *_args, **_kwargs: (
+        rows, "DC01"
+    ))
+    result = tombstone.tombstone_check("dc", "user", "password", "example.test")
+    assert result["deleted_objects"] == count and result["status"] == status

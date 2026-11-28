@@ -744,7 +744,7 @@ def test_ldap_info_displays_accounts_without_sensitive_values(monkeypatch):
     monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(privileged, "record_findings", lambda *_args: None)
     monkeypatch.setattr(privileged, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user",
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
     })
     monkeypatch.setattr(privileged, "ldap_info_check", lambda *_args: {
         "descriptions": [
@@ -972,16 +972,49 @@ def test_tombstone_explains_fewer_account_names(monkeypatch, count, names, show_
     monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(unauthenticated, "record_findings", lambda *_args: None)
     monkeypatch.setattr(unauthenticated, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user",
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
     })
     monkeypatch.setattr(unauthenticated, "tombstone_check", lambda *_args: {
         "dc_hostname": "DC1", "deleted_objects": count,
         "sam_account_names": names, "status": "Enumerated",
     })
     unauthenticated.run_tombstone_checks("pw")
-    assert bool(notes) is show_note
+    assert len(notes) == 1 + int(show_note)
+    assert "DC1 DC" in notes[0]
+    if count is not None:
+        assert f"A total of {count} deleted" in notes[0]
+    else:
+        assert "could not be determined" in notes[0]
     if show_note:
-        assert "Only returned sAMAccountName values are listed" in notes[0]
+        assert "Only returned sAMAccountName values are listed" in notes[1]
+
+
+def test_tombstone_table_and_notes_remain_per_controller(monkeypatch):
+    output = io.StringIO()
+    notes = []
+    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=160))
+    monkeypatch.setattr(unauthenticated, "print_section", lambda *_args: None)
+    monkeypatch.setattr(unauthenticated, "print_info", notes.append)
+    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(unauthenticated, "record_findings", lambda *_args: None)
+    monkeypatch.setattr(unauthenticated, "track_items", lambda items, _label: items)
+    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
+        "dc_ip": "dc1", "dc_ips": ["dc1", "dc2"],
+        "standard_user": "user", "domain": "example.test",
+    })
+    monkeypatch.setattr(unauthenticated, "tombstone_check", lambda dc, *_args: {
+        "dc_hostname": dc.upper(), "deleted_objects": 1 if dc == "dc1" else 0,
+        "sam_account_names": ["alice"] if dc == "dc1" else [],
+        "status": "Enumerated" if dc == "dc1" else "No deleted objects",
+    })
+    unauthenticated.run_tombstone_checks("pw")
+    text = output.getvalue()
+    assert "Domain Controller" not in text and "Deleted Objects" not in text
+    assert text.count("Standard User Access") == 2
+    assert notes == [
+        "A total of 1 deleted object was identified on the DC1 DC.",
+        "A total of 0 deleted objects were identified on the DC2 DC.",
+    ]
 
 
 def test_local_admin_dc_finding_preserves_affected_hosts(monkeypatch):

@@ -207,8 +207,7 @@ def run_tombstone_checks(
     """
     Check whether the Standard User can query deleted AD objects.
 
-    The check uses the tombstone module's query action only; it never restores
-    or deletes objects.
+    The check is read-only; it never restores or deletes objects.
     """
 
     session_data = require_session()
@@ -237,26 +236,18 @@ def run_tombstone_checks(
                     dc_ip,
                     standard_user,
                     std_pass,
+                    session_data["domain"],
                 )
             )
 
     print_section("Deleted AD Object Access")
 
-    table = Table()
-    table.add_column("Domain Controller", style="cyan")
-    table.add_column("Deleted Objects", style="yellow")
-    table.add_column("Standard User Access", style="green")
-    table.add_column("Named Objects", style="yellow")
-
     for result in results:
         deleted_objects = result["deleted_objects"]
+        table = Table()
+        table.add_column("Standard User Access", style="green")
+        table.add_column("Named Objects", style="yellow")
         table.add_row(
-            result["dc_hostname"],
-            (
-                str(deleted_objects)
-                if deleted_objects is not None
-                else "N/A"
-            ),
             result["status"],
             object_text(
                 result["sam_account_names"]
@@ -264,8 +255,18 @@ def run_tombstone_checks(
                 else []
             ),
         )
-
-    console.print(table)
+        console.print(table)
+        if deleted_objects is not None:
+            print_info(
+                f"A total of {deleted_objects} deleted "
+                f"{count_form(deleted_objects, 'object was', 'objects were')} identified "
+                f"on the {result['dc_hostname']} DC."
+            )
+        else:
+            print_info(
+                f"The number of deleted objects could not be determined on the "
+                f"{result['dc_hostname']} DC."
+            )
     if any(
         result["deleted_objects"] is not None
         and result["deleted_objects"] > len(result["sam_account_names"])

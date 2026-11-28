@@ -7,27 +7,61 @@ from rich.console import Console
 
 from ad_kit.checks import ldap_info
 from ad_kit.commands.checks import privileged
+from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.reporting import json as json_report
 from ad_kit.reporting import sureformat
 
 
-@pytest.mark.parametrize("label", ["Info", "info"])
-def test_info_module_output_separates_username_and_preserves_value(monkeypatch, label):
-    monkeypatch.setattr(ldap_info, "track_items", lambda items, _label: items)
-    monkeypatch.setattr(
-        ldap_info,
-        "run_check",
-        lambda name, *_args, **_kwargs: (
-            f"GET-INFO-USERS dc 389 DC User: freya    {label}: Lab credential token: FAKE-TOKEN"
-            if name == "ldap-info-users" else ""
-        ),
-    )
-
-    result = ldap_info.ldap_info_check("dc", "user", "password")
+def test_info_query_separates_username_and_preserves_value(monkeypatch):
+    monkeypatch.setattr(ldap_info, "authenticated_ldap_search", lambda *_args: ([object()], "dc"))
+    monkeypatch.setattr(ldap_info, "ldap_attributes", lambda _row: {
+        "samaccountname": [b"freya"], "info": [b"Lab credential token: FAKE-TOKEN"],
+    })
+    result = ldap_info.ldap_info_check("dc", "user", "password", "example.test")
 
     assert result["info_fields"] == [
         {"user": "freya", "value": "Lab credential token: FAKE-TOKEN"}
     ]
+
+
+def test_combined_ldap_info_query_preserves_values_and_filters(monkeypatch):
+    rows = [
+        {
+            "samaccountname": [b"alice"], "objectclass": [b"top", b"user"],
+            "description": [b"password note"], "info": [b"token note"],
+            "userpassword": [b"hash1", b"hash2"], "unixuserpassword": [b"\xff"],
+        },
+        {
+            "samaccountname": [b"group"], "objectclass": [b"group"],
+            "description": [b"ignored"], "info": [b"group info"],
+        },
+    ]
+    calls = []
+    monkeypatch.setattr(ldap_info, "authenticated_ldap_search", lambda *args: (
+        calls.append(args) or rows, "dc"
+    ))
+    monkeypatch.setattr(ldap_info, "ldap_attributes", lambda row: row)
+    result = ldap_info.ldap_info_check("dc", "user", "password", "example.test")
+    assert len(calls) == 1
+    assert calls[0][5] == (
+        "(|(&(objectClass=user)(description=*))(info=*)(userPassword=*)(unixUserPassword=*))"
+    )
+    assert result == {
+        "descriptions": [{"user": "alice", "value": "password note"}],
+        "info_fields": [
+            {"user": "alice", "value": "token note"},
+            {"user": "group", "value": "group info"},
+        ],
+        "user_passwords": ["User: alice userPassword: ['hash1', 'hash2']"],
+        "unix_passwords": [r"User: alice unixUserPassword: b'\xff'"],
+    }
+
+
+def test_ldap_info_missing_account_name_is_incomplete(monkeypatch):
+    monkeypatch.setattr(ldap_info, "authenticated_ldap_search", lambda *_args: ([{}], "dc"))
+    monkeypatch.setattr(ldap_info, "ldap_attributes", lambda row: row)
+    with pytest.raises(CheckExecutionError, match="account name"):
+        ldap_info.ldap_info_check("dc", "user", "password", "example.test")
 
 
 def test_ldap_info_table_shows_masked_previews(monkeypatch):
@@ -35,7 +69,7 @@ def test_ldap_info_table_shows_masked_previews(monkeypatch):
     monkeypatch.setattr(privileged, "console", Console(file=output, width=160))
     monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
     monkeypatch.setattr(privileged, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user",
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
     })
     monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(privileged, "record_findings", lambda *_args: None)
@@ -70,7 +104,7 @@ def test_ldap_info_reports_unparsed_password_result_without_exposing_it(monkeypa
     monkeypatch.setattr(privileged, "console", Console(file=output, width=160))
     monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
     monkeypatch.setattr(privileged, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user",
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
     })
     monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(privileged, "record_findings", lambda *_args: None)
@@ -93,7 +127,7 @@ def test_ldap_info_reports_no_exposed_attributes(monkeypatch):
     monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
     monkeypatch.setattr(privileged, "print_info", messages.append)
     monkeypatch.setattr(privileged, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user",
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
     })
     monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(privileged, "record_findings", lambda *_args: None)
@@ -135,7 +169,7 @@ def test_ldap_info_finding_covers_only_observed_attributes(
     }
     findings = []
     monkeypatch.setattr(privileged, "require_session", lambda: {
-        "dc_ip": "192.0.2.1", "standard_user": "user",
+        "dc_ip": "192.0.2.1", "standard_user": "user", "domain": "example.test",
     })
     monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(privileged, "ldap_info_check", lambda *_args: results)

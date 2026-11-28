@@ -4,8 +4,8 @@ LDAP information exposure assessment checks.
 
 import re
 
-from ad_kit.core.checks import run_check
-from ad_kit.core.util import track_items
+from ad_kit.checks.ldap import authenticated_ldap_search, ldap_attributes
+from ad_kit.core.exceptions import CheckExecutionError
 
 LDAP_SENSITIVE_KEYWORDS = (
     "password",
@@ -27,6 +27,7 @@ def ldap_info_check(
     dc_ip: str,
     username: str,
     password: str,
+    domain: str,
 ) -> dict:
     """
     Review LDAP attributes for potentially sensitive information exposure.
@@ -41,96 +42,62 @@ def ldap_info_check(
         password:
             LDAP password.
 
+        domain:
+            Active Directory DNS domain.
+
     Returns:
         Dictionary containing exposed LDAP attribute values.
     """
 
-    queries = (
-        ("ldap-desc-users", "get-desc-users"),
-        ("ldap-info-users", "get-info-users"),
-        ("ldap-user-password", "get-userPassword"),
-        ("ldap-unix-password", "get-unixUserPassword"),
+    name = "ldap-info"
+    rows, _ = authenticated_ldap_search(
+        name, dc_ip, domain, username, password,
+        "(|(&(objectClass=user)(description=*))(info=*)(userPassword=*)(unixUserPassword=*))",
+        [
+            "sAMAccountName", "objectClass", "description", "info",
+            "userPassword", "unixUserPassword",
+        ],
     )
-    desc_output, info_output, user_password_output, unix_password_output = [
-        run_check(
-            name,
-            ["nxc", "ldap", dc_ip, "-u", username, "-p", password, "-M", module],
-        )
-        for name, module in track_items(queries, "LDAP attribute queries")
-    ]
+    descriptions: list[dict[str, str]] = []
+    info_fields: list[dict[str, str]] = []
+    user_passwords: list[str] = []
+    unix_passwords: list[str] = []
+    try:
+        for row in rows:
+            attributes = ldap_attributes(row)
+            names = attributes.get("samaccountname", [])
+            if len(names) != 1 or not names[0]:
+                raise ValueError("LDAP returned an object without a unique account name.")
+            user = names[0].decode("utf-8")
+            classes = [
+                value.decode("utf-8").casefold()
+                for value in attributes.get("objectclass", [])
+            ]
+            if attributes.get("description") and not classes:
+                raise ValueError("LDAP did not return the object's class.")
 
-    descriptions = []
-    info_fields = []
-    user_passwords = []
-    unix_passwords = []
+            def value_text(values: list[bytes]) -> str:
+                decoded: list[str | bytes] = []
+                for value in values:
+                    try:
+                        decoded.append(value.decode("utf-8"))
+                    except UnicodeDecodeError:
+                        decoded.append(value)
+                return str(decoded[0]) if len(decoded) == 1 else str(decoded)
 
-    #---------------------------------------------------------------------------
-    # DESCRIPTIONS
-    #---------------------------------------------------------------------------
-
-    for line in desc_output.splitlines():
-
-        if "User:" not in line:
-            continue
-
-        if "description:" not in line:
-            continue
-
-        user = (
-            line.split("User:", 1)[1]
-            .split("description:", 1)[0]
-            .strip()
-        )
-
-        description = (
-            line.split("description:", 1)[1]
-            .strip()
-        )
-
-        descriptions.append(
-            {
-                "user": user,
-                "value": description,
-            }
-        )
-
-    #---------------------------------------------------------------------------
-    # INFO FIELD
-    #---------------------------------------------------------------------------
-
-    for line in info_output.splitlines():
-        match = re.search(r"\bUser:\s*(.*?)\s+info:\s*(.*)$", line, re.IGNORECASE)
-        if not match:
-            continue
-
-        info_fields.append(
-            {
-                "user": match.group(1).strip(),
-                "value": match.group(2).strip(),
-            }
-        )
-
-    #---------------------------------------------------------------------------
-    # userPassword
-    #---------------------------------------------------------------------------
-
-    for line in user_password_output.splitlines():
-
-        if "User:" not in line:
-            continue
-
-        user_passwords.append(line.strip())
-
-    #---------------------------------------------------------------------------
-    # unixUserPassword
-    #---------------------------------------------------------------------------
-
-    for line in unix_password_output.splitlines():
-
-        if "User:" not in line:
-            continue
-
-        unix_passwords.append(line.strip())
+            if "user" in classes and attributes.get("description"):
+                descriptions.append({"user": user, "value": value_text(attributes["description"])})
+            if attributes.get("info"):
+                info_fields.append({"user": user, "value": value_text(attributes["info"])})
+            for key, label, output in (
+                ("userpassword", "userPassword", user_passwords),
+                ("unixuserpassword", "unixUserPassword", unix_passwords),
+            ):
+                if attributes.get(key):
+                    output.append(f"User: {user} {label}: {value_text(attributes[key])}")
+    except ValueError as exc:
+        message = str(exc).replace(password, "[REDACTED]") if password else str(exc)
+        raise CheckExecutionError(name, [], stderr=message) from None
 
     return {
         "descriptions": descriptions,

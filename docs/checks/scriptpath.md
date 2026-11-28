@@ -10,15 +10,10 @@ ad-kit check scriptPath
 !!! info "Prerequisite"
     Requires a valid Standard User account (authenticated).
 
-## Commands run
+## Probes and evidence
 
-ad-kit reads user logon script paths with NetExec's
-[get-scriptpath](https://www.netexec.wiki/ldap-protocol/get-scriptpath)
-module:
-
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> -M get-scriptpath
-```
+AD-KIT reads user logon script paths with an authenticated Impacket LDAP
+search and records the search and results as evidence without the login password.
 
 The resolved SMB paths are then inspected using write-capable file handles
 (Impacket, in-process - no separate shell command).
@@ -61,8 +56,7 @@ is privileged.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check.
-- [Impacket](https://github.com/fortra/impacket): SMB inspection.
+- [Impacket](https://github.com/fortra/impacket): LDAP search and SMB inspection.
 
 ## References
 

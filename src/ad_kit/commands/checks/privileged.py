@@ -396,6 +396,7 @@ def run_ldap_info_checks(
                 session_data["dc_ip"],
                 session_data["standard_user"],
                 std_pass,
+                session_data["domain"],
             )
         )
 

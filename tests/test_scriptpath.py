@@ -17,19 +17,18 @@ from rich.console import Console
 
 from ad_kit.checks import scriptpath
 from ad_kit.commands.checks import hosts
+from ad_kit.core.exceptions import CheckExecutionError
 
 
 def test_scriptpath_check_reports_paths_and_writable_scripts(monkeypatch):
-    commands = []
-
-    def fake_run_check(name, command, sensitive_values):
-        commands.append((name, command, sensitive_values))
-        return (
-            "GET-SCRI... 192.0.2.1 389 DC01 [+] User: OPAL_POPE "
-            "ScriptPath: test.ps1"
-        )
-
-    monkeypatch.setattr(scriptpath, "run_check", fake_run_check)
+    queries = []
+    monkeypatch.setattr(
+        scriptpath, "authenticated_ldap_search",
+        lambda *args: (queries.append(args) or [object()], "DC01"),
+    )
+    monkeypatch.setattr(scriptpath, "ldap_attributes", lambda _row: {
+        "samaccountname": [b"OPAL_POPE"], "scriptpath": [b"test.ps1"],
+    })
     monkeypatch.setattr(
         scriptpath,
         "_inspect_resolved_path",
@@ -54,18 +53,23 @@ def test_scriptpath_check_reports_paths_and_writable_scripts(monkeypatch):
     )
     assert results[0]["standard_user_writable"] == "Yes"
     assert [finding.id for finding in findings] == ["SCRIPT-001"]
-    assert commands[0][1] == [
-        "nxc",
-        "ldap",
-        "192.0.2.1",
-        "-u",
-        "poppy",
-        "-p",
-        "Password123!",
-        "-M",
-        "get-scriptpath",
-    ]
-    assert commands[0][2] == ["Password123!"]
+    assert queries == [(
+        "get-scriptpath", "192.0.2.1", "example.test", "poppy", "Password123!",
+        "(scriptPath=*)", ["sAMAccountName", "scriptPath"],
+    )]
+
+
+def test_scriptpath_rejects_missing_path_before_smb_checks(monkeypatch):
+    monkeypatch.setattr(scriptpath, "authenticated_ldap_search", lambda *_args: ([object()], "dc"))
+    monkeypatch.setattr(scriptpath, "ldap_attributes", lambda _row: {
+        "samaccountname": [b"alice"],
+    })
+    monkeypatch.setattr(
+        scriptpath, "_inspect_resolved_path",
+        lambda *_args: pytest.fail("SMB must not be queried for malformed LDAP results"),
+    )
+    with pytest.raises(CheckExecutionError, match="script path"):
+        scriptpath.scriptpath_check("dc", ["dc"], ["dc"], "example.test", "user", "password")
 
 
 def test_scriptpath_resolution_rejects_untrusted_unc_and_traversal():

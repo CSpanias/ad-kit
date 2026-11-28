@@ -2,7 +2,6 @@
 User logon script path and permission assessment.
 """
 
-import re
 from pathlib import PureWindowsPath
 from typing import Literal, TypedDict
 
@@ -28,15 +27,12 @@ from impacket.smb3structs import (
 )
 from impacket.smbconnection import SessionError, SMBConnection
 
-from ad_kit.core.checks import run_check
+from ad_kit.checks.ldap import authenticated_ldap_search, ldap_attributes
+from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import Finding
 from ad_kit.core.findings import load_finding
 from ad_kit.core.util import track_items
 
-SCRIPT_PATH_PATTERN = re.compile(
-    r"\bUser:\s*(\S+)\s+ScriptPath:\s*(.*?)\s*$",
-    re.IGNORECASE,
-)
 STATUS_ACCESS_DENIED = 0xC0000022
 STATUS_OBJECT_NAME_NOT_FOUND = 0xC0000034
 STATUS_OBJECT_PATH_NOT_FOUND = 0xC000003A
@@ -82,26 +78,6 @@ class _PathPermission(TypedDict):
     acl_entries: list[str]
     standard_user_writable: Literal["Yes", "No", "Unknown"]
     error: str | None
-
-
-def _parse_script_paths(output: str) -> list[tuple[str, str]]:
-    entries: list[tuple[str, str]] = []
-    seen: set[tuple[str, str]] = set()
-
-    for line in output.splitlines():
-        match = SCRIPT_PATH_PATTERN.search(line)
-        if match is None:
-            continue
-
-        username, script_path = match.groups()
-        script_path = script_path.strip()
-        key = (username.casefold(), script_path.casefold())
-
-        if script_path and key not in seen:
-            entries.append((username, script_path))
-            seen.add(key)
-
-    return entries
 
 
 def _allowed_smb_hosts(
@@ -392,17 +368,32 @@ def scriptpath_check(
     Domain Controller or the configured domain name.
     """
 
-    ldap_output = run_check(
-        "get-scriptpath",
-        [
-            "nxc", "ldap", dc_ip,
-            "-u", username,
-            "-p", password,
-            "-M", "get-scriptpath",
-        ],
-        sensitive_values=[password],
+    rows, _ = authenticated_ldap_search(
+        "get-scriptpath", dc_ip, domain, username, password,
+        "(scriptPath=*)", ["sAMAccountName", "scriptPath"],
     )
-    script_paths = _parse_script_paths(ldap_output)
+    script_paths = []
+    seen = set()
+    try:
+        for row in rows:
+            attributes = ldap_attributes(row)
+            names = attributes.get("samaccountname", [])
+            paths = attributes.get("scriptpath", [])
+            if len(names) != 1 or not names[0] or len(paths) != 1 or not paths[0]:
+                raise ValueError(
+                    "LDAP returned an object without a unique account and script path."
+                )
+            account = names[0].decode("utf-8")
+            path = paths[0].decode("utf-8").strip()
+            if not path:
+                raise ValueError("LDAP returned an empty script path.")
+            key = (account.casefold(), path.casefold())
+            if key not in seen:
+                script_paths.append((account, path))
+                seen.add(key)
+    except ValueError as exc:
+        message = str(exc).replace(password, "[REDACTED]") if password else str(exc)
+        raise CheckExecutionError("get-scriptpath", [], stderr=message) from None
     allowed_hosts = _allowed_smb_hosts(domain, dc_ips, dc_hostnames)
     permission_cache: dict[tuple[str, str, str], _PathPermission] = {}
     results: list[ScriptPathEntry] = []

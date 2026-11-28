@@ -11,29 +11,18 @@ ad-kit check ldap-info
 !!! info "Prerequisite"
     Requires a valid Standard User account (authenticated).
 
-## Commands run
+## Probes and evidence
 
-ad-kit runs several NetExec modules to collect account attributes:
-
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> -M get-desc-users
-nxc ldap <dc_ip> -u <username> -p <password> -M get-info-users
-nxc ldap <dc_ip> -u <username> -p <password> -M get-userPassword
-nxc ldap <dc_ip> -u <username> -p <password> -M get-unixUserPassword
-```
-
-The `get-desc-users` command maps to NetExec's
-[get user descriptions](https://www.netexec.wiki/ldap-protocol/get-user-descriptions)
-module.
+AD-KIT uses Impacket to search the domain for the four attributes in one
+authenticated, paged LDAP query. The login password is not recorded.
 
 ## What it checks
 
 ad-kit collects account attributes:
 
-- `get-desc-users` - the `description` attribute.
-- `get-info-users` - the informational fields on user objects.
-- `get-userPassword` - the `userPassword` attribute.
-- `get-unixUserPassword` - the `unixUserPassword` attribute.
+- `description` on user objects.
+- `info` informational fields.
+- `userPassword` and `unixUserPassword` password attributes.
 
 Description and info values are checked for whole credential-related terms,
 such as password, secret, credential, and token. Generic service names such as
@@ -43,7 +32,7 @@ The console lists affected settings, accounts and attributes in one table with
 a masked value preview: the first four characters followed by `[REDACTED]`, or
 just `[REDACTED]` for values of four characters or fewer. If a password
 attribute result cannot be parsed, the table directs the user to the saved
-evidence. Finding evidence and saved command output retain the full values.
+evidence. Finding evidence and saved LDAP output retain the full values.
 
 ## How it works
 
@@ -72,7 +61,7 @@ provides attribute-specific commentary and recommendations.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check.
+- [Impacket](https://github.com/fortra/impacket): used for the LDAP search.
 - [ldapsearch-ad](https://github.com/yaap7/ldapsearch-ad): LDAP enumeration.
 
 ## References

@@ -4,9 +4,16 @@ import re
 import secrets
 from typing import Literal, TypedDict
 
-from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
-from impacket.ldap.ldapasn1 import SearchResultEntry, SimplePagedResultsControl
+from impacket.ldap.ldap import LDAPConnection, LDAPSearchError, LDAPSessionError
+from impacket.ldap.ldapasn1 import (
+    Control,
+    ExtendedRequest,
+    ExtendedResponse,
+    SearchResultEntry,
+    SimplePagedResultsControl,
+)
 from OpenSSL import SSL
+from pyasn1.error import PyAsn1Error
 
 from ad_kit.core.checks import (
     CheckEvidence,
@@ -14,6 +21,7 @@ from ad_kit.core.checks import (
     get_evidence_dir,
     load_dc_hostnames,
 )
+from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
 from ad_kit.core.util import count_form, count_text, parallel_items, require_session, unique_hosts
@@ -22,6 +30,160 @@ from ad_kit.reporting.results import record_incomplete
 _UNKNOWN = "[yellow]⚠ Unknown[/yellow]"
 _ERRORS = (LDAPSessionError, OSError, SSL.Error, EOFError)
 _USER_FILTER = "(sAMAccountType=805306368)"
+
+
+def domain_base_dn(domain: str) -> str:
+    domain = domain.rstrip(".")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", domain):
+        raise ValueError("Invalid domain in session metadata.")
+    return ",".join(f"DC={label}" for label in domain.split("."))
+
+
+def domain_scope_control() -> Control:
+    control = Control()
+    control["controlType"] = "1.2.840.113556.1.4.1339"
+    control["criticality"] = True
+    control["controlValue"] = b""
+    return control
+
+
+def verify_ldap_identity(connection: LDAPConnection, username: str) -> str:
+    request = ExtendedRequest()
+    request["requestName"] = "1.3.6.1.4.1.4203.1.11.3"
+    responses = connection.sendReceive(request)
+    if len(responses) != 1:
+        raise ValueError("LDAP identity verification returned an unexpected response.")
+    response = responses[0]["protocolOp"].getComponent()
+    if not isinstance(response, ExtendedResponse) or int(response["resultCode"]) != 0:
+        raise ValueError("LDAP identity verification failed.")
+    if not response["responseValue"].hasValue():
+        raise ValueError("LDAP did not confirm the authenticated identity.")
+    identity: str = response["responseValue"].asOctets().decode("utf-8")
+    requested = username.rsplit("\\", 1)[-1].split("@", 1)[0].casefold()
+    actual = identity[2:].rsplit("\\", 1)[-1].split("@", 1)[0].casefold()
+    if not identity.startswith("u:") or not requested or actual != requested:
+        raise ValueError("LDAP did not confirm the requested authenticated identity.")
+    return identity
+
+
+def ldap_attributes(entry: SearchResultEntry) -> dict[str, list[bytes]]:
+    attributes: dict[str, list[bytes]] = {}
+    for attribute in entry["attributes"]:
+        name = str(attribute["type"]).casefold()
+        if name in attributes:
+            raise ValueError(f"LDAP returned duplicate attribute {name}.")
+        attributes[name] = [value.asOctets() for value in attribute["vals"]]
+    return attributes
+
+
+class LDAPQueryError(CheckExecutionError):
+    def __init__(
+        self, name: str, message: str, code: int | None, stage: str, hostname: str
+    ) -> None:
+        self.ldap_code = code
+        self.stage = stage
+        self.hostname = hostname
+        super().__init__(name, [], stderr=message)
+
+
+def authenticated_ldap_search(
+    name: str,
+    dc_ip: str,
+    domain: str,
+    username: str,
+    password: str,
+    search_filter: str,
+    attributes: list[str],
+    *,
+    deleted_objects: bool = False,
+) -> tuple[list[SearchResultEntry], str]:
+    """Run a paged, domain-scoped LDAP search with verified authentication."""
+    details = [
+        f"Target: {dc_ip}",
+        "Bind: authenticated NTLM/SASL; password not recorded",
+        f"Filter: {search_filter}",
+        f"Attributes: {', '.join(attributes)}",
+        "Search scope: domain naming context",
+    ]
+    connection = None
+    stage = "bind"
+    hostname = dc_ip
+    try:
+        base_dn = domain_base_dn(domain)
+        search_base = f"CN=Deleted Objects,{base_dn}" if deleted_objects else base_dn
+        details.append(f"Search base: {search_base}")
+        connection = LDAPConnection(f"ldap://{domain.rstrip('.')}", baseDN=base_dn, dstIp=dc_ip)
+        connection.login(user=username, password=password, domain=domain.rstrip("."))
+        identity = verify_ldap_identity(connection, username)
+        details.append(f"Bind response: authenticated as {ascii(identity)}")
+        if deleted_objects:
+            stage = "RootDSE"
+            root = connection.search(
+                searchBase="", scope=0, searchFilter="(objectClass=*)",
+                attributes=["dnsHostName"], sizeLimit=0,
+            )
+            if len(root) != 1 or not isinstance(root[0], SearchResultEntry):
+                raise ValueError("LDAP did not return the DC's RootDSE.")
+            hostnames = ldap_attributes(root[0]).get("dnshostname", [])
+            if len(hostnames) != 1 or not hostnames[0]:
+                raise ValueError("LDAP did not return the DC's hostname.")
+            hostname = hostnames[0].decode("utf-8").split(".", 1)[0].upper()
+            details.append(f"Domain controller: {hostname}")
+        controls = [SimplePagedResultsControl(criticality=True, size=1000), domain_scope_control()]
+        if deleted_objects:
+            controls.append(Control().setComponents("1.2.840.113556.1.4.417", True))
+            details.append("Control: show deleted objects")
+        stage = "search"
+        rows = connection.search(
+            searchBase=search_base,
+            searchFilter=search_filter,
+            attributes=attributes,
+            sizeLimit=0,
+            searchControls=controls,
+        )
+        entries = []
+        for row in rows:
+            if not isinstance(row, SearchResultEntry):
+                raise ValueError(
+                    f"LDAP returned an unexpected search response ({type(row).__name__})."
+                )
+            entries.append(row)
+        details.append(f"Search response: success; {len(entries)} entries returned")
+        for row in entries:
+            object_name = str(row["objectName"])
+            if password:
+                object_name = object_name.replace(password, "[REDACTED]")
+            details.append(f"Object: {ascii(object_name)}")
+            for attribute in row["attributes"]:
+                for value in attribute["vals"]:
+                    data = value.asOctets()
+                    if password:
+                        data = data.replace(password.encode("utf-8"), b"[REDACTED]")
+                    try:
+                        text = data.decode("utf-8")
+                    except UnicodeDecodeError:
+                        text = repr(data)
+                    details.append(f"  {attribute['type']}: {ascii(text)}")
+    except (LDAPSessionError, OSError, SSL.Error, EOFError, PyAsn1Error, ValueError) as exc:
+        message = str(exc).replace(password, "[REDACTED]") if password else str(exc)
+        details.append(f"Error: {type(exc).__name__}: {message}")
+        output = "\n".join(details)
+        if password:
+            output = output.replace(password, "[REDACTED]")
+        (get_evidence_dir() / f"{name}.txt").write_text(output + "\n", encoding="utf-8")
+        append_captured_evidence([CheckEvidence(name, [], output, "")])
+        code = exc.getErrorCode() if isinstance(exc, LDAPSearchError) else None
+        raise LDAPQueryError(name, message, code, stage, hostname) from None
+    finally:
+        if connection is not None:
+            connection.close()
+
+    output = "\n".join(details)
+    if password:
+        output = output.replace(password, "[REDACTED]")
+    (get_evidence_dir() / f"{name}.txt").write_text(output + "\n", encoding="utf-8")
+    append_captured_evidence([CheckEvidence(name, [], output, "")])
+    return entries, hostname
 
 
 class LDAPResult(TypedDict):

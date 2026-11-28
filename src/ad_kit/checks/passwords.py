@@ -7,15 +7,13 @@ from dataclasses import dataclass, field
 
 from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
 from impacket.ldap.ldapasn1 import (
-    Control,
-    ExtendedRequest,
-    ExtendedResponse,
     SearchResultEntry,
     SimplePagedResultsControl,
 )
 from OpenSSL import SSL
 from pyasn1.error import PyAsn1Error
 
+from ad_kit.checks.ldap import domain_base_dn, domain_scope_control, verify_ldap_identity
 from ad_kit.core.checks import (
     ANSI_ESCAPE_PATTERN,
     PASSWORD_POLICY_BASELINE,
@@ -37,9 +35,10 @@ def query_password_flag_accounts(
 ) -> list[str]:
     """Query enabled accounts with a password-related userAccountControl flag."""
     domain = domain.rstrip(".")
-    if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", domain):
-        raise CheckExecutionError(name, [], stderr="Invalid domain in session metadata.")
-    base_dn = ",".join(f"DC={label}" for label in domain.split("."))
+    try:
+        base_dn = domain_base_dn(domain)
+    except ValueError as exc:
+        raise CheckExecutionError(name, [], stderr=str(exc)) from None
     ldap_filter = f"(userAccountControl:1.2.840.113556.1.4.803:={flag})"
     if flag == 65536:
         ldap_filter = (
@@ -58,32 +57,16 @@ def query_password_flag_accounts(
         connection = LDAPConnection(f"ldap://{domain}", baseDN=base_dn, dstIp=dc_ip)
         connection.login(user=username, password=password, domain=domain)
 
-        request = ExtendedRequest()
-        request["requestName"] = "1.3.6.1.4.1.4203.1.11.3"
-        responses = connection.sendReceive(request)
-        if len(responses) != 1:
-            raise ValueError("LDAP identity verification returned an unexpected response.")
-        response = responses[0]["protocolOp"].getComponent()
-        if not isinstance(response, ExtendedResponse) or int(response["resultCode"]) != 0:
-            raise ValueError("LDAP identity verification failed.")
-        if not response["responseValue"].hasValue():
-            raise ValueError("LDAP did not confirm the authenticated identity.")
-        identity = response["responseValue"].asOctets().decode("utf-8")
-        requested = username.rsplit("\\", 1)[-1].split("@", 1)[0].casefold()
-        actual = identity[2:].rsplit("\\", 1)[-1].split("@", 1)[0].casefold()
-        if not identity.startswith("u:") or not requested or actual != requested:
-            raise ValueError("LDAP did not confirm the requested authenticated identity.")
+        identity = verify_ldap_identity(connection, username)
         evidence.append(f"Bind response: authenticated as {ascii(identity)}")
 
-        domain_scope = Control()
-        domain_scope["controlType"] = "1.2.840.113556.1.4.1339"
-        domain_scope["criticality"] = True
-        domain_scope["controlValue"] = b""
         rows = connection.search(
             searchFilter=ldap_filter,
             attributes=["sAMAccountName", "userAccountControl"],
             sizeLimit=0,
-            searchControls=[SimplePagedResultsControl(criticality=True, size=1000), domain_scope],
+            searchControls=[
+                SimplePagedResultsControl(criticality=True, size=1000), domain_scope_control()
+            ],
         )
         accounts: set[str] = set()
         for row in rows:

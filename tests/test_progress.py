@@ -1,6 +1,6 @@
 import pytest
 
-from ad_kit.checks import coercion, ldap_info, local_admin, nopac
+from ad_kit.checks import coercion, local_admin, nopac
 from ad_kit.core import util
 from ad_kit.core.exceptions import CheckExecutionError
 
@@ -103,11 +103,6 @@ def test_local_admin_uses_one_bulk_command_with_progress(monkeypatch, tmp_path):
     ("module", "names", "modules"),
     [
         (
-            ldap_info,
-            ["ldap-desc-users", "ldap-info-users", "ldap-user-password", "ldap-unix-password"],
-            ["get-desc-users", "get-info-users", "get-userPassword", "get-unixUserPassword"],
-        ),
-        (
             coercion,
             ["coercion-spooler", "coercion-plus", "coercion-webdav"],
             ["spooler", "coerce_plus", "webdav"],
@@ -122,17 +117,14 @@ def test_query_batches_track_each_command(monkeypatch, tmp_path, module, names, 
         module, "run_check",
         lambda name, command, **kwargs: calls.append((name, command, kwargs)) or "",
     )
-    if module is coercion:
-        monkeypatch.setattr(coercion, "load_dc_hostnames", lambda: [])
-        monkeypatch.setattr(coercion, "get_artefacts_dir", lambda: tmp_path)
-        coercion.coercion_check("user", "password")
-    else:
-        ldap_info.ldap_info_check("dc", "user", "password")
+    monkeypatch.setattr(coercion, "load_dc_hostnames", lambda: [])
+    monkeypatch.setattr(coercion, "get_artefacts_dir", lambda: tmp_path)
+    coercion.coercion_check("user", "password")
 
     assert [name for name, _, _ in calls] == names
     assert [command[-1] for _, command, _ in calls] == modules
     assert all(
-        kwargs == ({"nxc_progress": True} if module is coercion else {})
+        kwargs == {"nxc_progress": True}
         for _, _, kwargs in calls
     )
     tracker = FakeProgress.instances[-1]
