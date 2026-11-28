@@ -12,7 +12,8 @@ ad-kit check local-admin
 
 ## Commands run
 
-ad-kit first builds a host list with NetExec:
+ad-kit uses the computer inventory created by `ad-kit enum`. If the inventory
+file is missing, it falls back to retrieving computer accounts with NetExec:
 
 ```bash
 nxc ldap <dc_ip> -u <username> -p <password> --computers

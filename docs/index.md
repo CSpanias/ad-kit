@@ -11,7 +11,7 @@ The toolkit is intended to provide a repeatable methodology for conducting AD se
 - Tool installation and status verification
 - Domain and Domain Controller enumeration
 - Assessment session tracking and engagement metadata
-- [netexec](https://github.com/Pennyw0rth/NetExec) [audit mode](https://www.netexec.wiki/getting-started/audit-mode) configuration
+- [netexec](https://github.com/Pennyw0rth/NetExec) [audit mode](https://www.netexec.wiki/getting-started/audit-mode) configuration for checks that use NetExec
 - Standard User and Domain Admin credential validation
 - BloodHound data collection via [rusthound-ce](https://github.com/g0h4n/RustHound-CE)
 - NTDS extraction via Impacket [secretsdump](https://github.com/fortra/impacket/blob/master/examples/secretsdump.py)

@@ -16,8 +16,9 @@ ad-kit check smb
 ad-kit uses Impacket to negotiate SMB, test an empty-credential session, and
 enumerate shares via SRVS RPC. On Domain Controllers, it also enumerates account
 names via SAMR RPC. Share and user enumeration are independent and reuse the
-same anonymous or Guest-mapped session. Names are resolved using the specified
-Domain Controller's DNS service.
+same empty-credential session, which may be anonymous, Guest-mapped, or of
+unverified identity. Names are resolved using the specified Domain Controller's
+DNS service.
 Computer accounts with confirmed missing A and AAAA records are skipped and
 counted in a console notice. DNS timeouts and other lookup errors are not
 treated as missing records. The account inventory remains unchanged.
@@ -110,8 +111,8 @@ counts beside the relevant configuration or share-access results; individual
 incomplete checks are listed in the HTML report. Domain
 Controllers without usable SMB configuration results are omitted from the DC
 table. Their absence does not establish whether they are offline, filtered,
-or otherwise unreachable. The share-access checks still attempt every
-discovered host.
+or otherwise unreachable. The share-access checks still attempt every eligible
+host, excluding computer accounts with confirmed missing DNS address records.
 
 ## How it works
 
