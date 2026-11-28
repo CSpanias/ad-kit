@@ -28,7 +28,7 @@ from ad_kit.core.checks import (
     format_check_evidence,
     warn_test_artifact_remaining,
 )
-from ad_kit.core.console import account_group_table, console, object_text, print_section
+from ad_kit.core.console import account_group_table, console, object_text, print_info, print_section
 from ad_kit.core.exceptions import ADKitError, CheckExecutionError
 from ad_kit.core.finding import Finding
 from ad_kit.core.findings import (
@@ -82,6 +82,14 @@ def run_local_admin_checks(
                 session_data["standard_user"],
                 std_pass,
             )
+        )
+
+    no_dns_hosts = local_admin_results.get("no_dns_hosts", [])
+    if no_dns_hosts:
+        count = len(no_dns_hosts)
+        print_info(
+            f"Skipped {count} {count_form(count, 'host', 'hosts')} "
+            "without A or AAAA DNS records."
         )
 
     table = Table()
@@ -966,10 +974,22 @@ def run_dns_checks(
         display_evidence = [
             record for record in evidence if not (has_summary and record.name == "dns-record-query")
         ]
+        titles = {
+            "dns-record-create": "1. Creating a DNS record",
+            "dns-record-query": "2. Checking the DNS record via LDAP",
+            "dns-record-confirm": "2. Checking the DNS record via LDAP",
+            "dns-record-remove": "3. Removing the DNS record as standard user",
+            "dns-record-remove-da": "4. Removing the DNS record as Domain Administrator",
+        }
+        previous_title = None
         for index, record in enumerate(display_evidence):
             if index:
                 console.print()
+            title = titles.get(record.name, record.name)
+            if title != previous_title:
+                console.print(Text(title, style="bold cyan"))
             console.print(format_check_evidence(record), markup=False, highlight=False)
+            previous_title = title
 
     record_findings(findings)
 
@@ -1099,9 +1119,14 @@ def run_pre2k_checks(
         print_section("Pre-Windows 2000 Computer Accounts - Probe Evidence")
         for record in evidence:
             if record.name == "pre2k":
+                console.print(
+                    Text("1. Finding pre-created accounts and requesting TGTs", style="bold cyan")
+                )
                 console.print(format_check_evidence(record), markup=False, highlight=False)
-        for record in validation_evidence:
+        for index, record in enumerate(validation_evidence):
             console.print()
+            if index == 0:
+                console.print(Text("2. Validating TGTs against LDAP", style="bold cyan"))
             console.print(format_check_evidence(record), markup=False, highlight=False)
 
     record_findings(findings)

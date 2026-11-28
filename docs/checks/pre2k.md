@@ -30,7 +30,7 @@ It verifies the authenticated identity and uses the controller hostname
 associated with the target IP for the service ticket. If the session has no
 matching hostname, it reads the target's LDAP RootDSE. Ticket or LDAP
 validation failures are recorded as incomplete; they do not erase a successful
-TGT result. The console shows probe and validation evidence; full output is
+TGT result. The console labels the probe and LDAP validation evidence; full output is
 saved in the evidence directory.
 
 Ticket caches are also saved to the existing NetExec-compatible

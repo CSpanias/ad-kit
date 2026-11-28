@@ -18,6 +18,9 @@ enumerate shares via SRVS RPC. On Domain Controllers, it also enumerates account
 names via SAMR RPC. Share and user enumeration are independent and reuse the
 same anonymous or Guest-mapped session. Names are resolved using the specified
 Domain Controller's DNS service.
+Computer accounts with confirmed missing A and AAAA records are skipped and
+counted in a console notice. DNS timeouts and other lookup errors are not
+treated as missing records. The account inventory remains unchanged.
 
 SMBv1 is probed separately. A failed negotiation that does not explicitly reject
 the protocol is reported as unknown, rather than as proof that SMBv1 is disabled.
@@ -57,16 +60,17 @@ enumeration counts in one row each. Unknown counts include hosts without usable
 configuration results.
 
 The DC table reports anonymous enumeration as **Permitted** when share names or
-users are observed, including through Guest-mapped sessions. Otherwise it
-reports **Disabled**, meaning enumeration was not confirmed, not necessarily
-that access was denied. The host summary counts confirmed enumeration as
-**Enabled** and other assessed hosts as **Disabled**. An explicit share-access
+users are observed, including through Guest-mapped sessions. It reports
+**Disabled** for confirmed denial or completed empty results, and **Unknown**
+for incomplete results. The host summary uses the same distinction. An explicit share-access
 denial and a successful user check with no returned users do not create
 coverage gaps. Other incomplete checks remain recorded separately. User
 enumeration is attempted only on DCs. The DC table
 includes share and user count columns only when the corresponding objects are
-observed on at least one DC. This status describes enumeration results, not
-whether a null session was established.
+observed on at least one DC. This status describes enumeration results, not whether a null session was
+established. If SMB accepts empty credentials without identifying the session
+as null or Guest, ad-kit tries SMBv1 when available, and otherwise tests the
+accepted session without claiming a particular identity.
 The SMB signing and SMBv1 findings summarise the number of affected systems,
 including the number of Domain Controllers where applicable, rather than
 listing each host. Per-host probe evidence remains in the evidence

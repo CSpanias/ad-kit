@@ -14,6 +14,46 @@ from ad_kit.core import console as console_helpers
 @pytest.fixture(autouse=True)
 def isolate_reports(monkeypatch, tmp_path):
     monkeypatch.setattr(check, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(credentials, "save_session", lambda _session: None)
+
+
+def test_domain_admin_username_is_saved_and_reused_without_saving_password(monkeypatch, tmp_path):
+    from ad_kit.core import util
+
+    session_file = tmp_path / "session.json"
+    monkeypatch.setattr(util, "get_session_file", lambda: session_file)
+    util.save_session({"dc_ip": "dc", "standard_user": "user"})
+    monkeypatch.setattr(credentials, "save_session", util.save_session)
+    monkeypatch.setattr(credentials, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(credentials, "validate_credentials", lambda *_args: "valid")
+    prompts = []
+    values = iter(["admin", "secret", "another-secret"])
+    monkeypatch.setattr(
+        credentials.typer, "prompt", lambda label, **_kwargs: prompts.append(label) or next(values)
+    )
+    assert credentials.authenticate_domain_admin() == ("admin", "secret")
+    assert credentials.authenticate_domain_admin() == ("admin", "another-secret")
+    assert prompts == [
+        "Domain Administrator Username", "Domain Administrator Password",
+        "Domain Administrator Password",
+    ]
+    assert util.load_session()["domain_admin"] == "admin"
+    assert "secret" not in session_file.read_text()
+
+
+def test_domain_admin_retry_can_change_saved_username(monkeypatch):
+    session = {"dc_ip": "dc", "domain_admin": "old"}
+    saved = []
+    monkeypatch.setattr(credentials, "require_session", lambda: session.copy())
+    monkeypatch.setattr(credentials, "save_session", lambda value: saved.append(value.copy()))
+    monkeypatch.setattr(credentials, "progress", lambda *_args: nullcontext())
+    states = iter(["invalid", "valid"])
+    monkeypatch.setattr(credentials, "validate_credentials", lambda *_args: next(states))
+    responses = iter(["bad-password", "new", "good-password"])
+    monkeypatch.setattr(credentials.typer, "prompt", lambda *_args, **_kw: next(responses))
+    monkeypatch.setattr(credentials.typer, "confirm", lambda *_args, **_kw: True)
+    assert credentials.authenticate_domain_admin() == ("new", "good-password")
+    assert saved == [{"dc_ip": "dc", "domain_admin": "new"}]
 
 
 @pytest.mark.parametrize("admin", [False, True])

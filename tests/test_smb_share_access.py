@@ -262,7 +262,7 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     assert any("print$" in line and "WRITE (SUBDIR)" in line for line in table.splitlines())
     assert len(messages) == 1
     assert "Read-only IPC$ and print$ shares are omitted" in messages[0]
-    assert "evidence directory" in messages[0]
+    assert "evidence directory" not in messages[0]
     finding = next(finding for finding in results._findings if finding.id == "SMB-004")
     assert "identified multiple Server Message Block (SMB) shares" in finding.commentary
     assert "access control list (ACL)" in markdown.format_paragraphs(finding.commentary)

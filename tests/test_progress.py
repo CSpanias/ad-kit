@@ -85,6 +85,10 @@ def test_local_admin_uses_one_bulk_command_with_progress(monkeypatch, tmp_path):
     (tmp_path / "domain-computers.txt").write_text("host.example.test\n", encoding="utf-8")
     calls = []
     monkeypatch.setattr(local_admin, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(local_admin, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        local_admin, "filter_hosts_without_dns", lambda hosts, *_args: (hosts, [], [])
+    )
     monkeypatch.setattr(local_admin, "load_dc_hostnames", lambda: ["DC01.EXAMPLE.TEST"])
 
     def run(name, command, **kwargs):
@@ -96,7 +100,38 @@ def test_local_admin_uses_one_bulk_command_with_progress(monkeypatch, tmp_path):
     assert result["domain_controllers"] == ["DC01"]
     assert len(calls) == 1
     assert calls[0][0] == "local-admin-access"
+    assert calls[0][1][2] == str(tmp_path / "local-admin-targets.txt")
+    assert calls[0][1][-2:] == ["--dns-server", "dc"]
     assert calls[0][2] == {"nxc_progress": True}
+
+
+@pytest.mark.parametrize("targets", [["host.example.test", "uncertain.example.test"], []])
+def test_local_admin_filters_targets_and_records_dns_errors(monkeypatch, tmp_path, targets):
+    inventory = tmp_path / "domain-computers.txt"
+    inventory.write_text("host.example.test\nmissing.example.test\n", encoding="utf-8")
+    calls = []
+    incomplete = []
+    monkeypatch.setattr(local_admin, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(local_admin, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(local_admin, "load_dc_hostnames", lambda: [])
+    monkeypatch.setattr(
+        local_admin, "filter_hosts_without_dns",
+        lambda *_args: (targets, ["missing.example.test"], [("uncertain", "timeout")]),
+    )
+    monkeypatch.setattr(
+        local_admin, "record_incomplete", lambda *args, **_kw: incomplete.append(args)
+    )
+    monkeypatch.setattr(
+        local_admin, "run_check", lambda *args, **_kw: calls.append(args) or ""
+    )
+    result = local_admin.local_admin_check("192.0.2.1", "example.test", "user", "password")
+    assert result["no_dns_hosts"] == ["missing.example.test"]
+    assert incomplete == [("Local administrator DNS lookup", "uncertain", "timeout")]
+    assert len(calls) == bool(targets)
+    if targets:
+        assert (tmp_path / "local-admin-targets.txt").read_text().splitlines() == targets
+        assert calls[0][1][-2:] == ["--dns-server", "192.0.2.1"]
+    assert inventory.read_text(encoding="utf-8") == "host.example.test\nmissing.example.test\n"
 
 
 @pytest.mark.parametrize(

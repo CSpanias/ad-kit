@@ -77,6 +77,9 @@ def test_smb_summarises_multiple_partial_and_unknown_hosts(monkeypatch, tmp_path
         "dc_ip": "dc", "standard_user": "tester", "domain_computers_exported": True,
     })
     monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: ["A", "B", "C"])
+    monkeypatch.setattr(
+        unauthenticated, "filter_hosts_without_dns", lambda hosts, *_args: (hosts, [], [])
+    )
     monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: [])
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
     monkeypatch.setattr(unauthenticated, "progress", no_progress)

@@ -35,7 +35,8 @@ prompt for Domain Administrator credentials to retry cleanup; otherwise, check
 whether the record remains and remove it.
 
 When a finding is generated, the console shows the redacted commands and
-output, including attempted cleanup, without repeating state-changing commands.
+output under numbered creation, confirmation, and cleanup headings, without
+repeating state-changing commands.
 The console shows the decoded A values; the LDAP response is retained in the
 evidence directory.
 

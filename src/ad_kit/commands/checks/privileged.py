@@ -360,10 +360,7 @@ def run_adcs_checks(
 
     console.print(table)
 
-    print_info(
-        "Findings are currently generated for ESC1, ESC8 and ESC15. Other "
-        "identified ESC classifications are reported for visibility only."
-    )
+    print_info("Findings are currently generated for ESC1, ESC8 and ESC15.")
 
     record_findings(findings)
 

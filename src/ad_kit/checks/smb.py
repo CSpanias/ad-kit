@@ -14,11 +14,16 @@ from impacket.smbconnection import SessionError, SMBConnection
 
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence, get_evidence_dir
 from ad_kit.core.exceptions import CheckExecutionError
+from ad_kit.core.util import parallel_items, unique_hosts
 
 
 class ShareAccess(TypedDict):
     name: str
     permissions: tuple[str, ...]
+
+
+class NoHostAddressRecords(ValueError):
+    """The selected DNS server confirmed that a host has no A or AAAA records."""
 
 
 _ERRORS = (
@@ -66,8 +71,35 @@ def _resolve_host(host: str, dc_ip: str, domain: str) -> str:
             answers = resolver.resolve(name, record_type, search=False)
         except dns.resolver.NoAnswer:
             continue
+        except dns.resolver.NXDOMAIN as error:
+            raise NoHostAddressRecords(f"No DNS records for {name}.") from error
         return str(ipaddress.ip_address(answers[0].address))
-    raise ValueError(f"No A or AAAA records returned for {name}.")
+    raise NoHostAddressRecords(f"No A or AAAA records returned for {name}.")
+
+
+def filter_hosts_without_dns(
+    hosts: list[str], dc_ip: str, domain: str,
+) -> tuple[list[str], list[str], list[tuple[str, str]]]:
+    """Skip only hosts whose DNS lookup confirms no address records."""
+    targets = unique_hosts(hosts)
+
+    def check(host: str) -> tuple[str, str | None]:
+        try:
+            _resolve_host(host, dc_ip, domain)
+        except NoHostAddressRecords:
+            return "missing", None
+        except _ERRORS as error:
+            return "error", str(error)
+        return "present", None
+
+    checks = parallel_items(targets, "Checking host DNS records", check)
+    included = [host for host, (status, _) in zip(targets, checks) if status != "missing"]
+    missing = [host for host, (status, _) in zip(targets, checks) if status == "missing"]
+    errors = [
+        (host, error) for host, (status, error) in zip(targets, checks)
+        if status == "error" and error is not None
+    ]
+    return included, missing, errors
 
 
 def _signing_required(connection: SMBConnection) -> bool:
@@ -352,6 +384,7 @@ def smb_configuration_check(
     signing = smbv1 = unknown
     null_auth: bool | None = None
     guest_auth = False
+    empty_auth = False
     anonymous_shares: int | None = None
     anonymous_users: int | None = None
     shares_complete = False
@@ -359,6 +392,7 @@ def smb_configuration_check(
     configuration_incomplete: list[str] = []
     incomplete: list[str] = []
     connection = None
+    legacy = None
     try:
         address = _resolve_host(host, dc_ip, domain)
         connection = SMBConnection(host, address, timeout=10)
@@ -379,11 +413,6 @@ def smb_configuration_check(
         else:
             smbv1 = "[red]✗ Enabled[/red]"
             lines.append("SMBv1 negotiation: accepted")
-            try:
-                legacy.close()
-            except _ERRORS as error:
-                lines.append(f"SMBv1 connection close failed: {error}")
-                configuration_incomplete.append(f"SMBv1 connection close failed: {error}")
         try:
             connection.login("", "")
         except _ERRORS as error:
@@ -393,19 +422,37 @@ def smb_configuration_check(
             else:
                 lines.append(f"Empty-credential login inconclusive: {error}")
         else:
+            empty_auth = True
             null_auth, guest_auth = _null_or_guest(connection)
             lines.append(
                 "Empty-credential session: " + (
                     "Guest" if guest_auth else "null" if null_auth else "unverified"
                 )
             )
-            if null_auth or guest_auth:
-                entries, share_error, share_denied = _share_names(connection)
+            enumeration_connection = connection
+            if null_auth is None and not guest_auth and legacy is not None:
+                try:
+                    legacy.login("", "")
+                    legacy_null, legacy_guest = _null_or_guest(legacy)
+                except _ERRORS as error:
+                    lines.append(f"SMBv1 empty-credential login failed: {error}")
+                else:
+                    if legacy_null or legacy_guest:
+                        null_auth, guest_auth = legacy_null, legacy_guest
+                        enumeration_connection = legacy
+                        lines.append(
+                            f"SMBv1 empty-credential session: {'Guest' if guest_auth else 'null'}"
+                        )
+            if empty_auth:
+                entries, share_error, share_denied = _share_names(enumeration_connection)
                 anonymous_shares = len(entries) if entries or not share_error else None
                 shares_complete = not share_error
                 enumeration = [
                     f"Target: {host}",
-                    f"Session: {'Guest' if guest_auth else 'null'}",
+                    "Session: " + (
+                        "Guest" if guest_auth else "null" if null_auth
+                        else "empty credentials; identity unverified"
+                    ),
                     "Method: SRVS RPC share-name enumeration",
                     "Shares:",
                     *(f"  {entry[0]}" for entry in entries),
@@ -416,7 +463,7 @@ def smb_configuration_check(
                 elif share_denied:
                     enumeration.append("Result: share enumeration denied")
                 if enumerate_users:
-                    users, user_error, user_denied = _user_names(connection)
+                    users, user_error, user_denied = _user_names(enumeration_connection)
                     anonymous_users = len(users) if users or not user_error else None
                     users_complete = not user_error
                     enumeration.extend(["Method: SAMR RPC account enumeration", "Users:"])
@@ -432,6 +479,12 @@ def smb_configuration_check(
         _evidence(name, lines)
         raise CheckExecutionError(name, [], stderr=str(error)) from error
     finally:
+        if legacy is not None:
+            try:
+                legacy.close()
+            except _ERRORS as error:
+                lines.append(f"SMBv1 connection close failed: {error}")
+                configuration_incomplete.append(f"SMBv1 connection close failed: {error}")
         if connection is not None:
             try:
                 connection.close()
@@ -441,7 +494,7 @@ def smb_configuration_check(
     _evidence(name, lines)
     return {
         "host": host, "signing": signing, "smbv1": smbv1,
-        "null_auth": null_auth, "guest_auth": guest_auth,
+        "null_auth": null_auth, "guest_auth": guest_auth, "empty_auth": empty_auth,
         "anonymous_shares": anonymous_shares, "anonymous_shares_complete": shares_complete,
         "anonymous_users": anonymous_users, "anonymous_users_complete": users_complete,
         "configuration_incomplete": configuration_incomplete,

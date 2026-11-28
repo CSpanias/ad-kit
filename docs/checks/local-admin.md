@@ -18,10 +18,14 @@ ad-kit first builds a host list with NetExec:
 nxc ldap <dc_ip> -u <username> -p <password> --computers
 ```
 
+Computer accounts with confirmed missing A and AAAA records are skipped and
+counted in the console. Other DNS failures remain incomplete; they are not
+treated as proof that records are missing. The account inventory is unchanged.
+
 Then it attempts an SMB login with the Standard User against each host:
 
 ```bash
-nxc smb <hosts_file> -u <username> -p <password>
+nxc smb <hosts_file> -u <username> -p <password> --dns-server <dc_ip>
 ```
 
 For interactive multi-host scans, ad-kit displays NetExec's progress when

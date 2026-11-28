@@ -10,6 +10,7 @@ from ad_kit.checks.asreproast import (
 from ad_kit.checks.ldap import ldap_check
 from ad_kit.checks.smb import (
     ShareAccess,
+    filter_hosts_without_dns,
     smb_configuration_check,
     smb_share_access_check,
 )
@@ -54,7 +55,10 @@ def _show_anonymous_evidence(
         smb_sample: tuple[str, str] | None = None
         best_rank = 3
         for result in results:
-            if not (result["null_auth"] is True or result.get("guest_auth", False)):
+            if not (
+                result["null_auth"] is True or result.get("guest_auth", False)
+                or result.get("empty_auth", False)
+            ):
                 continue
             host = result["host"]
             if not isinstance(host, str):
@@ -285,6 +289,20 @@ def run_tombstone_checks(
 def _anonymous_enumeration_status(result: dict, *, enumerate_users: bool) -> str:
     if result["anonymous_shares"] or result["anonymous_users"]:
         return "Permitted"
+    if result["null_auth"] is False:
+        return "Disabled"
+    if (
+        result["anonymous_shares"] is None
+        or not result.get("anonymous_shares_complete", True)
+        or (
+            enumerate_users
+            and (
+                result["anonymous_users"] is None
+                or not result.get("anonymous_users_complete", True)
+            )
+        )
+    ):
+        return "Unknown"
     return "Disabled"
 
 
@@ -360,7 +378,17 @@ def run_smb_checks(
     unknown_hosts = []
     anonymous_failed_hosts = []
 
-    hosts = load_domain_computers()
+    hosts, no_dns_hosts, dns_errors = filter_hosts_without_dns(
+        load_domain_computers(), session_data["dc_ip"], session_data.get("domain", "")
+    )
+    for host, error in dns_errors:
+        record_incomplete("SMB DNS lookup", host, error, notify=False)
+    if no_dns_hosts:
+        count = len(no_dns_hosts)
+        print_info(
+            f"Skipped {count} {count_form(count, 'host', 'hosts')} "
+            "without A or AAAA DNS records."
+        )
     dcs = {dc.rstrip(".").casefold() for dc in load_dc_hostnames()}
     targets = unique_hosts(hosts)
     dc_targets = [host for host in targets if host.rstrip(".").casefold() in dcs]
@@ -422,10 +450,11 @@ def run_smb_checks(
                     "SMB configuration", host, f"Unknown: {', '.join(unknown)}",
                     notify=False,
                 )
-            if len(unknown) == 3:
-                continue
             is_dc = host.rstrip(".").casefold() in dcs
-            if (result["null_auth"] or result.get("guest_auth", False)) and (
+            if (
+                result["null_auth"] or result.get("guest_auth", False)
+                or result.get("empty_auth", False)
+            ) and (
                 result["anonymous_incomplete"]
                 or result["anonymous_shares"] is None
                 or (
@@ -468,6 +497,7 @@ def run_smb_checks(
             {
                 "Permitted": "[red]✗ Permitted[/red]",
                 "Disabled": "[green]✓ Disabled[/green]",
+                "Unknown": "[yellow]⚠ Unknown[/yellow]",
             }[status],
         ]
         if show_shares:
@@ -524,7 +554,7 @@ def run_smb_checks(
     disabled = statuses.count("Disabled")
     row = [
         "Anonymous Enumeration", str(permitted), str(disabled),
-        str(len(host_targets) - len(host_results)),
+        str(len(host_targets) - permitted - disabled),
     ]
     host_table.add_row(*row)
 
@@ -640,8 +670,7 @@ def run_smb_checks(
         if not displayed_shares and not share_failed_hosts:
             print_info("No reportable SMB shares found for the Standard User.")
         print_info(
-            "Read-only IPC$ and print$ shares are omitted; writable entries remain visible. "
-            "Full probe evidence is available in the evidence directory."
+            "Read-only IPC$ and print$ shares are omitted; writable entries remain visible."
         )
 
     if share_failed_hosts:
@@ -682,8 +711,18 @@ def run_smb_checks(
             enumerated_information = "user account information"
         count = len(anonymous_enumeration)
         guest_sessions = any(result.get("guest_auth", False) for result in anonymous_enumeration)
-        null_sessions = any(not result.get("guest_auth", False) for result in anonymous_enumeration)
-        if guest_sessions and null_sessions:
+        null_sessions = any(result.get("null_auth") is True for result in anonymous_enumeration)
+        unverified_sessions = any(
+            result.get("empty_auth", False)
+            and result.get("null_auth") is None
+            and not result.get("guest_auth", False)
+            for result in anonymous_enumeration
+        )
+        if unverified_sessions:
+            session_description = count_form(
+                count, "an SMB session", "SMB sessions"
+            ) + " established with empty credentials"
+        elif guest_sessions and null_sessions:
             session_description = "anonymous and Guest-mapped SMB sessions"
         elif guest_sessions:
             session_description = count_form(
@@ -720,7 +759,8 @@ def run_smb_checks(
             access = (
                 "SMB access mapped to Guest with empty credentials"
                 if result.get("guest_auth", False)
-                else "Unauthenticated SMB access"
+                else "Unauthenticated SMB access" if result.get("null_auth") is True
+                else "SMB access with empty credentials (session identity unverified)"
             )
 
             if share_count:
@@ -731,7 +771,8 @@ def run_smb_checks(
 
             if user_count:
                 account_access = (
-                    access if result.get("guest_auth", False)
+                    access if result.get("guest_auth", False) or result.get("empty_auth", False)
+                    and result.get("null_auth") is None
                     else "Unauthenticated account enumeration"
                 )
                 finding.evidence.append(

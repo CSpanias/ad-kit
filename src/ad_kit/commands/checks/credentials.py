@@ -2,7 +2,7 @@ import typer
 
 from ad_kit.core.checks import validate_credentials
 from ad_kit.core.console import console, print_error, print_success
-from ad_kit.core.util import progress, require_session
+from ad_kit.core.util import progress, require_session, save_session
 
 
 def authenticate_standard_user(*, trailing_blank: bool = True) -> str:
@@ -84,10 +84,14 @@ def authenticate_domain_admin() -> tuple[str, str]:
     """
 
     session_data = require_session()
+    da_user = session_data.get("domain_admin", "")
+    if da_user:
+        console.print(f"Domain Administrator Username: {da_user}", markup=False)
+    else:
+        da_user = typer.prompt("Domain Administrator Username")
 
     while True:
 
-        da_user = typer.prompt("Domain Administrator Username")
         da_pass = typer.prompt("Domain Administrator Password", hide_input=True)
 
         console.print()
@@ -102,6 +106,9 @@ def authenticate_domain_admin() -> tuple[str, str]:
 
         if status == "valid":
 
+            if session_data.get("domain_admin") != da_user:
+                session_data["domain_admin"] = da_user
+                save_session(session_data)
             print_success("Authentication succeeded.")
             console.print()
 
@@ -124,3 +131,4 @@ def authenticate_domain_admin() -> tuple[str, str]:
         console.print()
         if not retry:
             raise RuntimeError("Authentication cancelled.")
+        da_user = typer.prompt("Domain Administrator Username", default=da_user)

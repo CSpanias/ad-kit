@@ -27,6 +27,8 @@ This bootstraps the assessment by:
 - Dumping NTDS using secretsdump
 
 Session metadata is saved to `ad-kit/session.json` for use by subsequent checks.
+After successful Domain Administrator validation, the username is saved and
+reused for later prompts. Passwords are not saved.
 
 ## Stage 3: Security Assessment Checks
 

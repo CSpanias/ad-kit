@@ -71,16 +71,13 @@ def test_smb_empty_credentials_use_actual_session_flags(
     assert result["smbv1"] == "[yellow]⚠ Unknown[/yellow]"
     assert (result["null_auth"], result["guest_auth"]) == (expected_null, expected_guest)
     assert connection.closed
-    if expected_null or expected_guest:
-        assert result["anonymous_shares"] == 1
-        assert not result["anonymous_shares_complete"]
-        assert result["anonymous_users"] == 1 and result["anonymous_users_complete"]
-        assert result["anonymous_incomplete"] == ["partial share listing"]
-        assert seen == ["users"]
-        evidence = (tmp_path / "smb-anonymous-enumeration-dc.txt").read_text()
-        assert "public" in evidence and "alice" in evidence and "partial" in evidence
-    else:
-        assert result["anonymous_shares"] is None and seen == []
+    assert result["anonymous_shares"] == 1
+    assert not result["anonymous_shares_complete"]
+    assert result["anonymous_users"] == 1 and result["anonymous_users_complete"]
+    assert result["anonymous_incomplete"] == ["partial share listing"]
+    assert seen == ["users"]
+    evidence = (tmp_path / "smb-anonymous-enumeration-dc.txt").read_text()
+    assert "public" in evidence and "alice" in evidence and "partial" in evidence
 
 
 def test_smb_users_are_paged_and_partial_results_are_preserved(monkeypatch):
@@ -197,6 +194,84 @@ def test_smb_resolves_short_names_against_selected_dc(monkeypatch):
     monkeypatch.setattr(smb.dns.resolver, "Resolver", Resolver)
     assert smb._resolve_host("srv01", "192.0.2.1", "example.test") == "2001:db8::1"
     assert queries == [("srv01.example.test", "A"), ("srv01.example.test", "AAAA")]
+
+
+def test_host_dns_filter_only_excludes_confirmed_missing_records(monkeypatch):
+    class Resolver:
+        def __init__(self, *, configure):
+            assert not configure
+
+        def resolve(self, name, kind, *, search):
+            assert self.nameservers == ["192.0.2.1"]
+            if name.startswith("missing."):
+                raise smb.dns.resolver.NXDOMAIN()
+            if name.startswith("empty."):
+                raise smb.dns.resolver.NoAnswer()
+            if name.startswith("timeout."):
+                raise smb.dns.exception.Timeout()
+            return [type("Answer", (), {"address": "192.0.2.10"})()]
+
+    monkeypatch.setattr(smb.dns.resolver, "Resolver", Resolver)
+    included, missing, errors = smb.filter_hosts_without_dns(
+        ["present", "PRESENT.", "missing", "empty", "timeout", "192.0.2.22"],
+        "192.0.2.1", "example.test",
+    )
+    assert included == ["present", "timeout", "192.0.2.22"]
+    assert missing == ["missing", "empty"]
+    assert [host for host, _ in errors] == ["timeout"]
+
+
+@pytest.mark.parametrize("legacy_login_succeeds", [True, False])
+def test_smb_unverified_session_uses_legacy_when_available(
+    monkeypatch, tmp_path, legacy_login_succeeds
+):
+    class Server:
+        _Session = {"SessionFlags": 0}
+        _Connection = {"ServerSecurityMode": 1}
+
+    class Connection:
+        def __init__(self, legacy):
+            self.legacy = legacy
+            self.closed = False
+
+        def getDialect(self):
+            return smb.smb.SMB_DIALECT if self.legacy else smb.smb3structs.SMB2_DIALECT_311
+
+        def getSMBServer(self):
+            return Server()
+
+        def isGuestSession(self):
+            return False
+
+        def isSigningRequired(self):
+            return False
+
+        def login(self, *_args):
+            if self.legacy and not legacy_login_succeeds:
+                raise OSError("legacy login failed")
+
+        def close(self):
+            self.closed = True
+
+    modern, legacy = Connection(False), Connection(True)
+    seen = []
+    monkeypatch.setattr(smb, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(smb, "_resolve_host", lambda *_args: "192.0.2.2")
+    monkeypatch.setattr(
+        smb, "SMBConnection",
+        lambda *_args, **kwargs: legacy if "preferredDialect" in kwargs else modern,
+    )
+    monkeypatch.setattr(
+        smb, "_share_names",
+        lambda connection: (seen.append(connection) or [("public", 0)], None, False),
+    )
+    result = smb.smb_configuration_check("host", "192.0.2.1")
+    assert seen == [legacy if legacy_login_succeeds else modern]
+    assert result["null_auth"] is (True if legacy_login_succeeds else None)
+    assert result["anonymous_shares"] == 1
+    assert modern.closed and legacy.closed
+    evidence = (tmp_path / "smb-anonymous-enumeration-host.txt").read_text()
+    assert ("Session: null" if legacy_login_succeeds else "identity unverified") in evidence
 
 
 def test_smb_anonymous_evidence_limits_lists_without_invented_commands(monkeypatch):
@@ -355,7 +430,15 @@ def test_smb_host_summary_counts_verified_and_incomplete_results(monkeypatch, tm
     })
     monkeypatch.setattr(
         unauthenticated, "load_domain_computers",
-        lambda: ["A", "B", "C", "D", "E", "F", "G", "H", "a."],
+        lambda: ["A", "B", "C", "D", "E", "F", "G", "H", "a.", "missing"],
+    )
+    notices = []
+    monkeypatch.setattr(unauthenticated, "print_info", notices.append)
+    monkeypatch.setattr(
+        unauthenticated, "filter_hosts_without_dns",
+        lambda hosts, *_args: (
+            [host for host in hosts if host != "missing"], ["missing"], [("G", "timeout")]
+        ),
     )
     monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: [])
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
@@ -387,7 +470,7 @@ def test_smb_host_summary_counts_verified_and_incomplete_results(monkeypatch, tm
     for label, enabled, disabled, unknown in [
         ("SMB Signing", 5, 1, 2),
         ("SMBv1", 1, 6, 1),
-        ("Anonymous Enumeration", 2, 5, 1),
+        ("Anonymous Enumeration", 2, 2, 4),
     ]:
         assert re.search(
             rf"{re.escape(label)}\s+│\s+{enabled}\s+│\s+{disabled}\s+│\s+{unknown}\s+│",
@@ -395,6 +478,8 @@ def test_smb_host_summary_counts_verified_and_incomplete_results(monkeypatch, tm
         )
     assert any("SMB configuration - F" in entry for entry in results._incomplete)
     assert any("SMB anonymous enumeration - C" in entry for entry in results._incomplete)
+    assert any("SMB DNS lookup - G: timeout" in entry for entry in results._incomplete)
+    assert any("Skipped 1 host without A or AAAA DNS records" in note for note in notices)
     finding = next(finding for finding in results._findings if finding.id == "SMB-003")
     assert sorted(finding.affected_assets) == ["A", "D"]
     results.reset()
@@ -512,13 +597,13 @@ def test_smbv1_finding_summarises_affected_systems(
 
 
 @pytest.mark.parametrize(("shares", "users", "complete", "guest", "expected"), [
-    (None, None, False, False, "Disabled"),
-    (0, None, False, False, "Disabled"),
+    (None, None, False, False, "Unknown"),
+    (0, None, False, False, "Unknown"),
     (None, 1, False, False, "Permitted"),
-    (None, 0, False, False, "Disabled"),
+    (None, 0, False, False, "Unknown"),
     (0, 0, True, False, "Disabled"),
     (1, None, False, True, "Permitted"),
-    (None, None, False, True, "Disabled"),
+    (None, None, False, True, "Unknown"),
 ])
 def test_anonymous_enumeration_distinguishes_complete_partial_and_guest(
     shares, users, complete, guest, expected

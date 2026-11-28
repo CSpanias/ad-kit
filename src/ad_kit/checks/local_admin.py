@@ -2,8 +2,10 @@
 Local Administrator access assessment checks.
 """
 
-from ad_kit.core.checks import load_dc_hostnames, run_check
+from ad_kit.checks.smb import filter_hosts_without_dns
+from ad_kit.core.checks import get_evidence_dir, load_dc_hostnames, run_check
 from ad_kit.core.util import get_artefacts_dir
+from ad_kit.reporting.results import record_incomplete
 
 
 def local_admin_check(
@@ -73,16 +75,28 @@ def local_admin_check(
             encoding="utf-8",
         )
 
+    hosts = [line.strip() for line in hosts_file.read_text(encoding="utf-8").splitlines()
+             if line.strip()]
+    targets, no_dns_hosts, dns_errors = filter_hosts_without_dns(hosts, dc_ip, domain)
+    for host, error in dns_errors:
+        record_incomplete("Local administrator DNS lookup", host, error, notify=False)
+    if not targets:
+        return {"hosts": [], "domain_controllers": [], "no_dns_hosts": no_dns_hosts}
+
+    targets_file = get_evidence_dir() / "local-admin-targets.txt"
+    targets_file.write_text("\n".join(targets) + "\n", encoding="utf-8")
     output = run_check(
         "local-admin-access",
         [
             "nxc",
             "smb",
-            str(hosts_file),
+            str(targets_file),
             "-u",
             username,
             "-p",
             password,
+            "--dns-server",
+            dc_ip,
         ],
         nxc_progress=True,
     )
@@ -116,4 +130,5 @@ def local_admin_check(
     return {
         "hosts": sorted(workstation_access),
         "domain_controllers": sorted(dc_access),
+        "no_dns_hosts": no_dns_hosts,
     }
