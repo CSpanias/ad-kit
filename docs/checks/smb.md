@@ -38,6 +38,10 @@ host. The console groups shares by host and reported permissions, omitting
 read-only `IPC$` and `print$` entries. Writable entries for these shares remain
 visible. Probe evidence remains in the evidence directory, and the
 omission does not affect findings.
+Confirmed configuration findings and write-related share permissions are
+highlighted beside their respective tables when space allows, or above them in
+narrower terminals. Read-only shares and unknown results do not trigger a
+finding banner.
 
 ## What it checks
 

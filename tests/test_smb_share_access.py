@@ -1,4 +1,5 @@
 import io
+import re
 import threading
 from contextlib import nullcontext
 
@@ -266,7 +267,8 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     assert len(messages) == 1
     assert "Read-only IPC$ and print$ shares are omitted" in messages[0]
     assert "evidence directory" not in messages[0]
-    assert "┘\n[*] Read-only IPC$ and print$" in table
+    assert "Write-related SMB share permissions" in table
+    assert re.search(r"┘ *\n\[\*\] Read-only IPC\$ and print\$", table)
     finding = next(finding for finding in results._findings if finding.id == "SMB-004")
     assert "identified multiple Server Message Block (SMB) shares" in finding.commentary
     assert "access control list (ACL)" in markdown.format_paragraphs(finding.commentary)
@@ -312,6 +314,8 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
 ])
 def test_share_finding_single_share_or_none(monkeypatch, tmp_path, permissions, expected):
     results.reset()
+    output = io.StringIO()
+    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
     monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(unauthenticated, "require_session", lambda: {
         "dc_ip": "dc", "standard_user": "user", "domain_computers_exported": True,
@@ -330,6 +334,7 @@ def test_share_finding_single_share_or_none(monkeypatch, tmp_path, permissions, 
     unauthenticated.run_smb_checks("secret")
     finding = next((f for f in results._findings if f.id == "SMB-004"), None)
     assert (finding is not None) is expected
+    assert ("Write-related SMB share permissions" in output.getvalue()) is expected
     if finding:
         assert "identified one Server Message Block (SMB) share" in finding.commentary
         assert "Where effective file-write access is available" in finding.commentary

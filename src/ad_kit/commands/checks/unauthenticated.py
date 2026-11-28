@@ -1,5 +1,6 @@
 from collections.abc import Mapping, Sequence
 
+from rich.measure import Measurement
 from rich.padding import Padding
 from rich.table import Table
 from rich.text import Text
@@ -49,11 +50,44 @@ from ad_kit.reporting.results import record_findings, record_incomplete
 from .credentials import authenticate_standard_user
 
 
+def _evidence_banner(message: str) -> Padding:
+    return Padding(Text(message, style="#f30d23"), (1, 1), style="on #ffffcc", expand=False)
+
+
 def _print_evidence_banner(message: str) -> None:
-    console.print(
-        Padding(Text(message, style="#f30d23"), (1, 1), style="on #ffffcc", expand=False)
-    )
+    console.print(_evidence_banner(message))
     console.print()
+
+
+def _print_table_with_banner(table: Table, messages: list[str]) -> None:
+    if not messages:
+        console.print(table)
+        return
+
+    banner = _evidence_banner("\n".join(messages))
+    table_width = Measurement.get(console, console.options, table).maximum
+    banner_width = Measurement.get(console, console.options, banner).maximum
+    if table_width + 2 + banner_width <= console.width:
+        layout = Table.grid()
+        layout.add_column()
+        layout.add_column()
+        layout.add_row(table, Padding(banner, (0, 0, 0, 2)))
+        console.print(layout)
+    else:
+        console.print(banner)
+        console.print()
+        console.print(table)
+
+
+def _smb_configuration_messages(results: list[dict]) -> list[str]:
+    messages = []
+    if any(result["signing"] == "[red]✗ Disabled[/red]" for result in results):
+        messages.append("SMB signing not required")
+    if any(result["smbv1"] == "[red]✗ Enabled[/red]" for result in results):
+        messages.append("SMBv1 enabled")
+    if any(result["anonymous_shares"] or result["anonymous_users"] for result in results):
+        messages.append("Empty-credential enumeration permitted")
+    return messages
 
 
 def _show_anonymous_evidence(
@@ -106,15 +140,12 @@ def _show_anonymous_evidence(
             return False
         excerpt, kinds = smb_sample
         if kinds == {"shares", "users"}:
-            title = "SMB Share and User Enumeration - Empty Credentials"
             banner = "Share names and user accounts returned with empty credentials"
         elif "users" in kinds:
-            title = "SMB User Enumeration - Empty Credentials"
             banner = "User accounts returned with empty credentials"
         else:
-            title = "SMB Share Enumeration - Empty Credentials"
             banner = "Share names returned with empty credentials"
-        console.print(f"\n[{title}]\n", style="bold cyan", markup=False)
+        console.print()
         _print_evidence_banner(banner)
         console.print(excerpt, markup=False, highlight=False)
         return True
@@ -189,7 +220,14 @@ def run_ldap_checks() -> None:
             result["anonymous_bind"],
         )
 
-    console.print(table)
+    messages = []
+    if any(result["signing"] == "[red]✗ Not Required[/red]" for result in ldap_results):
+        messages.append("LDAP signing not required")
+    if any(result["channel_binding"] == "[red]✗ Not Enforced[/red]" for result in ldap_results):
+        messages.append("LDAP channel binding not enforced")
+    if any(result["anonymous_bind"] == "[red]✗ Permitted[/red]" for result in ldap_results):
+        messages.append("Anonymous LDAP user enumeration permitted")
+    _print_table_with_banner(table, messages)
     _show_anonymous_evidence(evidence, ldap_results, "ldap")
 
     record_findings(ldap_findings)
@@ -539,7 +577,7 @@ def run_smb_checks(
             ))
         dc_table.add_row(*row)
 
-    console.print(dc_table)
+    _print_table_with_banner(dc_table, _smb_configuration_messages(dc_results))
     dc_evidence_shown = _show_anonymous_evidence(
         dc_evidence,
         [
@@ -584,7 +622,7 @@ def run_smb_checks(
     ]
     host_table.add_row(*row)
 
-    console.print(host_table)
+    _print_table_with_banner(host_table, _smb_configuration_messages(host_results))
     if unknown_hosts:
         count = len({host.casefold() for host in unknown_hosts})
         print_warning(
@@ -669,6 +707,12 @@ def run_smb_checks(
     share_table.add_column("Shares", style="yellow")
     share_table.add_column("Permissions", style="yellow")
 
+    writable_shares = [
+        (result["host"], share)
+        for result in share_access_results
+        for share in result["shares"]
+        if any(permission.startswith("WRITE") for permission in share["permissions"])
+    ]
     displayed_shares = False
     for result in share_access_results:
         grouped: dict[tuple[str, ...], list[str]] = {}
@@ -688,7 +732,9 @@ def run_smb_checks(
                 ", ".join(permissions),
             )
 
-    console.print(share_table)
+    _print_table_with_banner(
+        share_table, ["Write-related SMB share permissions"] if writable_shares else []
+    )
     if share_checks_run:
         if not displayed_shares and not share_failed_hosts:
             print_info("No reportable SMB shares found for the Standard User.")
@@ -809,12 +855,6 @@ def run_smb_checks(
         finding.affected_assets = sorted(set(finding.affected_assets))
         findings.append(finding)
 
-    writable_shares = [
-        (result["host"], share)
-        for result in share_access_results
-        for share in result["shares"]
-        if any(permission.startswith("WRITE") for permission in share["permissions"])
-    ]
     if writable_shares:
 
         finding = load_finding("smb", "SMB-004")

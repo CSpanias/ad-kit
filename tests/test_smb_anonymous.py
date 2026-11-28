@@ -5,6 +5,7 @@ from contextlib import nullcontext
 
 import pytest
 from rich.console import Console
+from rich.table import Table
 
 from ad_kit.checks import smb
 from ad_kit.commands.checks import unauthenticated
@@ -292,7 +293,7 @@ def test_smb_anonymous_evidence_limits_lists_without_invented_commands(monkeypat
         [record], [{"host": "DC", "null_auth": True}], "smb"
     )
     text = output.getvalue()
-    assert "[SMB Share and User Enumeration - Empty Credentials]" in text
+    assert "[SMB Share and User Enumeration - Empty Credentials]" not in text
     assert "Share names and user accounts returned with empty credentials" in text
     assert "\n\nTarget: DC" in text
     assert "public" in text and "user09" in text and "user10" not in text
@@ -300,13 +301,12 @@ def test_smb_anonymous_evidence_limits_lists_without_invented_commands(monkeypat
     assert "partial enumeration" in text and "$ nxc" not in text
 
 
-@pytest.mark.parametrize(("shares", "users", "title", "banner"), [
-    ("  public\n", "", "SMB Share Enumeration", "Share names"),
-    ("", "  alice\n", "SMB User Enumeration", "User accounts"),
-    ("  public\n", "  alice\n", "SMB Share and User Enumeration",
-     "Share names and user accounts"),
+@pytest.mark.parametrize(("shares", "users", "banner"), [
+    ("  public\n", "", "Share names"),
+    ("", "  alice\n", "User accounts"),
+    ("  public\n", "  alice\n", "Share names and user accounts"),
 ])
-def test_smb_evidence_banner_matches_observed_names(monkeypatch, shares, users, title, banner):
+def test_smb_evidence_banner_matches_observed_names(monkeypatch, shares, users, banner):
     output = io.StringIO()
     monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
     record = unauthenticated.CheckEvidence(
@@ -318,7 +318,7 @@ def test_smb_evidence_banner_matches_observed_names(monkeypatch, shares, users, 
         [record], [{"host": "DC", "null_auth": None, "empty_auth": True}], "smb"
     )
     text = output.getvalue()
-    assert f"[{title} - Empty Credentials]" in text
+    assert "Enumeration - Empty Credentials]" not in text
     assert f"{banner} returned with empty credentials" in text
     assert "identity unverified" in text
 
@@ -359,6 +359,58 @@ def test_evidence_banner_wraps_and_keeps_padding_in_narrow_terminal(monkeypatch)
         "Share names and user accounts returned"
     )
     assert len({len(line) for line in lines[:-1]}) == 1
+
+
+@pytest.mark.parametrize(("width", "side_by_side"), [(80, True), (30, False)])
+def test_finding_banner_moves_above_table_when_space_is_limited(monkeypatch, width, side_by_side):
+    output = io.StringIO()
+    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=width))
+    table = Table()
+    table.add_column("Host")
+    table.add_row("server")
+
+    unauthenticated._print_table_with_banner(table, ["SMB signing not required"])
+
+    lines = output.getvalue().splitlines()
+    banner_line = next(i for i, line in enumerate(lines) if "SMB signing not required" in line)
+    table_line = next(i for i, line in enumerate(lines) if "Host" in line)
+    if side_by_side:
+        assert banner_line == table_line
+    else:
+        assert banner_line < table_line
+    assert all(len(line) <= width for line in lines)
+
+
+@pytest.mark.parametrize(("signing", "binding", "anonymous", "expected"), [
+    ("[green]✓ Required[/green]", "[green]✓ Enforced[/green]", "[green]✓ Disabled[/green]", []),
+    ("[yellow]⚠ Unknown[/yellow]", "[yellow]⚠ Unknown[/yellow]",
+     "[yellow]⚠ Unknown[/yellow]", []),
+    ("[red]✗ Not Required[/red]", "[green]✓ Enforced[/green]", "[green]✓ Disabled[/green]",
+     ["LDAP signing not required"]),
+    ("[red]✗ Not Required[/red]", "[red]✗ Not Enforced[/red]", "[red]✗ Permitted[/red]",
+     ["LDAP signing not required", "LDAP channel binding not enforced",
+      "Anonymous LDAP user enumeration permitted"]),
+])
+def test_ldap_table_banner_only_describes_confirmed_results(
+    monkeypatch, signing, binding, anonymous, expected
+):
+    output = io.StringIO()
+    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
+    monkeypatch.setattr(unauthenticated, "print_section", lambda title: print(title, file=output))
+    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(unauthenticated, "record_findings", lambda _findings: None)
+    monkeypatch.setattr(unauthenticated, "ldap_check", lambda: ([{
+        "dc_hostname": "DC", "signing": signing, "channel_binding": binding,
+        "anonymous_bind": anonymous, "anonymous_users": 1,
+    }], []))
+
+    unauthenticated.run_ldap_checks()
+    text = output.getvalue()
+    for message in (
+        "LDAP signing not required", "LDAP channel binding not enforced",
+        "Anonymous LDAP user enumeration permitted",
+    ):
+        assert (message in text) == (message in expected)
 
 
 def test_smb_orchestration_scopes_users_and_runs_hosts_in_parallel(monkeypatch, tmp_path):
@@ -403,7 +455,15 @@ def test_smb_orchestration_scopes_users_and_runs_hosts_in_parallel(monkeypatch, 
         ("HOST1", "192.0.2.1", False, "example.test"),
         ("HOST2", "192.0.2.1", False, "example.test"),
     ]
-    assert "[SMB Share and User Enumeration - Empty Credentials]" in output.getvalue()
+    assert "Share names and user accounts returned with empty credentials" in output.getvalue()
+    dc_section = output.getvalue().split("SMB Checks - Domain Controllers", 1)[1].split(
+        "SMB Checks - Hosts", 1
+    )[0]
+    host_section = output.getvalue().split("SMB Checks - Hosts", 1)[1].split(
+        "SMB Checks - Share Access", 1
+    )[0]
+    assert "Empty-credential enumeration permitted" in dc_section
+    assert "Empty-credential enumeration permitted" not in host_section
     assert "Target: DC" in output.getvalue() and "alice" in output.getvalue()
     assert any(finding.id == "SMB-003" for finding in results._findings)
     results.reset()
@@ -542,6 +602,10 @@ def test_smb_host_summary_counts_verified_and_incomplete_results(monkeypatch, tm
     summary = output.getvalue().split("SMB Checks - Hosts", 1)[1].split(
         "SMB Checks - Share Access", 1
     )[0]
+    for message in (
+        "SMB signing not required", "SMBv1 enabled", "Empty-credential enumeration permitted",
+    ):
+        assert message in summary
     for label, enabled, disabled, unknown in [
         ("SMB Signing", 5, 1, 2),
         ("SMBv1", 1, 6, 1),

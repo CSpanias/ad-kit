@@ -33,6 +33,9 @@ Channel-binding results are inferred from server responses; unusual server
 behavior can make a result inconclusive.
 Controllers are checked concurrently, with four workers by default; use
 `--workers` to choose between one and 16.
+Confirmed findings are highlighted beside the results table when space allows,
+or above it in narrower terminals. Unknown results do not trigger a finding
+banner.
 The console shows one current-run confirmed anonymous user search with a
 highlighted observation banner, including the target, bind method, search
 filter, and up to ten user entries. Names are unquoted, with control characters
