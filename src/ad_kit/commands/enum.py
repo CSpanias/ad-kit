@@ -10,6 +10,7 @@ from pathlib import Path
 import typer
 from rich.table import Table
 
+from ad_kit.checks.ldap import authenticated_ldap_search, ldap_attributes
 from ad_kit.commands.rusthound import run_rusthound
 from ad_kit.core.console import (
     console,
@@ -310,12 +311,13 @@ def export_domain_users(
     username: str,
     password: str,
     excluded_users: set[str],
+    domain: str,
 ) -> tuple[int, int]:
     """
     Export and filter domain user accounts.
 
-    Domain users are exported from Active Directory using
-    NetExec and written to 'domain-users.txt'. Testing
+    Domain users are exported from Active Directory and written to
+    'domain-users.txt'. Testing
     accounts specified in 'excluded_users' are removed
     from the exported dataset and the resulting list is
     written to 'domain-users-filtered.txt'.
@@ -338,37 +340,33 @@ def export_domain_users(
 
     artefacts_dir = get_artefacts_dir()
     with tempfile.TemporaryDirectory(dir=artefacts_dir, prefix=".users-") as directory:
+        entries, _ = authenticated_ldap_search(
+            "enum-domain-users", dc_ip, domain, username, password,
+            "(sAMAccountType=805306368)", ["sAMAccountName"],
+        )
+        if not entries:
+            raise RuntimeError("LDAP returned no domain users; the export cannot be verified.")
+        users = []
+        seen = set()
+        for entry in entries:
+            attributes = ldap_attributes(entry)
+            names = attributes.get("samaccountname", [])
+            if len(names) != 1:
+                raise RuntimeError("LDAP returned a user without a unique account name.")
+            name = names[0].decode("utf-8").strip()
+            if not name or "\n" in name or "\r" in name or name.casefold() in seen:
+                raise RuntimeError("LDAP returned an invalid or duplicate user account name.")
+            seen.add(name.casefold())
+            users.append(name)
         staged_users = Path(directory) / "domain-users.txt"
         staged_filtered = Path(directory) / "domain-users-filtered.txt"
-        result = subprocess.run(
-            [
-                "nxc", "ldap", dc_ip,
-                "-u", username,
-                "-p", password,
-                "--users-export", staged_users,
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-
-        if result.returncode != 0:
-            detail = result.stderr.replace(password, "[REDACTED]").strip() if password else result.stderr.strip()
-            raise RuntimeError(
-                f"Failed to export domain users (exit code {result.returncode})"
-                + (f": {detail}" if detail else ".")
-            )
-        if not staged_users.is_file():
-            raise RuntimeError("Failed to export domain users: NetExec produced no export file.")
-
-        users = [
-            line.strip()
-            for line in staged_users.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
+        staged_users.write_text("\n".join(users) + ("\n" if users else ""), encoding="utf-8")
         user_count = len(users)
-        filtered_users = [user for user in users if user.lower() not in excluded_users]
-        staged_filtered.write_text("\n".join(filtered_users) + "\n", encoding="utf-8")
+        excluded = {user.casefold() for user in excluded_users}
+        filtered_users = [user for user in users if user.casefold() not in excluded]
+        staged_filtered.write_text(
+            "\n".join(filtered_users) + ("\n" if filtered_users else ""), encoding="utf-8"
+        )
         staged_users.replace(artefacts_dir / "domain-users.txt")
         staged_filtered.replace(artefacts_dir / "domain-users-filtered.txt")
 
@@ -465,40 +463,25 @@ def export_domain_computers(
         RuntimeError: If the export fails.
     """
 
-    result = subprocess.run(
-        ["nxc", "ldap", dc_ip,
-            "-u", username,
-            "-p", password,
-            "--computers",
-        ],
-        capture_output=True,
-        text=True,
+    entries, _ = authenticated_ldap_search(
+        "enum-domain-computers", dc_ip, domain, username, password,
+        "(sAMAccountType=805306369)", ["sAMAccountName"],
     )
-
-    if result.returncode != 0:
-        detail = result.stderr.replace(password, "[REDACTED]").strip() if password else result.stderr.strip()
-        raise RuntimeError(
-            f"Failed to export domain computers (exit code {result.returncode})"
-            + (f": {detail}" if detail else ".")
-        )
-
     computers = []
-
-    computer_regex = re.compile(r"\b([A-Za-z0-9\-]+)\$")
-
-    for line in result.stdout.splitlines():
-
-        for match in computer_regex.findall(line):
-
-            computers.append(f"{match.upper()}.{domain.upper()}")
+    for entry in entries:
+        attributes = ldap_attributes(entry)
+        names = attributes.get("samaccountname", [])
+        if len(names) != 1:
+            raise RuntimeError("LDAP returned a computer without a unique account name.")
+        name = names[0].decode("utf-8").strip()
+        if not name or "\n" in name or "\r" in name:
+            raise RuntimeError("LDAP returned an invalid computer account name.")
+        match = re.fullmatch(r"[A-Za-z0-9\-]+\$", name)
+        if not match:
+            raise RuntimeError("LDAP returned a computer name that cannot be exported as a host.")
+        computers.append(f"{name[:-1].upper()}.{domain.upper()}")
 
     computers = sorted(set(computers))
-    if not computers and not re.search(
-        r"Total records returned:\s*0\b", result.stdout, re.IGNORECASE
-    ):
-        raise RuntimeError(
-            "Failed to export domain computers: NetExec did not confirm an empty result."
-        )
 
     artefacts_dir = get_artefacts_dir()
     with tempfile.TemporaryDirectory(dir=artefacts_dir, prefix=".computers-") as directory:
@@ -845,6 +828,7 @@ def run_enumeration() -> bool:
                 ldap_user,
                 ldap_pass,
                 excluded_users,
+                domain,
             )
 
         session_data["domain_users_exported"] = True

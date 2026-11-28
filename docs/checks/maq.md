@@ -10,14 +10,14 @@ ad-kit check maq
 !!! info "Prerequisite"
     Requires a valid Standard User account (authenticated).
 
-## Commands run
+## Probes and commands
 
-ad-kit runs NetExec's
-[maq](https://www.netexec.wiki/ldap-protocol/machine-account-quota) module:
-
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> -M maq
-```
+AD-KIT reads the quota and linked policy scopes using authenticated Impacket
+LDAP, then checks linked SYSVOL security templates over SMB for an
+`Authenticated Users` machine-account privilege assignment. This is not an
+effective-policy calculation; the table's Linked Policy Assignment is not proof
+that the assignment applies to a particular domain controller. Unreadable
+policy data is reported as incomplete.
 
 If the Machine Account Quota is greater than zero, ad-kit attempts to create a
 test machine account using NetExec's `add-computer` module:
@@ -44,7 +44,7 @@ nxc ldap <dc_ip> -u <username> -p <password> -M add-computer -o NAME=<name> PASS
 ad-kit:
 
 1. Reads the [`ms-DS-MachineAccountQuota`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/default-workstation-numbers-join-domain)
-   value and the group permitted to join machines.
+   value and checks for an `Authenticated Users` assignment in linked policies.
 2. If the quota is greater than zero, attempts to create a test machine account.
 3. Authenticates as the machine account, then deletes it and records the
    cleanup method.
@@ -57,8 +57,8 @@ If the Standard User cannot remove the test account, ad-kit asks whether to
 retry with Domain Administrator credentials. Declining continues the assessment
 and reports that manual cleanup is required.
 
-When a finding is generated, the console shows the redacted commands and output
-from the current check, including attempted cleanup, without repeating any
+When a finding is generated, the console shows the current probe evidence and
+redacted command output, including attempted cleanup, without repeating any
 state-changing commands. Evidence files are retained regardless.
 
 ## How it works
@@ -82,7 +82,8 @@ represents a deviation from least privilege when left at its default.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check.
+- [Impacket](https://github.com/fortra/impacket): LDAP and SYSVOL policy reads.
+- [NetExec](https://github.com/Pennyw0rth/NetExec): machine creation, authentication and cleanup.
 
 ## References
 

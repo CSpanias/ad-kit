@@ -176,7 +176,7 @@ DELEG-004:
   title: Resource-Based Constrained Delegation Configured
   commentary: |
     A review of Active Directory (AD) identified resource-based constrained
-    delegation (RBCD) relationships reported by NetExec. RBCD allows a resource
+    delegation (RBCD) relationships in directory security descriptors. RBCD allows a resource
     to specify principals that may request delegated access to its services.
     These relationships can be legitimate and do not by themselves establish
     effective access, exploitability, or unauthorised configuration.

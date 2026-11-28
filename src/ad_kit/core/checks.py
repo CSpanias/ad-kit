@@ -204,15 +204,15 @@ def duration_to_minutes(
     value: str,
 ) -> int | None:
     """
-    Convert NetExec duration strings to minutes.
+    Convert duration strings to minutes.
 
-    This helper converts NetExec duration values such as '30 minutes', '2 hours 
+    This helper converts duration values such as '30 minutes', '2 hours
     30 minutes', or '1 day 12 hours' into their equivalent number of minutes to 
     simplify password policy assessment logic.
 
     Args:
         value:
-            NetExec duration string.
+            Duration string.
 
     Returns:
         Duration expressed in minutes, or None if the value cannot be 
@@ -255,8 +255,8 @@ def validate_credentials(
     """
     Validate Active Directory credentials.
 
-    Authentication is performed against the target Domain Controller using 
-    NetExec LDAP authentication.
+    Authentication is performed against the target Domain Controller using
+    an identity-verified LDAP bind.
 
     Args:
         dc_ip:
@@ -277,32 +277,10 @@ def validate_credentials(
         - 'unknown'
     """
 
-    output = run_check(
-        "credential-validation",
-        ["nxc", "ldap", dc_ip,
-            "-u", username,
-            "-p", password,
-        ],
-        sensitive_values=[password],
-    )
+    from ad_kit.checks.ldap import validate_ldap_credentials
+    from ad_kit.core.util import require_session
 
-    for line in output.splitlines():
-
-        lower = line.lower()
-
-        if f"\\{username.lower()}:" not in lower:
-            continue
-
-        if "[+]" in line:
-            return "valid"
-
-        if "user_account_locked" in lower:
-            return "locked"
-
-        if "[-]" in line:
-            return "invalid"
-
-    return "unknown"
+    return validate_ldap_credentials(dc_ip, require_session()["domain"], username, password)
 
 
 def warn_test_artifact_remaining(kind: str, name: str, evidence: str) -> None:

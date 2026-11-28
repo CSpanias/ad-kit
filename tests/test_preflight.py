@@ -48,6 +48,28 @@ def test_ldap_preflight_requires_domain_but_not_netexec(monkeypatch, tmp_path):
     assert not any("Domain Controller IP" in warning for warning in warnings)
 
 
+def test_privileged_preflight_does_not_require_bloodyad(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(preflight, "ARTEFACTS_DIR", tmp_path)
+    monkeypatch.setattr(preflight, "which", lambda command: seen.append(command) or command)
+    (tmp_path / "session.json").write_text(json.dumps({
+        "domain": "example.test", "dc_ip": "192.0.2.1", "standard_user": "alice",
+    }))
+    preflight.check_preflight(["privileged"])
+    assert set(seen) == {"dacledit.py"}
+
+
+def test_password_policy_preflight_does_not_require_netexec(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(preflight, "ARTEFACTS_DIR", tmp_path)
+    monkeypatch.setattr(preflight, "which", lambda command: seen.append(command) or command)
+    (tmp_path / "session.json").write_text(json.dumps({
+        "domain": "example.test", "dc_ip": "192.0.2.1", "standard_user": "alice",
+    }))
+    preflight.check_preflight(["pass-pol"])
+    assert not seen
+
+
 def test_enum_preflight_checks_only_selected_optional_tools(monkeypatch):
     seen = []
     monkeypatch.setattr(preflight, "which", lambda command: seen.append(command) or command)

@@ -1,13 +1,13 @@
 from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
+from impacket.ldap.ldapasn1 import SearchResultEntry
 
 from ad_kit.checks import privileged_excessive
 from ad_kit.commands import enum
 from ad_kit.commands.checks import policy, unauthenticated
-from ad_kit.core.exceptions import ADKitError
+from ad_kit.core.exceptions import ADKitError, CheckExecutionError
 from ad_kit.core.privileged import PRIVILEGED_GROUPS
 
 
@@ -16,7 +16,17 @@ def no_progress(_message):
     yield
 
 
-@pytest.mark.parametrize("failure", ["exit", "missing"])
+def _account_entry(name):
+    entry = SearchResultEntry()
+    entry["objectName"] = f"CN={name},DC=example,DC=test"
+    attribute = entry["attributes"].getComponentType().clone()
+    attribute["type"] = "sAMAccountName"
+    attribute["vals"].setComponentByPosition(0, name.encode())
+    entry["attributes"].setComponentByPosition(0, attribute)
+    return entry
+
+
+@pytest.mark.parametrize("failure", ["search", "empty", "malformed"])
 def test_user_export_failure_does_not_replace_old_files(monkeypatch, tmp_path, failure):
     old_users = tmp_path / "domain-users.txt"
     old_filtered = tmp_path / "domain-users-filtered.txt"
@@ -24,16 +34,14 @@ def test_user_export_failure_does_not_replace_old_files(monkeypatch, tmp_path, f
     old_filtered.write_text("old-filtered\n")
     monkeypatch.setattr(enum, "get_artefacts_dir", lambda: tmp_path)
 
-    def run(command, **_kwargs):
-        assert Path(command[-1]) != old_users
-        if failure == "exit":
-            Path(command[-1]).write_text("partial\n")
-            return SimpleNamespace(returncode=1, stderr="failure secret")
-        return SimpleNamespace(returncode=0, stderr="")
+    def search(*_args):
+        if failure == "search":
+            raise CheckExecutionError("users", [], stderr="LDAP failed")
+        return ([_account_entry("")] if failure == "malformed" else []), "dc"
 
-    monkeypatch.setattr(enum.subprocess, "run", run)
-    with pytest.raises(RuntimeError) as error:
-        enum.export_domain_users("dc", "user", "secret", set())
+    monkeypatch.setattr(enum, "authenticated_ldap_search", search)
+    with pytest.raises((RuntimeError, CheckExecutionError)) as error:
+        enum.export_domain_users("dc", "user", "secret", set(), "example.test")
     assert "secret" not in str(error.value)
     assert old_users.read_text() == "old-user\n"
     assert old_filtered.read_text() == "old-filtered\n"
@@ -47,46 +55,41 @@ def test_successful_user_export_replaces_files_and_filters(monkeypatch, tmp_path
     (tmp_path / "domain-users.txt").write_text("old\n")
     (tmp_path / "domain-users-filtered.txt").write_text("old\n")
 
-    def run(command, **_kwargs):
-        Path(command[-1]).write_text("Alice\ntest-user\n")
-        return SimpleNamespace(returncode=0, stderr="")
+    def search(*_args):
+        return [_account_entry("Alice"), _account_entry("test-user")], "dc"
 
-    monkeypatch.setattr(enum.subprocess, "run", run)
-    assert enum.export_domain_users("dc", "user", "secret", {"test-user"}) == (2, 1)
+    monkeypatch.setattr(enum, "authenticated_ldap_search", search)
+    assert enum.export_domain_users("dc", "user", "secret", {"test-user"}, "example.test") == (2, 1)
     assert (tmp_path / "domain-users.txt").read_text().splitlines() == ["Alice", "test-user"]
     assert (tmp_path / "domain-users-filtered.txt").read_text().splitlines() == ["Alice"]
 
 
-@pytest.mark.parametrize(
-    ("returncode", "stdout"),
-    [(1, ""), (0, ""), (0, "Total records returned: 2\n")],
-)
-def test_unconfirmed_computer_export_preserves_old_file(monkeypatch, tmp_path, returncode, stdout):
+@pytest.mark.parametrize("failure", ["search", "malformed", "bad-host"])
+def test_unconfirmed_computer_export_preserves_old_file(monkeypatch, tmp_path, failure):
     output = tmp_path / "domain-computers.txt"
     output.write_text("OLD.EXAMPLE.TEST\n")
     monkeypatch.setattr(enum, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(
-        enum.subprocess, "run",
-        lambda *_args, **_kwargs: SimpleNamespace(
-            returncode=returncode, stdout=stdout, stderr="secret" if returncode else ""
-        ),
-    )
-    with pytest.raises(RuntimeError) as error:
+    def search(*_args):
+        if failure == "search":
+            raise CheckExecutionError("computers", [], stderr="LDAP failed")
+        return [_account_entry("" if failure == "malformed" else "bad_host$")], "dc"
+
+    monkeypatch.setattr(enum, "authenticated_ldap_search", search)
+    with pytest.raises((RuntimeError, CheckExecutionError)) as error:
         enum.export_domain_computers("example.test", "dc", "user", "secret")
     assert "secret" not in str(error.value)
     assert output.read_text() == "OLD.EXAMPLE.TEST\n"
 
 
 @pytest.mark.parametrize(
-    ("stdout", "expected"),
-    [("LDAP dc 389 DC01 HOST01$\n", ["HOST01.EXAMPLE.TEST"]),
-     ("Total records returned: 0\n", [])],
+    ("names", "expected"),
+    [(["HOST01$"], ["HOST01.EXAMPLE.TEST"]), ([], [])],
 )
-def test_confirmed_computer_export(monkeypatch, tmp_path, stdout, expected):
+def test_confirmed_computer_export(monkeypatch, tmp_path, names, expected):
     monkeypatch.setattr(enum, "get_artefacts_dir", lambda: tmp_path)
     monkeypatch.setattr(
-        enum.subprocess, "run",
-        lambda *_args, **_kwargs: SimpleNamespace(returncode=0, stdout=stdout, stderr=""),
+        enum, "authenticated_ldap_search",
+        lambda *_args: ([_account_entry(name) for name in names], "dc"),
     )
     assert enum.export_domain_computers("example.test", "dc", "user", "secret") == len(expected)
     assert (tmp_path / "domain-computers.txt").read_text().splitlines() == expected
@@ -97,10 +100,8 @@ def test_computer_export_preserves_old_file_if_replacement_fails(monkeypatch, tm
     output.write_text("OLD.EXAMPLE.TEST\n")
     monkeypatch.setattr(enum, "get_artefacts_dir", lambda: tmp_path)
     monkeypatch.setattr(
-        enum.subprocess, "run",
-        lambda *_args, **_kwargs: SimpleNamespace(
-            returncode=0, stdout="LDAP dc 389 DC01 HOST01$\n", stderr=""
-        ),
+        enum, "authenticated_ldap_search",
+        lambda *_args: ([_account_entry("HOST01$")], "dc"),
     )
 
     def failed_replace(_path, _target):

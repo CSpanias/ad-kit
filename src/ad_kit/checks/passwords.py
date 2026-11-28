@@ -2,7 +2,6 @@
 Password-related assessment checks.
 """
 
-import re
 from dataclasses import dataclass, field
 
 from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
@@ -14,23 +13,24 @@ from OpenSSL import SSL
 from pyasn1.error import PyAsn1Error
 
 from ad_kit.checks.ldap import (
+    authenticated_ldap_search,
     domain_base_dn,
     domain_scope_control,
+    ldap_attributes,
     verify_ldap_identity,
 )
 from ad_kit.checks.ldap import (
     escape_ldap_filter as _escape_ldap_filter,
 )
 from ad_kit.core.checks import (
-    ANSI_ESCAPE_PATTERN,
     PASSWORD_POLICY_BASELINE,
     CheckEvidence,
     append_captured_evidence,
     duration_to_minutes,
     get_evidence_dir,
-    run_check,
 )
 from ad_kit.core.exceptions import CheckExecutionError
+from ad_kit.core.util import require_session
 
 UNKNOWN = "[yellow]⚠ Unknown[/yellow]"
 MANUAL_UNLOCK = "Until manually unlocked"
@@ -137,35 +137,54 @@ class FineGrainedPolicy:
     assignments_seen: bool = False
 
 
-def _query_entries(output: str, evidence: str) -> list[tuple[str, dict[str, list[str]]]]:
+def _policy_entries(
+    evidence: str, dc_ip: str, username: str, password: str, query: str, attributes: list[str]
+) -> list[tuple[str, dict[str, list[str]]]]:
+    rows, _ = authenticated_ldap_search(
+        evidence, dc_ip, require_session()["domain"], username, password, query, attributes
+    )
     entries: list[tuple[str, dict[str, list[str]]]] = []
-    current: dict[str, list[str]] | None = None
-    for line in ANSI_ESCAPE_PATTERN.sub("", output).splitlines():
-        match = re.match(r"^\s*LDAPS?\s+\S+\s+\d+\s+\S+\s*(.*)$", line, re.I)
-        if not match:
-            continue
-        text = match.group(1).strip()
-        if text.startswith(("[-]", "[!]")):
-            raise CheckExecutionError(
-                evidence, [], stderr=f"LDAP query failed; see {evidence}.txt."
-            )
-        header = re.match(r"^\[\+\]\s+Response for object:\s*(.+)$", text, re.I)
-        if header:
-            current = {}
-            entries.append((header.group(1).strip(), current))
-        elif current is not None:
-            attribute = re.match(r"^([a-z][a-z0-9-]*)\s+(.+)$", text, re.I)
-            if attribute:
-                current.setdefault(attribute.group(1).casefold(), []).append(
-                    attribute.group(2).strip()
-                )
-            elif re.match(
-                r"^(sAMAccountName|userPrincipalName|msDS-ResultantPSO|name)\b", text, re.I
-            ):
-                raise CheckExecutionError(
-                    evidence, [], stderr=f"LDAP returned an empty attribute; see {evidence}.txt."
-                )
+    try:
+        for row in rows:
+            dn = str(row["objectName"])
+            if not dn:
+                raise ValueError("LDAP returned an entry without a distinguished name.")
+            attrs = {
+                key: [value.decode("utf-8").strip() for value in values]
+                for key, values in ldap_attributes(row).items()
+            }
+            if any(not value for values in attrs.values() for value in values):
+                raise ValueError("LDAP returned an empty attribute value.")
+            entries.append((dn, attrs))
+    except (ValueError, PyAsn1Error) as exc:
+        raise CheckExecutionError(evidence, [], stderr=str(exc)) from None
     return entries
+
+
+def _one(attrs: dict[str, list[str]], name: str) -> str:
+    values = attrs.get(name.casefold(), [])
+    return values[0] if len(values) == 1 else UNKNOWN
+
+
+def _duration(value: str, *, lockout: bool = False) -> str:
+    if lockout and value == MANUAL_UNLOCK_LDAP:
+        return MANUAL_UNLOCK
+    try:
+        ticks = int(value)
+    except ValueError:
+        return UNKNOWN
+    if ticks > 0 or ticks <= -9223372036854775808 or (-ticks) % 600000000:
+        return UNKNOWN
+    minutes = -ticks // 600000000
+    if lockout and minutes == 0:
+        return UNKNOWN
+    days, minutes = divmod(minutes, 1440)
+    hours, minutes = divmod(minutes, 60)
+    parts = [
+        f"{count} {unit}{'s' if count != 1 else ''}"
+        for count, unit in ((days, "day"), (hours, "hour"), (minutes, "minute")) if count
+    ]
+    return " ".join(parts) or "0 minutes"
 
 
 def resultant_password_policy(
@@ -176,13 +195,10 @@ def resultant_password_policy(
     account = standard_user.rsplit("\\", 1)[-1]
     attribute = "userPrincipalName" if "@" in account else "sAMAccountName"
     query = f"(&(objectClass=user)({attribute}={_escape_ldap_filter(account)}))"
-    output = run_check(
-        evidence,
-        ["nxc", "ldap", dc_ip, "-u", admin, "-p", password, "--query", query,
-         "sAMAccountName userPrincipalName msDS-ResultantPSO"],
-        sensitive_values=[password], show_progress=False,
+    entries = _policy_entries(
+        evidence, dc_ip, admin, password, query,
+        ["sAMAccountName", "userPrincipalName", "msDS-ResultantPSO"],
     )
-    entries = _query_entries(output, evidence)
     if len(entries) != 1 or [
         value.casefold() for value in entries[0][1].get(attribute.casefold(), [])
     ] != [account.casefold()]:
@@ -202,13 +218,9 @@ def resultant_policy_name(
 ) -> str:
     """Identify a resultant PSO by its full DN and require its name to be unique."""
     evidence = "password-policy-resultant-pso"
-    output = run_check(
-        evidence,
-        ["nxc", "ldap", dc_ip, "-u", admin, "-p", password, "--query",
-         "(objectClass=msDS-PasswordSettings)", "name"],
-        sensitive_values=[password], show_progress=False,
+    entries = _policy_entries(
+        evidence, dc_ip, admin, password, "(objectClass=msDS-PasswordSettings)", ["name"],
     )
-    entries = _query_entries(output, evidence)
     matches = [attrs["name"][0] for dn, attrs in entries
                if dn.casefold() == policy_dn.casefold() and len(attrs.get("name", [])) == 1]
     if len(matches) != 1 or sum(
@@ -225,73 +237,61 @@ def resultant_policy_name(
 def fine_grained_password_policies(
     dc_ip: str, username: str, password: str
 ) -> tuple[list[FineGrainedPolicy], str | None]:
-    """Read NetExec's PSO output; an absent count cannot establish an empty result."""
-    output = run_check(
-        "password-policy-fine-grained",
-        ["nxc", "ldap", dc_ip, "-u", username, "-p", password, "--pso"],
-        sensitive_values=[password],
-        show_progress=False,
+    """Read fine-grained password settings and assignments using LDAP."""
+    entries = _policy_entries(
+        "password-policy-fine-grained", dc_ip, username, password,
+        "(objectClass=msDS-PasswordSettings)", [
+            "name", "msDS-PasswordSettingsPrecedence", "msDS-PSOAppliesTo",
+            "msDS-MinimumPasswordLength", "msDS-PasswordHistoryLength",
+            "msDS-MinimumPasswordAge", "msDS-PasswordComplexityEnabled",
+            "msDS-PasswordReversibleEncryptionEnabled", "msDS-LockoutObservationWindow",
+            "msDS-LockoutThreshold", "msDS-LockoutDuration",
+        ],
     )
-    labels = {
-        "minimum password length": "minimum_length",
-        "minimum password history length": "password_history",
-        "minimum password age": "minimum_age",
-        "complexity enabled": "complexity",
-        "reversible encryption": "reversible_encryption",
-        "observation window": "observation_window",
-        "lockout threshold": "lockout_threshold",
-        "lockout duration": "lockout_duration",
-    }
     policies: list[FineGrainedPolicy] = []
-    current: FineGrainedPolicy | None = None
-    in_assignments = False
-    reported_count: int | None = None
-    has_error = False
-    for line in ANSI_ESCAPE_PATTERN.sub("", output).splitlines():
-        match = re.match(r"^\s*LDAPS?\s+\S+\s+\d+\s+\S+\s*(.*)$", line, re.I)
-        if not match:
+    incomplete = False
+    names: set[str] = set()
+    for _, attrs in entries:
+        name = _one(attrs, "name")
+        precedence = _one(attrs, "msDS-PasswordSettingsPrecedence")
+        if name == UNKNOWN or name.casefold() in names or not precedence.isdecimal():
+            incomplete = True
             continue
-        text = match.group(1).strip()
-        count = re.fullmatch(r"(\d+)\s+PSO Objects? found!", text, re.I)
-        if count:
-            reported_count = int(count.group(1))
-        if text.startswith("[-]"):
-            has_error = True
-        key, separator, value = text.partition(":")
-        key, value = key.strip().lower(), value.strip()
-        if key == "policy name" and separator:
-            current = FineGrainedPolicy(name=value)
-            policies.append(current)
-            in_assignments = False
-        elif current is not None and key == "policy applies to" and separator:
-            in_assignments = True
-            current.assignments_seen = True
-            if value:
-                current.applies_to.append(value)
-        elif current is not None and in_assignments and re.match(r"^CN=", text, re.I):
-            current.applies_to.append(text)
-        elif current is not None and key in labels and separator:
-            in_assignments = False
-            if key in {"complexity enabled", "reversible encryption"}:
-                value = {"true": "Enabled", "false": "Disabled"}.get(value.lower(), UNKNOWN)
-            current.settings[labels[key]] = value
-        elif current is not None and key == "precedence" and separator:
-            in_assignments = False
-            current.precedence = value.partition(" ")[0]
-
-    for policy in policies:
-        for setting in labels.values():
-            policy.settings.setdefault(setting, UNKNOWN)
-        if re.fullmatch(r"0\s+minutes?", policy.settings["lockout_duration"], re.I):
-            policy.settings["lockout_duration"] = UNKNOWN
-    if (
-        reported_count is None or reported_count != len(policies) or has_error
-        or any(
-            not policy.name or not policy.assignments_seen or not policy.precedence.isdecimal()
-            for policy in policies
-        )
-    ):
-        return [policy for policy in policies if policy.name], (
+        names.add(name.casefold())
+        ranged = [key for key in attrs if key.startswith("msds-psoappliesto;range=")]
+        assignments_seen = not ranged
+        assignments = attrs.get("msds-psoappliesto", [])
+        if ranged:
+            if (
+                len(ranged) == 1 and ranged[0] == "msds-psoappliesto;range=0-*"
+                and "msds-psoappliesto" not in attrs
+            ):
+                assignments = attrs[ranged[0]]
+                assignments_seen = True
+            else:
+                incomplete = True
+                if len(ranged) == 1 and ranged[0].startswith("msds-psoappliesto;range=0-"):
+                    assignments = attrs[ranged[0]]
+        settings = {
+            "minimum_length": _one(attrs, "msDS-MinimumPasswordLength"),
+            "password_history": _one(attrs, "msDS-PasswordHistoryLength"),
+            "minimum_age": _duration(_one(attrs, "msDS-MinimumPasswordAge")),
+            "complexity": {"true": "Enabled", "false": "Disabled"}.get(
+                _one(attrs, "msDS-PasswordComplexityEnabled").lower(), UNKNOWN
+            ),
+            "reversible_encryption": {"true": "Enabled", "false": "Disabled"}.get(
+                _one(attrs, "msDS-PasswordReversibleEncryptionEnabled").lower(), UNKNOWN
+            ),
+            "observation_window": _duration(_one(attrs, "msDS-LockoutObservationWindow")),
+            "lockout_threshold": _one(attrs, "msDS-LockoutThreshold"),
+            "lockout_duration": _duration(_one(attrs, "msDS-LockoutDuration"), lockout=True),
+        }
+        policies.append(FineGrainedPolicy(
+            name=name, precedence=precedence, settings=settings,
+            applies_to=assignments, assignments_seen=assignments_seen,
+        ))
+    if incomplete:
+        return policies, (
             "Fine-grained policy enumeration was incomplete or could not be verified; "
             "see password-policy-fine-grained.txt evidence"
         )
@@ -302,7 +302,7 @@ def password_policy_check(
     dc_ip: str,
     username: str,
     password: str,
-) -> dict:
+) -> dict[str, str]:
     """
     Retrieve and parse the domain password policy.
 
@@ -316,99 +316,39 @@ def password_policy_check(
         settings.
     """
 
-    output = run_check(
-        "password-policy",
-        [
-            "nxc",
-            "ldap",
-            dc_ip,
-            "-u",
-            username,
-            "-p",
-            password,
-            "--pass-pol",
-        ],
+    domain = require_session()["domain"]
+    try:
+        base = domain_base_dn(domain)
+    except ValueError as exc:
+        raise CheckExecutionError("password-policy", [], stderr=str(exc)) from None
+    entries = _policy_entries(
+        "password-policy", dc_ip, username, password,
+        f"(&(objectClass=domainDNS)(distinguishedName={_escape_ldap_filter(base)}))",
+        ["minPwdLength", "pwdHistoryLength", "minPwdAge", "maxPwdAge", "pwdProperties",
+         "lockoutObservationWindow", "lockoutDuration", "lockoutThreshold"],
     )
-
-    minimum_length = UNKNOWN
-    password_history = UNKNOWN
-    minimum_age = UNKNOWN
-    complexity = UNKNOWN
-    observation_window = UNKNOWN
-    lockout_duration = UNKNOWN
-    lockout_threshold = UNKNOWN
-
-    for line in output.splitlines():
-
-        line = line.strip()
-
-        if "Minimum password length:" in line:
-            minimum_length = (line.split(":")[-1].strip())
-
-        elif "Password history length:" in line:
-            password_history = (line.split(":")[-1].strip())
-
-        elif "Minimum password age:" in line:
-            minimum_age = (line.split(":", 1)[1].strip())
-
-        elif "Domain Password Complex:" in line:
-            value = (line.split(":")[-1].strip())
-            complexity = {"1": "Enabled", "0": "Disabled"}.get(value, UNKNOWN)
-
-        elif "Reset Account Lockout Counter:" in line:
-            observation_window = (line.split(":", 1)[1].strip())
-
-        elif "Locked Account Duration:" in line:
-            lockout_duration = (line.split(":", 1)[1].strip())
-
-        elif "Account Lockout Threshold:" in line:
-            lockout_threshold = (line.split(":")[-1].strip())
-
-    result = {
-        "minimum_length": minimum_length,
-        "password_history": password_history,
-        "minimum_age": minimum_age,
+    if len(entries) != 1 or entries[0][0].casefold() != base.casefold():
+        raise CheckExecutionError(
+            "password-policy", [], stderr="LDAP did not return the unique domain policy object."
+        )
+    attrs = entries[0][1]
+    properties = _one(attrs, "pwdProperties")
+    complexity = (
+        "Enabled" if int(properties) & 1 else "Disabled"
+    ) if properties.isdecimal() and int(properties) <= 0xFFFFFFFF else UNKNOWN
+    return {
+        "minimum_length": _one(attrs, "minPwdLength"),
+        "password_history": _one(attrs, "pwdHistoryLength"),
+        "minimum_age": _duration(_one(attrs, "minPwdAge")),
         "complexity": complexity,
-        "observation_window": observation_window,
-        "lockout_duration": lockout_duration,
-        "lockout_threshold": lockout_threshold,
+        "observation_window": _duration(_one(attrs, "lockoutObservationWindow")),
+        "lockout_duration": _duration(_one(attrs, "lockoutDuration"), lockout=True),
+        "lockout_threshold": _one(attrs, "lockoutThreshold"),
     }
-
-    if lockout_duration.lower() == "not set" and not (
-        lockout_threshold.isdecimal() and int(lockout_threshold) == 0
-    ):
-        try:
-            raw_output = run_check(
-                "password-policy-lockout-duration",
-                [
-                    "nxc", "ldap", dc_ip, "-u", username, "-p", password,
-                    "--query", "(objectClass=domainDNS)", "lockoutDuration",
-                ],
-            )
-        except CheckExecutionError as exc:
-            result["lockout_duration"] = UNKNOWN
-            result["lockout_duration_error"] = str(exc)
-        else:
-            objects = re.findall(r"\bResponse for object:", raw_output, re.IGNORECASE)
-            values = re.findall(
-                r"\blockoutDuration[ \t]+(-?\d+)[ \t]*\r?$",
-                raw_output,
-                re.IGNORECASE | re.MULTILINE,
-            )
-            if len(objects) == 1 and values == [MANUAL_UNLOCK_LDAP]:
-                result["lockout_duration"] = MANUAL_UNLOCK
-            else:
-                result["lockout_duration"] = UNKNOWN
-                result["lockout_duration_error"] = (
-                    "LDAP query did not return a single documented manual-unlock value; "
-                    "see password-policy-lockout-duration.txt evidence"
-                )
-
-    return result
 
 
 def password_policy_assessment(
-    policy: dict,
+    policy: dict[str, str],
 ) -> dict[str, str]:
     """
     Assess the password policy against

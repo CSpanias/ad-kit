@@ -72,6 +72,46 @@ def verify_ldap_identity(connection: LDAPConnection, username: str) -> str:
     return identity
 
 
+def validate_ldap_credentials(dc_ip: str, domain: str, username: str, password: str) -> str:
+    """Validate a signed bind and independently confirm the bound identity."""
+    details = [
+        f"Target: {dc_ip}",
+        "Bind: authenticated NTLM/SASL; password not recorded",
+    ]
+    connection = None
+    status = "unknown"
+    try:
+        base_dn = domain_base_dn(domain)
+        connection = LDAPConnection(f"ldap://{domain.rstrip('.')}", baseDN=base_dn, dstIp=dc_ip)
+        connection.login(user=username, password=password, domain=domain.rstrip("."))
+        identity = verify_ldap_identity(connection, username)
+        details.append(f"Bind response: authenticated as {ascii(identity)}")
+        status = "valid"
+    except LDAPSessionError as exc:
+        message = str(exc)
+        code = re.search(r"\bdata\s+([0-9a-f]+)\b", message, re.IGNORECASE)
+        if code and code.group(1).lower() == "775":
+            status = "locked"
+        elif code and code.group(1).lower() in {
+            "525", "52e", "530", "531", "532", "533", "701", "773",
+        }:
+            status = "invalid"
+        details.append(f"Bind response: {type(exc).__name__}: {message}")
+    except (OSError, SSL.Error, EOFError, PyAsn1Error, ValueError) as exc:
+        details.append(f"Bind or identity verification failed: {type(exc).__name__}: {exc}")
+    finally:
+        if connection is not None:
+            connection.close()
+
+    details.append(f"Result: {status}")
+    output = "\n".join(details)
+    if password:
+        output = output.replace(password, "[REDACTED]")
+    (get_evidence_dir() / "credential-validation.txt").write_text(output + "\n", encoding="utf-8")
+    append_captured_evidence([CheckEvidence("credential-validation", [], output, "")])
+    return status
+
+
 def ldap_attributes(entry: SearchResultEntry) -> dict[str, list[bytes]]:
     attributes: dict[str, list[bytes]] = {}
     for attribute in entry["attributes"]:

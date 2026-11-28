@@ -1,4 +1,5 @@
 import io
+import struct
 from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 
@@ -502,7 +503,9 @@ def test_delegation_parses_enabled_accounts_from_netexec_table(monkeypatch):
         calls.append((name, command))
         return output
 
-    monkeypatch.setattr(delegations, "run_check", run)
+    parsed = delegations.parse_delegation_output(run("delegation-find", ["--find-delegation"]))
+    monkeypatch.setattr(delegations, "_find_delegation", lambda *_args: parsed)
+    monkeypatch.setattr(delegations, "require_session", lambda: {"domain": "example.test"})
     monkeypatch.setattr(delegations, "load_dc_hostnames", lambda: ["dc01.example.test"])
     monkeypatch.setattr(delegations, "get_privileged_users", lambda *_args: {"sql service"})
     result, findings = delegations.delegation_check("dc", "user", "pw")
@@ -550,9 +553,9 @@ def test_rbcd_only_is_recorded_with_principal_and_resource(monkeypatch):
     prefix = "LDAP 192.0.2.1 389 DC01 "
     header = f"{'AccountName':<15} {'AccountType':<15} {'DelegationType':<35} DelegationRightsTo"
     row = f"{'poppy':<15} {'Person':<15} {'Resource-Based Constrained':<35} freya"
-    monkeypatch.setattr(
-        delegations, "run_check", lambda *_args: prefix + header + "\n" + prefix + row
-    )
+    parsed = delegations.parse_delegation_output(prefix + header + "\n" + prefix + row)
+    monkeypatch.setattr(delegations, "_find_delegation", lambda *_args: parsed)
+    monkeypatch.setattr(delegations, "require_session", lambda: {"domain": "example.test"})
     monkeypatch.setattr(delegations, "load_dc_hostnames", lambda: ["dc01.example.test"])
     monkeypatch.setattr(delegations, "get_privileged_users", lambda *_args: set())
 
@@ -563,6 +566,91 @@ def test_rbcd_only_is_recorded_with_principal_and_resource(monkeypatch):
     assert "poppy" in render_html(findings) and "freya" in render_html(findings)
     description = integration_finding(findings[0])["description"]
     assert "`poppy`" in description and "`freya`" in description
+
+
+def test_direct_delegation_search_resolves_descriptor_principals(monkeypatch):
+    import struct
+
+    from ad_kit.checks.ldap import _sid_bytes
+
+    sid = "S-1-5-21-255-512-65535-1100"
+    trustee = _sid_bytes(sid)
+    ace = struct.pack("<BBHI", 0, 0, 8 + len(trustee), 0x100) + trustee
+    acl = struct.pack("<BBHHH", 2, 0, 8 + len(ace), 1, 0) + ace
+    descriptor = struct.pack("<BBHIIII", 1, 0, 0x8004, 0, 0, 0, 20) + acl
+    rows = [
+        _ldap_entry("CN=service,DC=example,DC=test", {
+            "sAMAccountName": [b"service"], "userAccountControl": [b"17301504"],
+            "msDS-AllowedToDelegateTo": [b"HTTP/server"],
+        }),
+        _ldap_entry("CN=server,DC=example,DC=test", {
+            "sAMAccountName": [b"server$"], "userAccountControl": [b"4096"],
+            "msDS-AllowedToActOnBehalfOfOtherIdentity": [descriptor],
+        }),
+    ]
+    monkeypatch.setattr(delegations, "authenticated_ldap_search", lambda *_args: (rows, "dc"))
+    calls = []
+
+    def lookup(_name, _dc, _domain, _user, _password, sids, _attributes):
+        calls.append(sids)
+        return {sid: {"samaccountname": [b"poppy"], "useraccountcontrol": [b"512"]}}
+
+    monkeypatch.setattr(delegations, "sid_entries", lookup)
+    assert delegations._find_delegation("dc", "example.test", "user", "pw") == (
+        {"service"}, {"service"}, {("poppy", "server$")},
+    )
+    assert calls == [[sid]]
+
+
+@pytest.mark.parametrize("data", [b"", b"\x01" + b"\x00" * 19, b"\x01" * 24])
+def test_direct_delegation_rejects_malformed_security_descriptors(data):
+    with pytest.raises(ValueError):
+        delegations._descriptor_sids(data)
+
+
+def test_direct_delegation_decodes_real_security_descriptor():
+    sid = bytes.fromhex("01020000000000052000000020020000")
+    ace = struct.pack("<BBHI", 0, 0, 8 + len(sid), 0x100) + sid
+    acl = struct.pack("<BBHHH", 2, 0, 8 + len(ace), 1, 0) + ace
+    descriptor = struct.pack("<BBHIIII", 1, 0, 0x8004, 0, 0, 0, 20) + acl
+    assert delegations._descriptor_sids(descriptor) == {"S-1-5-32-544"}
+    unsupported_ace = bytearray(descriptor)
+    unsupported_ace[28] = 255
+    with pytest.raises(ValueError):
+        delegations._descriptor_sids(bytes(unsupported_ace))
+
+
+def test_direct_delegation_reports_unresolved_principals(monkeypatch):
+    row = _ldap_entry("CN=server,DC=example,DC=test", {
+        "sAMAccountName": [b"server$"], "userAccountControl": [b"4096"],
+        "msDS-AllowedToActOnBehalfOfOtherIdentity": [b"descriptor"],
+    })
+    sid = "S-1-5-21-1-2-3-1000"
+    incomplete = []
+    monkeypatch.setattr(delegations, "authenticated_ldap_search", lambda *_args: ([row], "dc"))
+    monkeypatch.setattr(delegations, "_descriptor_sids", lambda _data: {sid})
+    monkeypatch.setattr(delegations, "sid_entries", lambda *_args: {})
+    monkeypatch.setattr(delegations, "record_incomplete", lambda *args: incomplete.append(args))
+    assert delegations._find_delegation("dc", "example.test", "user", "pw") == (
+        set(), set(), set(),
+    )
+    assert incomplete and incomplete[0][1] == sid
+
+
+def test_direct_delegation_excludes_disabled_rbcd_principals(monkeypatch):
+    row = _ldap_entry("CN=server,DC=example,DC=test", {
+        "sAMAccountName": [b"server$"], "userAccountControl": [b"4096"],
+        "msDS-AllowedToActOnBehalfOfOtherIdentity": [b"descriptor"],
+    })
+    sid = "S-1-5-21-1-2-3-1000"
+    monkeypatch.setattr(delegations, "authenticated_ldap_search", lambda *_args: ([row], "dc"))
+    monkeypatch.setattr(delegations, "_descriptor_sids", lambda _data: {sid})
+    monkeypatch.setattr(delegations, "sid_entries", lambda *_args: {
+        sid: {"samaccountname": [b"disabled"], "useraccountcontrol": [b"514"]},
+    })
+    assert delegations._find_delegation("dc", "example.test", "user", "pw") == (
+        set(), set(), set(),
+    )
 
 
 def test_delegation_parses_older_dynamic_width_netexec_table():

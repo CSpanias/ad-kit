@@ -50,13 +50,9 @@ nxc ldap <dc-ip> -u '<username>' -p '<password>' --dc-list
 
 ### Domain data collection
 
-```bash
-nxc ldap <dc-ip> -u '<username>' -p '<password>' --users-export <temporary-users-file>
-nxc ldap <dc-ip> -u '<username>' -p '<password>' --computers
-```
-
-The user export is staged in a temporary directory. Ad-kit filters the
-testing accounts and writes the user and computer lists itself.
+AD-KIT uses authenticated Impacket LDAP searches for user and computer
+accounts. It stages the results, filters testing accounts, and writes the
+user and computer lists itself.
 
 ### BloodHound collection
 
@@ -126,7 +122,8 @@ and NTLM hashes redacted; raw debug output is not displayed.
 User and computer exports are checked before being accepted. If collection
 fails, existing files are not treated as this session's results; dependent
 checks require a successful export. A computer export with no parsed hosts is
-accepted as empty only when NetExec explicitly reports zero records.
+accepted as empty only after a successful LDAP search. Malformed account
+names or incomplete searches do not replace the previous files.
 
 When prompted to generate an SCP retrieval command, select a displayed
 interface address reachable from your local machine. The command uses the

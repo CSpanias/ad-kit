@@ -12,7 +12,7 @@ from ad_kit.core.util import ARTEFACTS_DIR
 CHECK_TOOLS = {
     "asreproast": (("GetNPUsers.py", "impacket"),),
     "kerberoast": (("GetUserSPNs.py", "impacket"),),
-    "privileged": (("bloodyAD", "bloodyad"), ("dacledit.py", "impacket")),
+    "privileged": (("dacledit.py", "impacket"),),
     "dns": (("bloodyAD", "bloodyad"),),
     "adcs": (("certipy", "certipy"),),
 }
@@ -42,7 +42,11 @@ def _warn_missing_tools(tools: dict[str, str]) -> bool:
 def check_preflight(modules: list[str]) -> None:
     """Warn about known prerequisites without preventing partial execution."""
     print_section("Preflight")
-    tools = {"nxc": "netexec"} if any(module != "ldap" for module in modules) else {}
+    direct_checks = {
+        "ldap", "ldap-info", "scriptPath", "password-not-required",
+        "password-never-expires", "pass-pol", "privileged", "delegation",
+    }
+    tools = {"nxc": "netexec"} if any(module not in direct_checks for module in modules) else {}
     for module in modules:
         tools.update(CHECK_TOOLS.get(module, ()))
     missing = _warn_missing_tools(tools)

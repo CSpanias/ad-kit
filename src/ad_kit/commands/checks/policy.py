@@ -285,7 +285,9 @@ def run_password_policy_checks(
                 pso_table.add_row(label, pso.settings[key], status)
             pso_table.add_row(
                 "Applies To",
-                object_text(pso.applies_to) if pso.applies_to else "Not reported",
+                object_text(pso.applies_to) if pso.applies_to else (
+                    "Not reported" if pso.assignments_seen else "Unknown"
+                ),
                 "",
             )
             pso_table.add_row("Precedence", pso.precedence or "Unknown", "")
@@ -449,8 +451,10 @@ def run_password_policy_checks(
             details = (
                 f"Fine-grained password policy `{name}` was reported as applying to {assignment}."
             )
-        else:
+        elif pso.assignments_seen:
             details = f"No assigned users or groups were reported for fine-grained policy `{name}`."
+        else:
+            details = f"Assignments for fine-grained policy `{name}` could not be verified."
         improvements = [
             setting for setting in weak_settings
             if pso_assessment[setting].startswith("[green]")
@@ -679,7 +683,7 @@ def run_maq_checks(
     )
 
     table.add_row(
-        "Delegated Group",
+        "Linked Policy Assignment",
         maq_results["machine_join_group"],
     )
 

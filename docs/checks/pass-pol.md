@@ -11,21 +11,12 @@ ad-kit check pass-pol
     Requires a valid Standard User account. Fine-grained policy assessment is
     optional and prompts for Domain Administrator credentials.
 
-## Commands run
+## LDAP queries
 
-ad-kit reads the default domain policy with NetExec:
-
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> --pass-pol
-```
-
-If the optional fine-grained policy assessment is selected, ad-kit also runs:
-
-```bash
-nxc ldap <dc_ip> -u <admin> -p <password> --pso
-```
-
-Its output is saved in `ad-kit/evidence/password-policy-fine-grained.txt`.
+AD-KIT reads the default domain policy with authenticated Impacket LDAP. If the
+optional fine-grained policy assessment is selected, it also queries password
+settings objects and their assignments. Evidence is saved in
+`ad-kit/evidence/password-policy-fine-grained.txt`.
 The check also queries the testing account's `msDS-ResultantPSO` attribute.
 When a policy is returned, a second query identifies its full distinguished
 name and matches its settings to the enumerated policies. These outputs are
@@ -40,17 +31,9 @@ assessment as incomplete. This result applies only to the testing account;
 other accounts may have different effective policies. An omitted attribute may
 also reflect directory read permissions.
 
-If NetExec does not provide a verifiable policy count, or the query fails,
-the assessment is recorded as incomplete rather than assuming no policies exist.
-NetExec rounds down fine-grained policy ages to days and lockout intervals to
-minutes. A reported zero-minute lockout duration is therefore unknown when
-lockout is enabled; it is not assumed to require manual unlocking.
-
-When NetExec reports the lockout duration as `Not Set`, ad-kit also queries:
-
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> --query '(objectClass=domainDNS)' 'lockoutDuration'
-```
+An unsuccessful search or incomplete assignment range is recorded as incomplete
+rather than assuming all policies or assignments were returned. Intervals that
+cannot be represented exactly in whole minutes are reported as unknown.
 
 ## What it checks
 
@@ -72,16 +55,11 @@ either compliant or weak. They are also listed as incomplete in the report.
 Check `ad-kit/evidence/password-policy.txt` for the raw output.
 
 An account lockout threshold of zero disables lockout; the duration and
-observation window are then not applicable. A lockout duration of zero means
-manual administrator unlock, rather than a short automatic unlock period.
-NetExec may also render an indefinite duration as `Not Set`. When this occurs,
-ad-kit queries the raw LDAP attribute and reports **Until manually unlocked**
-if the documented manual-unlock value is returned. If the query fails or its
-result is unexpected, the duration is **Unknown** and the check is incomplete.
-The query output is saved in `ad-kit/evidence/password-policy-lockout-duration.txt`.
-When the threshold is zero, lockout is disabled and the query is unnecessary.
-Maximum password age is not assessed or displayed. NetExec's unmodified command
-output, including any maximum-age value it reports, remains in the evidence file.
+observation window are then not applicable.
+AD-KIT reports **Until manually unlocked** for the documented LDAP
+manual-unlock value. An invalid or ambiguous duration is **Unknown** and the
+check is incomplete. Maximum password age is not assessed or displayed; its
+LDAP value remains in the evidence file.
 
 The finding's commentary, recommendations, and references are selected for
 the settings below the ad-kit baseline; compliant or unknown settings do not
@@ -138,8 +116,7 @@ credential stuffing practical, increasing the likelihood of account compromise.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check
-  (`--pass-pol`).
+- [Impacket](https://github.com/fortra/impacket): authenticated LDAP queries.
 
 ## References
 

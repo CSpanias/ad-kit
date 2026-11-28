@@ -10,14 +10,24 @@ or compromise of privileged accounts.
 """
 
 import re
+import struct
 from typing import TypedDict
 
-from ad_kit.core.checks import ANSI_ESCAPE_PATTERN, NXC_LDAP_LINE, load_dc_hostnames, run_check
+from impacket.ldap import ldaptypes
+
+from ad_kit.checks.ldap import (
+    _sid_text,
+    authenticated_ldap_search,
+    ldap_attributes,
+    sid_entries,
+)
+from ad_kit.core.checks import ANSI_ESCAPE_PATTERN, NXC_LDAP_LINE, load_dc_hostnames
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import Finding
 from ad_kit.core.findings import load_finding
 from ad_kit.core.privileged import get_privileged_users
-from ad_kit.core.util import count_form, count_text
+from ad_kit.core.util import count_form, count_text, require_session
+from ad_kit.reporting.results import record_incomplete
 
 IGNORED_DELEGATION_ACCOUNTS = {
         "azureadkerberos$",
@@ -33,6 +43,113 @@ class DelegationResult(TypedDict):
     unconstrained: list[str]
     protocol_transition: list[str]
     resource_based: list[tuple[str, str]]
+
+
+def _descriptor_sids(data: bytes) -> set[str]:
+    if len(data) < 20 or data[0] != 1:
+        raise ValueError("Invalid resource-based delegation security descriptor.")
+    control, offset = struct.unpack_from("<H12xI", data, 2)
+    if not control & 0x8000 or not control & 4 or offset < 20 or offset + 8 > len(data):
+        raise ValueError("Missing resource-based delegation DACL.")
+    size, count = struct.unpack_from("<HH", data, offset + 2)
+    if size < 8 or offset + size > len(data):
+        raise ValueError("Invalid resource-based delegation DACL.")
+    pos = offset + 8
+    for _ in range(count):
+        if pos + 4 > offset + size:
+            raise ValueError("Truncated resource-based delegation ACE.")
+        ace_size = int.from_bytes(data[pos + 2:pos + 4], "little")
+        if ace_size < 4 or pos + ace_size > offset + size:
+            raise ValueError("Invalid resource-based delegation ACE.")
+        pos += ace_size
+    try:
+        descriptor = ldaptypes.SR_SECURITY_DESCRIPTOR(data=data)
+        return {_sid_text(ace["Ace"]["Sid"].getData()) for ace in descriptor["Dacl"].aces}
+    except (KeyError, IndexError, TypeError, struct.error) as exc:
+        raise ValueError("Could not parse a resource-based delegation ACE.") from exc
+
+
+def _find_delegation(
+    dc_ip: str, domain: str, username: str, password: str
+) -> tuple[set[str], set[str], set[tuple[str, str]]]:
+    name = "delegation-find"
+    query = (
+        "(&(|(userAccountControl:1.2.840.113556.1.4.803:=16777216)"
+        "(userAccountControl:1.2.840.113556.1.4.803:=524288)"
+        "(msDS-AllowedToDelegateTo=*)(msDS-AllowedToActOnBehalfOfOtherIdentity=*))"
+        "(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
+    )
+    rows, _ = authenticated_ldap_search(
+        name, dc_ip, domain, username, password, query,
+        ["sAMAccountName", "userAccountControl", "msDS-AllowedToDelegateTo",
+         "msDS-AllowedToActOnBehalfOfOtherIdentity"],
+    )
+    unconstrained: set[str] = set()
+    transition: set[str] = set()
+    references: dict[str, set[str]] = {}
+    seen: set[str] = set()
+    try:
+        for row in rows:
+            attrs = ldap_attributes(row)
+            names, controls = attrs.get("samaccountname", []), attrs.get("useraccountcontrol", [])
+            if len(names) != 1 or len(controls) != 1:
+                raise ValueError("LDAP returned a delegation entry without unique name and flags.")
+            account = names[0].decode("utf-8").strip()
+            flags_text = controls[0].decode("ascii").strip()
+            if not account or account.casefold() in seen or not flags_text.isdecimal():
+                raise ValueError("LDAP returned an invalid or duplicate delegation entry.")
+            seen.add(account.casefold())
+            flags = int(flags_text)
+            if flags > 0xFFFFFFFF or flags & 2:
+                raise ValueError("LDAP returned invalid or disabled delegation flags.")
+            if flags & 524288 and not flags & 8192:
+                unconstrained.add(account)
+            if flags & 16777216 and attrs.get("msds-allowedtodelegateto"):
+                transition.add(account)
+            descriptors = attrs.get("msds-allowedtoactonbehalfofotheridentity", [])
+            if len(descriptors) > 1:
+                raise ValueError("LDAP returned multiple resource-based delegation descriptors.")
+            if descriptors:
+                for sid in _descriptor_sids(descriptors[0]):
+                    references.setdefault(sid, set()).add(account)
+    except (ValueError, KeyError) as exc:
+        raise CheckExecutionError(name, [], stderr=str(exc)) from None
+
+    relationships: set[tuple[str, str]] = set()
+    sids = sorted(references)
+    for start in range(0, len(sids), 50):
+        batch = sids[start:start + 50]
+        try:
+            entries = sid_entries(
+                f"delegation-principals-{start // 50 + 1}", dc_ip, domain, username, password,
+                batch, ["sAMAccountName", "userAccountControl"],
+            )
+        except CheckExecutionError as exc:
+            for sid in batch:
+                record_incomplete("Delegation principal", sid, str(exc))
+            continue
+        for sid in batch:
+            try:
+                principal_attrs = entries.get(sid)
+                if principal_attrs is None:
+                    raise ValueError("LDAP did not return the delegation principal.")
+                names = principal_attrs.get("samaccountname", [])
+                controls = principal_attrs.get("useraccountcontrol", [])
+                if len(names) != 1 or len(controls) > 1:
+                    raise ValueError("LDAP returned invalid delegation principal attributes.")
+                principal = names[0].decode("utf-8").strip()
+                if not principal:
+                    raise ValueError("LDAP returned an empty delegation principal.")
+                if controls:
+                    flag_text = controls[0].decode("ascii").strip()
+                    if not flag_text.isdecimal() or int(flag_text) > 0xFFFFFFFF:
+                        raise ValueError("LDAP returned invalid delegation principal flags.")
+                    if int(flag_text) & 2:
+                        continue
+                relationships.update((principal, resource) for resource in references[sid])
+            except ValueError as exc:
+                record_incomplete("Delegation principal", sid, str(exc))
+    return unconstrained, transition, relationships
 
 
 def parse_delegation_output(
@@ -164,22 +281,8 @@ def delegation_check(
         for dc in load_dc_hostnames()
     }
 
-    output = run_check(
-        "delegation-find",
-        [
-            "nxc",
-            "ldap",
-            dc_ip,
-            "-u",
-            username,
-            "-p",
-            password,
-            "--find-delegation",
-        ],
-    )
-
     unconstrained_accounts, protocol_transition_accounts, resource_based = (
-        parse_delegation_output(output)
+        _find_delegation(dc_ip, require_session()["domain"], username, password)
     )
     unconstrained_accounts = {
         account for account in unconstrained_accounts
@@ -239,7 +342,7 @@ def delegation_check(
         finding.evidence_in_commentary = True
         for principal, resource in sorted(resource_based):
             finding.evidence.append(
-                f"NetExec reported principal `{principal}` in the resource-based "
+                f"LDAP identified principal `{principal}` in the resource-based "
                 f"delegation configuration for `{resource}`."
             )
         findings.append(finding)

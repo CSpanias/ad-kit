@@ -47,6 +47,36 @@ class Connection:
         self.closed = True
 
 
+@pytest.mark.parametrize(("error", "identity", "expected"), [
+    (None, "u:EXAMPLE\\alice", "valid"),
+    (LDAPSessionError(errorString="invalidCredentials: data 52e"), None, "invalid"),
+    (LDAPSessionError(errorString="invalidCredentials: data 775"), None, "locked"),
+    (LDAPSessionError(errorString="unavailable"), None, "unknown"),
+    (OSError("connection failed"), None, "unknown"),
+    (None, None, "unknown"),
+])
+def test_credential_validation_verifies_identity_and_redacts(
+    monkeypatch, tmp_path, error, identity, expected
+):
+    connection = Connection(bind_error=error)
+    monkeypatch.setattr(ldap, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
+
+    def verify(*_args):
+        if identity is None:
+            raise ValueError("LDAP did not confirm identity; secret-password")
+        return identity
+
+    monkeypatch.setattr(ldap, "verify_ldap_identity", verify)
+    assert ldap.validate_ldap_credentials(
+        "dc", "example.test", "alice", "secret-password"
+    ) == expected
+    assert connection.closed
+    evidence = (tmp_path / "credential-validation.txt").read_text(encoding="utf-8")
+    assert "secret-password" not in evidence
+    assert f"Result: {expected}" in evidence
+
+
 def _sid_entry(dn, sid):
     row = SearchResultEntry()
     row["objectName"] = dn
