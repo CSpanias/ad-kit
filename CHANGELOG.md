@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-11-28
+
 - Replaced enumeration and several LDAP, SMB, machine-account, and Pre-Windows
   2000 probes with direct Impacket calls. Local administrator, NoPAC, and
   coercion checks still require NetExec.
@@ -15,6 +17,7 @@
 - Replaced `check run` and comma-separated check selection with space-separated
   checks, and removed the separate `--dc` export switch.
 - Improved temporary-object cleanup handling and reporting for MAQ and DNS.
+- Separated SureFormat mapping warnings from preceding check output.
 
 ## 0.1.0 - 2026-11-27
 

@@ -7,7 +7,7 @@ from pathlib import Path
 import dns.exception
 import dns.resolver
 
-from ad_kit.core.console import print_warning
+from ad_kit.core.console import console, print_warning
 from ad_kit.core.finding import Finding
 from ad_kit.core.util import parallel_items
 from ad_kit.reporting.json import integration_finding
@@ -123,9 +123,13 @@ def _append_item(
     services = ET.SubElement(item, "services")
 
     grouped: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    warned_unmapped = False
     for finding in findings:
         vulnerability_id = FINDING_MAP.get(finding["id"])
         if not vulnerability_id:
+            if not warned_unmapped:
+                console.print()
+                warned_unmapped = True
             print_warning(f"No SureFormat mapping found for finding: {finding['id']}")
             continue
         service_key = HOST_FINDING_SERVICES.get(finding["id"], ("", "")) if host_item else ("", "")

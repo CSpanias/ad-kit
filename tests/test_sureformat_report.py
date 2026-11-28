@@ -1,13 +1,16 @@
+import io
 import json
 import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 
 import dns.resolver
 import pytest
+from rich.console import Console
 from typer.testing import CliRunner
 
 from ad_kit.cli import app
 from ad_kit.commands import check
+from ad_kit.core import console as console_helpers
 from ad_kit.core import util
 from ad_kit.core.checks import ANSI_ESCAPE_PATTERN
 from ad_kit.core.finding import Finding
@@ -107,6 +110,31 @@ def test_sureformat_escapes_data_and_warns_for_missing_mapping(monkeypatch, tmp_
     assert item.attrib["hostname"] == "example&domain"
     assert [v.findtext("information") for v in vulnerabilities] == ["A < B & C"]
     assert warnings == ["No SureFormat mapping found for finding: unmapped"]
+
+
+@pytest.mark.parametrize("unmapped", [True, False])
+def test_sureformat_separates_mapping_warnings_from_previous_output(monkeypatch, tmp_path, unmapped):
+    output = io.StringIO()
+    console = Console(file=output, color_system=None, width=120)
+    monkeypatch.setattr(sureformat, "console", console)
+    monkeypatch.setattr(console_helpers, "console", console)
+    console.print("Previous output")
+    findings = [{"id": "SMB-001", "description": "mapped"}]
+    if unmapped:
+        findings.extend([
+            {"id": "unmapped-1", "description": "omitted"},
+            {"id": "unmapped-2", "description": "omitted"},
+        ])
+
+    sureformat.write_findings(tmp_path / "test.xml", "example.test", findings)
+
+    expected = "Previous output\n"
+    if unmapped:
+        expected += (
+            "\n[!] No SureFormat mapping found for finding: unmapped-1\n"
+            "[!] No SureFormat mapping found for finding: unmapped-2\n"
+        )
+    assert output.getvalue() == expected
 
 
 def test_sureformat_combines_findings_with_the_same_platform_id(tmp_path):
