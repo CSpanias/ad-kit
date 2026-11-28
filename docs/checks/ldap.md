@@ -42,6 +42,8 @@ filter, and up to ten user entries. Names are unquoted, with control characters
 and backslashes escaped. Full per-controller probe responses and returned
 usernames are saved in the evidence directory. Evidence describes the operations
 actually performed, not a command.
+The observation banner appears beside the user entries when space allows,
+or above the evidence in narrower terminals.
 
 ## What it checks
 

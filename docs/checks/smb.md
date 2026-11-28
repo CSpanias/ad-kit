@@ -112,6 +112,8 @@ For confirmed anonymous-enumeration findings, the console displays one current-r
 sample with a highlighted banner identifying the kinds of names returned with
 empty credentials. It shows the actual probe and observed names, limited to ten
 per list. Names are unquoted, with control characters and backslashes escaped.
+The banner appears beside the names when space allows, or above the evidence in
+narrower terminals.
 It prefers a controller and falls back to another host with share names.
 Evidence for other hosts remains in the evidence directory.
 

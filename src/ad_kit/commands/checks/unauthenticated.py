@@ -54,29 +54,24 @@ def _evidence_banner(message: str) -> Padding:
     return Padding(Text(message, style="#f30d23"), (1, 1), style="on #ffffcc", expand=False)
 
 
-def _print_evidence_banner(message: str) -> None:
-    console.print(_evidence_banner(message))
-    console.print()
-
-
-def _print_table_with_banner(table: Table, messages: list[str]) -> None:
+def _print_with_banner(content: Table | Text, messages: list[str], *, banner_top: int = 0) -> None:
     if not messages:
-        console.print(table)
+        console.print(content)
         return
 
     banner = _evidence_banner("\n".join(messages))
-    table_width = Measurement.get(console, console.options, table).maximum
+    content_width = Measurement.get(console, console.options, content).maximum
     banner_width = Measurement.get(console, console.options, banner).maximum
-    if table_width + 2 + banner_width <= console.width:
+    if content_width + 2 + banner_width <= console.width:
         layout = Table.grid()
         layout.add_column()
         layout.add_column()
-        layout.add_row(table, Padding(banner, (0, 0, 0, 2)))
+        layout.add_row(content, Padding(banner, (banner_top, 0, 0, 2)))
         console.print(layout)
     else:
         console.print(banner)
         console.print()
-        console.print(table)
+        console.print(content)
 
 
 def _smb_configuration_messages(results: list[dict]) -> list[str]:
@@ -84,10 +79,19 @@ def _smb_configuration_messages(results: list[dict]) -> list[str]:
     if any(result["signing"] == "[red]✗ Disabled[/red]" for result in results):
         messages.append("SMB signing not required")
     if any(result["smbv1"] == "[red]✗ Enabled[/red]" for result in results):
-        messages.append("SMBv1 enabled")
+        messages.append("SMBv1 supported")
     if any(result["anonymous_shares"] or result["anonymous_users"] for result in results):
-        messages.append("Empty-credential enumeration permitted")
+        messages.append("empty-credential enumeration permitted")
     return messages
+
+
+def _join_findings(messages: list[str]) -> str:
+    if len(messages) == 1:
+        return messages[0][0].upper() + messages[0][1:]
+    last = messages[-1]
+    separator = " and " if len(messages) == 2 else ", and "
+    text = ", ".join(messages[:-1]) + separator + last
+    return text[0].upper() + text[1:]
 
 
 def _show_anonymous_evidence(
@@ -146,8 +150,12 @@ def _show_anonymous_evidence(
         else:
             banner = "Share names returned with empty credentials"
         console.print()
-        _print_evidence_banner(banner)
-        console.print(excerpt, markup=False, highlight=False)
+        excerpt_lines = excerpt.splitlines()
+        names_index = next(
+            index for index, line in enumerate(excerpt_lines[:-1])
+            if line in ("Shares:", "Users:") and excerpt_lines[index + 1].startswith("  ")
+        )
+        _print_with_banner(Text(excerpt), [banner], banner_top=max(0, names_index - 1))
         return True
 
     for result in results:
@@ -176,8 +184,11 @@ def _show_anonymous_evidence(
             style="bold cyan",
             markup=False,
         )
-        _print_evidence_banner("User entries returned with empty credentials")
-        console.print("\n".join(excerpt_lines), markup=False, highlight=False)
+        _print_with_banner(
+            Text("\n".join(excerpt_lines)),
+            ["User entries returned with empty credentials"],
+            banner_top=max(0, users_index - 1),
+        )
         return True
     return False
 
@@ -220,14 +231,13 @@ def run_ldap_checks() -> None:
             result["anonymous_bind"],
         )
 
-    messages = []
-    if any(result["signing"] == "[red]✗ Not Required[/red]" for result in ldap_results):
-        messages.append("LDAP signing not required")
-    if any(result["channel_binding"] == "[red]✗ Not Enforced[/red]" for result in ldap_results):
-        messages.append("LDAP channel binding not enforced")
-    if any(result["anonymous_bind"] == "[red]✗ Permitted[/red]" for result in ldap_results):
-        messages.append("Anonymous LDAP user enumeration permitted")
-    _print_table_with_banner(table, messages)
+    has_findings = any(
+        result["signing"] == "[red]✗ Not Required[/red]"
+        or result["channel_binding"] == "[red]✗ Not Enforced[/red]"
+        or result["anonymous_bind"] == "[red]✗ Permitted[/red]"
+        for result in ldap_results
+    )
+    _print_with_banner(table, ["Insecure LDAP configuration"] if has_findings else [])
     _show_anonymous_evidence(evidence, ldap_results, "ldap")
 
     record_findings(ldap_findings)
@@ -577,7 +587,9 @@ def run_smb_checks(
             ))
         dc_table.add_row(*row)
 
-    _print_table_with_banner(dc_table, _smb_configuration_messages(dc_results))
+    _print_with_banner(
+        dc_table, ["Insecure SMB configuration"] if _smb_configuration_messages(dc_results) else []
+    )
     dc_evidence_shown = _show_anonymous_evidence(
         dc_evidence,
         [
@@ -622,7 +634,8 @@ def run_smb_checks(
     ]
     host_table.add_row(*row)
 
-    _print_table_with_banner(host_table, _smb_configuration_messages(host_results))
+    host_messages = _smb_configuration_messages(host_results)
+    _print_with_banner(host_table, [_join_findings(host_messages)] if host_messages else [])
     if unknown_hosts:
         count = len({host.casefold() for host in unknown_hosts})
         print_warning(
@@ -732,8 +745,9 @@ def run_smb_checks(
                 ", ".join(permissions),
             )
 
-    _print_table_with_banner(
-        share_table, ["Write-related SMB share permissions"] if writable_shares else []
+    _print_with_banner(
+        share_table, ["Standard User has write-related SMB share permissions"]
+        if writable_shares else []
     )
     if share_checks_run:
         if not displayed_shares and not share_failed_hosts:
