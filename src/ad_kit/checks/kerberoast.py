@@ -65,15 +65,17 @@ def kerberoast_check(
         / "kerberoastable-users.txt"
     )
 
+    credential = f"{domain}/{username}:{password}"
     output = run_check(
         "kerberoast",
         [
             "GetUserSPNs.py",
-            f"{domain}/{username}:{password}",
+            credential,
             "-dc-ip", dc_ip,
             "-request",
             "-outputfile", str(output_file),
         ],
+        sensitive_values=[credential, password],
         kerberos_dc=dc_ip,
     )
 

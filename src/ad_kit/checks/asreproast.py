@@ -8,7 +8,7 @@ Checks implemented within this module are intended to identify accounts
 susceptible to AS-REP roasting attacks.
 """
 
-from ad_kit.core.checks import run_check
+from ad_kit.core.checks import CheckEvidence, append_captured_evidence, run_check
 from ad_kit.core.finding import Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
 from ad_kit.core.privileged import get_account_privileged_groups
@@ -102,6 +102,7 @@ def asreproast_check(
         return results, findings
 
     accounts = []
+    redacted_hashes = []
 
     for line in output_file.read_text(encoding="utf-8").splitlines():
 
@@ -115,6 +116,14 @@ def asreproast_check(
             continue
 
         accounts.append(account)
+        principal, separator, _ = line.partition(":")
+        if separator:
+            redacted_hashes.append(f"{principal}:[REDACTED]")
+
+    if redacted_hashes:
+        append_captured_evidence([
+            CheckEvidence("asreproast-hashes", [], "\n".join(redacted_hashes), "")
+        ])
 
     results["accounts"] = sorted(set(accounts))
     results["account_count"] = len(results["accounts"])

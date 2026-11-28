@@ -9,7 +9,23 @@ from rich.console import Console
 from ad_kit.checks import smb
 from ad_kit.commands.checks import unauthenticated
 from ad_kit.core import util
+from ad_kit.core.checks import CheckEvidence, append_captured_evidence, capture_check_evidence
 from ad_kit.reporting import html, json, markdown, results
+
+
+def test_share_access_captures_evidence_from_parallel_workers(monkeypatch):
+    def check(host, *_args):
+        append_captured_evidence([
+            CheckEvidence(f"smb-share-access-{host}", [], f"Target: {host}", "")
+        ])
+        return [], []
+
+    monkeypatch.setattr(unauthenticated, "smb_share_access_check", check)
+    with capture_check_evidence() as records, util.check_workers(2):
+        unauthenticated._check_share_access(["one", "two"], "dc", "user", "password")
+    assert [record.name for record in records] == [
+        "smb-share-access-one", "smb-share-access-two",
+    ]
 
 
 def test_share_access_uses_read_only_opens_and_reports_partial_errors(monkeypatch, tmp_path):
@@ -267,7 +283,7 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     assert len(messages) == 1
     assert "Read-only IPC$ and print$ shares are omitted" in messages[0]
     assert "evidence directory" not in messages[0]
-    assert "Standard User has write-related SMB share permissions" in table
+    assert "Standard User has write-related SMB share permissions" not in table
     assert re.search(r"┘ *\n\[\*\] Read-only IPC\$ and print\$", table)
     finding = next(finding for finding in results._findings if finding.id == "SMB-004")
     assert "identified multiple Server Message Block (SMB) shares" in finding.commentary
@@ -334,7 +350,7 @@ def test_share_finding_single_share_or_none(monkeypatch, tmp_path, permissions, 
     unauthenticated.run_smb_checks("secret")
     finding = next((f for f in results._findings if f.id == "SMB-004"), None)
     assert (finding is not None) is expected
-    assert ("Standard User has write-related SMB share permissions" in output.getvalue()) is expected
+    assert "Standard User has write-related SMB share permissions" not in output.getvalue()
     if finding:
         assert "identified one Server Message Block (SMB) share" in finding.commentary
         assert "Where effective file-write access is available" in finding.commentary

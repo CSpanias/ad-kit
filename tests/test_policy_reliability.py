@@ -153,8 +153,9 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert len(commands) == 3
 
     text = output.getvalue()
-    assert "\x1b[38;2;243;13;35;48;2;255;255;204m1. Creating a DNS record\x1b[0m" in text
-    assert "Standard User can create DNS records" in text
+    assert "1. Creating a DNS record" in text
+    assert "Standard User can create DNS records" not in text
+    assert "\x1b[48;2;255;255;204m" not in text
     assert text.count("$ ") == len(commands)
     assert "successfully added" in text
     assert "successfully removed" in text
@@ -173,6 +174,13 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert "### Evidence\n\n" in sections["Commentary"]
     assert "Evidence" not in sections
     assert "<h3>Evidence</h3>" in render_html(recorded)
+    preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
+    preview = preview.split("</details>")[0]
+    assert "1. Creating a DNS record" in preview
+    assert "2. Checking the DNS record via LDAP" in preview
+    assert "successfully added" in preview and "successfully removed" in preview
+    assert "standard-secret" not in preview and "admin-secret" not in preview
+    assert "[REDACTED]" in preview
 
 
 def test_maq_without_finding_does_not_display_evidence(monkeypatch, tmp_path):
@@ -380,9 +388,8 @@ def test_mixed_policy_reports_only_known_weaknesses(monkeypatch):
     monkeypatch.setattr(policy, "record_incomplete", lambda *args: incomplete.append(args))
     policy.run_password_policy_checks("password")
     assert len(findings) == 1
-    assert output.getvalue().index("Weak default password or account lockout policy") < (
-        output.getvalue().index("Minimum Length")
-    )
+    assert "Weak default password or account lockout policy" not in output.getvalue()
+    assert "Minimum Length" in output.getvalue()
     assert "Minimum password length" in findings[0].commentary
     assert "Password history" not in findings[0].commentary
     assert "lockout duration" not in findings[0].commentary

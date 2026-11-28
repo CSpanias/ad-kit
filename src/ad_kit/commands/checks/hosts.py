@@ -2,8 +2,9 @@ from rich.table import Table
 
 from ad_kit.checks.nopac import nopac_check
 from ad_kit.checks.scriptpath import scriptpath_check
-from ad_kit.core.checks import get_evidence_dir
-from ad_kit.core.console import console, highlighted_text, print_info, print_section
+from ad_kit.core.checks import capture_check_evidence, format_check_evidence, get_evidence_dir
+from ad_kit.core.console import console, print_info, print_section
+from ad_kit.core.finding import ScreenshotStep
 from ad_kit.core.util import progress, require_session
 from ad_kit.reporting.results import record_findings, record_incomplete
 
@@ -34,7 +35,9 @@ def run_nopac_checks(
 
     print_section("NoPAC Check")
 
-    with progress("Checking discovered Domain Controllers for NoPAC..."):
+    with capture_check_evidence() as evidence, progress(
+        "Checking discovered Domain Controllers for NoPAC..."
+    ):
         results, findings = nopac_check(
             dc_ips,
             standard_user,
@@ -71,9 +74,13 @@ def run_nopac_checks(
             f"[{status_style}]{result['status']}[/{status_style}]",
         )
 
-    if findings:
-        console.print(highlighted_text("NoPAC vulnerability detected"))
     console.print(table)
+    for finding in findings:
+        names = {f"nopac-{host.replace(':', '-')}" for host in finding.affected_assets}
+        finding.screenshot_steps.extend(
+            ScreenshotStep("NoPAC ticket comparison", format_check_evidence(record))
+            for record in evidence if record.name in names
+        )
     record_findings(findings)
 
 def run_scriptpath_checks(
@@ -145,29 +152,28 @@ def run_scriptpath_checks(
             "N/A",
         )
 
-    if findings:
-        console.print(highlighted_text("Logon script writable by Standard User"))
     console.print(table)
 
     evidence_lines: list[str] = []
+    screenshot_steps: list[ScreenshotStep] = []
     incomplete_paths: set[tuple[str, str]] = set()
     for result in results:
         if result["error"]:
             incomplete_paths.add((result["resolved_path"], result["error"]))
-        evidence_lines.extend(
-            [
-                f"User: {result['username']}",
-                f"ScriptPath: {result['script_path']}",
-                f"Resolved Path: {result['resolved_path']}",
-                (
-                    "Standard User Write Access: "
-                    f"{result['standard_user_writable']}"
-                ),
-                f"ACL Entries: {'; '.join(result['acl_entries']) or 'Unavailable'}",
-                f"Notes: {result['error'] or 'None'}",
-                "",
-            ]
-        )
+        lines = [
+            f"User: {result['username']}",
+            f"ScriptPath: {result['script_path']}",
+            f"Resolved Path: {result['resolved_path']}",
+            f"Standard User Write Access: {result['standard_user_writable']}",
+            f"ACL Entries: {'; '.join(result['acl_entries']) or 'Unavailable'}",
+            f"Notes: {result['error'] or 'None'}",
+        ]
+        evidence_lines.extend([*lines, ""])
+        if result["standard_user_writable"] == "Yes":
+            output = "\n".join(lines)
+            if std_pass:
+                output = output.replace(std_pass, "[REDACTED]")
+            screenshot_steps.append(ScreenshotStep("Writable logon script", output))
     (get_evidence_dir() / "scriptpath-permissions.txt").write_text(
         "\n".join(evidence_lines),
         encoding="utf-8",
@@ -176,4 +182,6 @@ def run_scriptpath_checks(
     for path, error in sorted(incomplete_paths):
         record_incomplete("scriptPath", path, error, notify=False)
 
+    for finding in findings:
+        finding.screenshot_steps.extend(screenshot_steps)
     record_findings(findings)

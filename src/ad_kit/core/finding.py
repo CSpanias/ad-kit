@@ -24,6 +24,12 @@ class ScreenshotEvidence:
 
 
 @dataclass
+class ScreenshotStep:
+    title: str
+    output: str = ""
+
+
+@dataclass
 class Finding:
     """
     Represents a security finding identified during an
@@ -70,6 +76,9 @@ class Finding:
 
         screenshot_evidence:
             Optional structured evidence cards for the HTML report.
+
+        screenshot_steps:
+            Ordered, redacted check output for the HTML screenshot view.
     """
 
     id: str
@@ -88,3 +97,4 @@ class Finding:
     show_evidence: bool = True
     evidence_in_commentary: bool = False
     screenshot_evidence: list[ScreenshotEvidence] = field(default_factory=list)
+    screenshot_steps: list[ScreenshotStep] = field(default_factory=list)

@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 from ad_kit.cli import app
 from ad_kit.commands import check
 from ad_kit.core.checks import ANSI_ESCAPE_PATTERN
-from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotEvidence
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotEvidence, ScreenshotStep
 from ad_kit.core.findings import load_finding
 from ad_kit.reporting import html, introductions, markdown, results
 from ad_kit.reporting import json as json_report
@@ -88,7 +88,7 @@ def test_screenshot_cards_render_structured_evidence_and_escape_values():
     assert "background: #ffffcc; border: 1px solid #a52b26" in report
 
 
-def test_screenshot_cards_use_recorded_table_list_and_assets():
+def test_screenshot_cards_do_not_substitute_report_prose_for_missing_output():
     finding = Finding(
         "TEST-001", "Example <finding>", "", "",
         evidence=["Evidence <one>"],
@@ -99,18 +99,27 @@ def test_screenshot_cards_use_recorded_table_list_and_assets():
     preview = html.render_html([finding]).split('<details class="screenshot-preview">')[1]
     preview = preview.split("</details>")[0]
     assert "Example &lt;finding&gt;" in preview
-    assert "<th>Host</th><th>Share</th>" in preview
-    assert "<td>dc</td><td>x&amp;y</td>" in preview
-    assert "Evidence &lt;one&gt;" in preview
-    assert "<h3>Affected assets</h3><ul><li>dc1</li></ul>" in preview
+    assert "No screenshot-ready check output was captured" in preview
+    assert "Evidence &lt;one&gt;" not in preview
+    assert "<th>Host</th>" not in preview
+    assert "dc1" not in preview
 
-    finding.evidence.clear()
-    finding.evidence_table = None
-    finding.affected_assets = ["dc1", "dc2"]
+
+def test_screenshot_steps_share_one_card_and_escape_output():
+    finding = Finding(
+        "TEST-002", "Example", "", "", evidence=["Report prose"],
+        screenshot_steps=[
+            ScreenshotStep("1. Find <accounts>", "Target: dc\n  <account>&"),
+            ScreenshotStep("2. Validate", "Bind failed"),
+        ],
+    )
     report = html.render_html([finding])
-    assert "<h3>Affected assets</h3><ul><li>dc1</li><li>dc2</li></ul>" in report
-    finding.affected_assets.clear()
-    assert "No supporting evidence was recorded for this finding." in html.render_html([finding])
+    preview = report.split('<details class="screenshot-preview">')[1].split("</details>")[0]
+    assert preview.count('class="screenshot-card"') == 1
+    assert "1. Find &lt;accounts&gt;" in preview
+    assert "Target: dc\n  &lt;account&gt;&amp;" in preview
+    assert preview.index("1. Find") < preview.index("2. Validate") < preview.index("Bind failed")
+    assert "Report prose" not in preview
 
 
 def test_screenshot_cards_omit_introductions_but_report_evidence_keeps_them():
@@ -124,7 +133,7 @@ def test_screenshot_cards_omit_introductions_but_report_evidence_keeps_them():
     evidence = report.split("<summary>Evidence</summary>")[1].split("</details>")[0]
     assert "Evidence introduction." not in preview
     assert "The following shares had access:" not in preview
-    assert "<td>Data</td>" in preview
+    assert "<td>Data</td>" not in preview
     assert "<p>Evidence introduction.</p>" in evidence
     assert "<p>The following shares had access:</p>" in evidence
 

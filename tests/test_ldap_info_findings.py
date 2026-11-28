@@ -7,6 +7,7 @@ from rich.console import Console
 
 from ad_kit.checks import ldap_info
 from ad_kit.commands.checks import privileged
+from ad_kit.core.checks import CheckEvidence, append_captured_evidence
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.reporting import json as json_report
 from ad_kit.reporting import sureformat
@@ -97,6 +98,36 @@ def test_ldap_info_table_shows_masked_previews(monkeypatch):
     assert "token=abc" not in text
     assert "TestSecret" not in text
     assert "abc" not in text
+
+
+def test_ldap_info_screenshot_redacts_all_sensitive_attribute_values(monkeypatch):
+    findings = []
+    monkeypatch.setattr(privileged, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
+    })
+    monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(privileged, "record_findings", findings.extend)
+
+    def check(*_args):
+        append_captured_evidence([CheckEvidence(
+            "ldap-info", [],
+            "Target: dc\nObject: 'CN=alice'\n"
+            "  sAMAccountName: 'alice'\n  description: 'password=secret'\n"
+            "  info: 'token=abc'\n  userPassword: 'fake-hash'\n"
+            "  unixUserPassword: 'another-hash'",
+            "",
+        )])
+        return {
+            "descriptions": [{"user": "alice", "value": "password=secret"}],
+            "info_fields": [], "user_passwords": [], "unix_passwords": [],
+        }
+
+    monkeypatch.setattr(privileged, "ldap_info_check", check)
+    privileged.run_ldap_info_checks("password")
+    output = findings[0].screenshot_steps[0].output
+    assert "sAMAccountName: 'alice'" in output
+    assert output.count("[REDACTED]") == 4
+    assert all(value not in output for value in ("password=secret", "token=abc", "fake-hash"))
 
 
 def test_ldap_info_reports_unparsed_password_result_without_exposing_it(monkeypatch):

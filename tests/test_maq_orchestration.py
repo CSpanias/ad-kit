@@ -48,7 +48,9 @@ def test_maq_quota_value_color(
     })
     monkeypatch.setattr(policy, "progress", fake_progress)
     monkeypatch.setattr(policy, "maq_check", lambda *_args: results)
-    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
+    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
+        evidence=[], screenshot_steps=[],
+    ))
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
     monkeypatch.setattr(policy.console, "print", fake_print)
 
@@ -88,7 +90,9 @@ def test_maq_admin_cleanup_uses_ldap(monkeypatch):
         policy, "delete_machine_account",
         lambda *args: commands.append(args) or True,
     )
-    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
+    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
+        evidence=[], screenshot_steps=[],
+    ))
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
 
     policy.run_maq_checks("standard-secret")
@@ -129,7 +133,9 @@ def test_maq_admin_cleanup_can_be_declined(monkeypatch):
         lambda *_args: pytest.fail("Declined cleanup must not run"),
     )
     monkeypatch.setattr(policy, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
-    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
+    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
+        evidence=[], screenshot_steps=[],
+    ))
     monkeypatch.setattr(policy, "record_findings", lambda entries: findings.extend(entries))
 
     policy.run_maq_checks("standard-secret")
@@ -178,7 +184,9 @@ def test_maq_reports_failed_cleanup_before_prompt_and_warns_only_at_end(monkeypa
         lambda *_args: console.print("[!] Manual cleanup required.", markup=False),
     )
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
-    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
+    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
+        evidence=[], screenshot_steps=[],
+    ))
     policy.run_maq_checks("password")
     text = output.getvalue()
     assert "Standard user cleanup failed.\nRetry machine account cleanup" in text
@@ -224,7 +232,9 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
         }
 
     monkeypatch.setattr(policy, "maq_check", check)
-    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
+    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
+        evidence=[], screenshot_steps=[],
+    ))
     monkeypatch.setattr(policy, "record_findings", findings.extend)
     policy.run_maq_checks("password")
     text = output.getvalue()
@@ -237,16 +247,21 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     assert "Object: container" not in text
     assert "1. Checking MAQ" in text
     assert "2. Creating a machine account" in text
-    assert "\x1b[38;2;243;13;35;48;2;255;255;204m1. Checking MAQ\x1b[0m" in text
-    assert "\x1b[38;2;243;13;35;48;2;255;255;204m2. Creating a machine account\x1b[0m" in text
+    assert "\x1b[48;2;255;255;204m" not in text
     assert text.count("1. Checking MAQ") == 1
     assert (
         "ms-DS-MachineAccountQuota: 10\n"
         "Method: authenticated SMB read of linked policy templates"
     ) in text
     assert "Result: Unknown" in text
-    assert len(text.splitlines()) < 36
+    assert len(text.splitlines()) < 30
     assert not any("manual remediation" in item for item in findings[0].evidence)
+    steps = findings[0].screenshot_steps
+    assert [step.title for step in steps] == ["1. Checking MAQ", "2. Creating a machine account"]
+    assert "Target DC: dc\nms-DS-MachineAccountQuota: 10" in steps[0].output
+    assert "Method: authenticated SMB read of linked policy templates" in steps[0].output
+    assert "insufficientAccessRights" in steps[1].output
+    assert "Object: container" not in "".join(step.output for step in steps)
 
 
 @pytest.mark.parametrize("retry", [True, False])
@@ -402,7 +417,9 @@ def test_maq_failed_admin_cleanup_warns_after_evidence(monkeypatch, raises):
     monkeypatch.setattr(
         policy, "record_incomplete", lambda *args, **kwargs: incomplete.append(args)
     )
-    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
+    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
+        evidence=[], screenshot_steps=[],
+    ))
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
     monkeypatch.setattr(
         policy, "warn_test_artifact_remaining",

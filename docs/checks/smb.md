@@ -38,9 +38,6 @@ host. The console groups shares by host and reported permissions, omitting
 read-only `IPC$` and `print$` entries. Writable entries for these shares remain
 visible. Probe evidence remains in the evidence directory, and the
 omission does not affect findings.
-Confirmed configuration findings and write-related share permissions are
-highlighted above their respective tables. Read-only shares and unknown
-results do not trigger a finding highlight.
 
 ## What it checks
 
@@ -108,10 +105,8 @@ and evidence sections are omitted from the report; per-host probe evidence
 remains in the evidence directory.
 
 For confirmed anonymous-enumeration findings, the console displays one current-run
-sample with a highlighted banner identifying the kinds of names returned with
-empty credentials. It shows the actual probe and observed names, limited to ten
+sample showing the actual probe and observed names, limited to ten
 per list. Names are unquoted, with control characters and backslashes escaped.
-The observation is highlighted above the evidence.
 It prefers a controller and falls back to another host with share names.
 Evidence for other hosts remains in the evidence directory.
 

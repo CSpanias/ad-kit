@@ -23,7 +23,7 @@ from ad_kit.checks import (
 from ad_kit.checks.ldap_info import is_sensitive_value
 from ad_kit.commands.checks import policy, privileged, unauthenticated
 from ad_kit.core import privileged as privileged_helpers
-from ad_kit.core.checks import CheckEvidence, append_captured_evidence
+from ad_kit.core.checks import CheckEvidence, append_captured_evidence, capture_check_evidence
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import Finding
 from ad_kit.core.findings import format_counted_commentary
@@ -119,6 +119,22 @@ def test_kerberoast_empty_result_is_not_a_parse_error(monkeypatch, tmp_path):
     assert result["accounts"] == [] and findings == []
 
 
+def test_kerberoast_marks_embedded_credentials_as_sensitive(monkeypatch, tmp_path):
+    calls = []
+
+    def run(_name, command, **kwargs):
+        calls.append((command, kwargs))
+        return "No entries found!"
+
+    monkeypatch.setattr(kerberoast, "run_check", run)
+    monkeypatch.setattr(kerberoast, "get_artefacts_dir", lambda: tmp_path)
+    kerberoast.kerberoast_check("dc", "example.test", "user", "secret")
+    command, options = calls[0]
+    assert command[1] == "example.test/user:secret"
+    assert command[1] in options["sensitive_values"]
+    assert "secret" in options["sensitive_values"]
+
+
 @pytest.mark.parametrize(("count", "phrase"), [(1, "account was"), (2, "accounts were")])
 def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, count, phrase):
     accounts = [f"user{i}" for i in range(count)]
@@ -145,6 +161,19 @@ def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, co
     assert f"A total of {count_word} {phrase.split()[0]} configured" in (
         privileged_findings[0].commentary
     )
+
+
+def test_asreproast_captured_output_redacts_hashes(monkeypatch, tmp_path):
+    (tmp_path / "domain-users-filtered.txt").write_text("alice\n", encoding="utf-8")
+    (tmp_path / "asreproastable-users.txt").write_text(
+        "$krb5asrep$23$alice@example.test:secret-hash\n", encoding="utf-8",
+    )
+    monkeypatch.setattr(asreproast, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(asreproast, "run_check", lambda *_args, **_kwargs: "")
+    with capture_check_evidence() as records:
+        asreproast.asreproast_check("dc", "example.test")
+    assert records[0].stdout == "$krb5asrep$23$alice@example.test:[REDACTED]"
+    assert "secret-hash" not in records[0].stdout
 
 
 @pytest.mark.parametrize("module", [password_not_required, password_never_expires])
@@ -552,9 +581,9 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
     assert all(row[4] == "dc.example.test" for row in validations)
     assert "LDAP Validation" in text and "Unknown" in text
     assert "PC1$: TGT successfully obtained." in text
-    color = "\x1b[38;2;243;13;35;48;2;255;255;204m"
-    assert f"{color}1. Finding pre-created accounts and requesting TGTs\x1b[0m" in text
-    assert f"{color}2. Validating TGTs against LDAP\x1b[0m" in text
+    assert "1. Finding pre-created accounts and requesting TGTs" in text
+    assert "2. Validating TGTs against LDAP" in text
+    assert "\x1b[48;2;255;255;204m" not in text
     assert text.count("2. Validating TGTs against LDAP") == 1
     assert "nxc" not in text
     assert "authenticated as PC1$" in text and "LDAP failed" in text
@@ -562,6 +591,16 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
     assert incomplete == [("Pre2K LDAP validation", "PC2$", "LDAP failed")]
     assert recorded == [finding] and "`PC1$` authenticated to LDAP" in finding.evidence[0]
     assert "secret" not in text
+    preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
+    preview = preview.split("</details>")[0]
+    assert preview.count('class="screenshot-card"') == 1
+    assert "1. Finding pre-created accounts and requesting TGTs" in preview
+    assert "PC1$: TGT successfully obtained." in preview
+    assert "2. Validating TGTs against LDAP" in preview
+    assert "Bind response: authenticated as PC1$" in preview
+    assert "LDAP failed" in preview
+    assert "secret" not in preview and "ticket-1" not in preview
+    assert "`PC1$` authenticated to LDAP using a Kerberos TGT." not in preview
 
 
 def test_pre2k_invalid_ticket_preserves_tgt_finding(monkeypatch):
@@ -1195,13 +1234,14 @@ def test_ldap_info_displays_accounts_without_sensitive_values(monkeypatch):
 @pytest.mark.parametrize("has_finding", [True, False])
 def test_coercion_shows_only_matching_redacted_example(monkeypatch, has_finding):
     output = io.StringIO()
+    recorded = []
     monkeypatch.setattr(
         privileged, "console",
         Console(file=output, width=160, force_terminal=True, color_system="truecolor"),
     )
     monkeypatch.setattr(privileged, "print_section", lambda title: print(title, file=output))
     monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(privileged, "record_findings", lambda *_args: None)
+    monkeypatch.setattr(privileged, "record_findings", recorded.extend)
     monkeypatch.setattr(privileged, "require_session", lambda: {"standard_user": "user"})
     monkeypatch.setattr(privileged, "coercion_check", lambda *_args: {
         "coercion_dcs": {
@@ -1237,14 +1277,17 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, has_finding)
     assert ("VULNERABLE, DFSCoerce" in text) is has_finding
     assert ("VULNERABLE, MSEven" in text) is has_finding
     assert ("DC1 WebClient Service enabled" in text) is has_finding
-    for label in ("Authentication coercion methods", "WebClient service enabled"):
-        assert (f"\x1b[38;2;243;13;35;48;2;255;255;204m{label}\x1b[0m" in text) is has_finding
-    if has_finding:
-        assert text.index("Authentication coercion methods") < text.index("VULNERABLE, DFSCoerce")
-        assert text.index("WebClient service enabled") < text.index("DC1 WebClient Service enabled")
+    assert "Authentication coercion methods" not in text
+    assert "WebClient service enabled" not in text
+    assert "\x1b[48;2;255;255;204m" not in text
     assert "DC2 VULNERABLE" not in text
     assert "DC2 WebClient Service enabled" not in text
     assert "password" not in text
+    if has_finding:
+        preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
+        preview = preview.split("</details>")[0]
+        assert "VULNERABLE, DFSCoerce" in preview and "DC1 WebClient Service enabled" in preview
+        assert "DC2 VULNERABLE" not in preview and "password" not in preview
 
 
 def test_coercion_methods_are_shown_for_each_host(monkeypatch):
@@ -1322,13 +1365,7 @@ def test_spooler_only_coercion_shows_matching_service_evidence(monkeypatch):
     monkeypatch.setattr(privileged, "capture_check_evidence", evidence)
     privileged.run_coercion_checks("pw")
     assert "DC1 Spooler service enabled" in output.getvalue()
-    assert (
-        "\x1b[38;2;243;13;35;48;2;255;255;204mPrint Spooler service enabled\x1b[0m"
-        in output.getvalue()
-    )
-    assert output.getvalue().index("Print Spooler service enabled") < output.getvalue().index(
-        "DC1 Spooler service enabled"
-    )
+    assert "Print Spooler service enabled" not in output.getvalue()
     assert "DC2 Spooler service enabled" not in output.getvalue()
     assert findings[0].evidence_table is None
     assert "DC1" in findings[0].evidence[0]
@@ -1341,6 +1378,34 @@ def test_coercion_commentary_combines_explanation_and_examples():
     assert (
         "attacker-controlled systems. Techniques such as PrinterBug" in commentary
     )
+
+
+def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
+    findings = []
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+        "domain_computers_exported": True,
+    })
+    monkeypatch.setattr(policy, "require_collected_data", lambda *_args: None)
+    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(policy, "record_findings", findings.extend)
+
+    def check(*_args):
+        append_captured_evidence([
+            CheckEvidence("local-admin-WS01", [], "Target: WS01\nResult: succeeded", ""),
+            CheckEvidence("local-admin-DC01", [], "Target: DC01\nResult: succeeded", ""),
+            CheckEvidence("local-admin-WS02", [], "Target: WS02\nResult: denied", ""),
+        ])
+        return {"hosts": ["WS01"], "domain_controllers": ["DC01"]}
+
+    monkeypatch.setattr(policy, "local_admin_check", check)
+    policy.run_local_admin_checks("password")
+    assert [step.output for step in findings[0].screenshot_steps] == [
+        "Target: WS01\nResult: succeeded"
+    ]
+    assert [step.output for step in findings[1].screenshot_steps] == [
+        "Target: DC01\nResult: succeeded"
+    ]
 
 
 @pytest.mark.parametrize("kind", ["local_admin", "adcs", "pre2k", "tombstone"])
@@ -1367,9 +1432,7 @@ def test_other_checks_show_known_affected_objects(monkeypatch, tmp_path, kind):
         })
         module.run_local_admin_checks("pw")
         expected = "WS01"
-        assert output.getvalue().index("Standard User has indicated administrative access") < (
-            output.getvalue().index("WS01")
-        )
+        assert "Standard User has indicated administrative access" not in output.getvalue()
     elif kind == "adcs":
         monkeypatch.setattr(module, "adcs_check", lambda *_args: ({"ESC1": ["Template1"]}, []))
         monkeypatch.setattr(module, "print_info", lambda *_args: None)
@@ -1384,7 +1447,7 @@ def test_other_checks_show_known_affected_objects(monkeypatch, tmp_path, kind):
                 "tgt_obtained": True,
                 "account_tgts": {"oldpc": "Successful"},
             },
-            [object()],
+            [Finding("PRE2K-001", "Pre2k", "", "")],
         ))
         module.run_pre2k_checks("pw")
         expected = "OLDPC$"
@@ -1461,7 +1524,7 @@ def test_tombstone_table_and_notes_remain_per_controller(monkeypatch):
     text = output.getvalue()
     assert "Domain Controller" not in text and "Deleted Objects" not in text
     assert text.count("Standard User Access") == 2
-    assert text.count("Deleted AD objects accessible to Standard User") == 1
+    assert "Deleted AD objects accessible to Standard User" not in text
     assert notes == [
         "A total of 1 deleted object was identified on the DC1 DC.",
         "A total of 0 deleted objects were identified on the DC2 DC.",
@@ -1488,7 +1551,7 @@ def test_local_admin_dc_finding_preserves_affected_hosts(monkeypatch):
 
 def test_privileged_summary_omits_member_list(monkeypatch):
     output = io.StringIO()
-    findings = [object()]
+    findings = [Finding("PRIV-001", "Privileged accounts", "", "")]
     recorded_findings = []
     monkeypatch.setattr(privileged, "console", Console(file=output, width=160))
     monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
@@ -1514,7 +1577,7 @@ def test_privileged_summary_omits_member_list(monkeypatch):
     text = output.getvalue()
     assert "Domain Admins" in text and "adminCount=1 accounts" in text
     assert "Excessive" in text and "Review" in text
-    assert "Privileged membership or protected account population warrants review" in text
+    assert "Privileged membership or protected account population warrants review" not in text
     assert "Accounts Requiring Review" not in text
     assert all(member not in text for member in ("alice", "bob", "stale"))
     assert findings in recorded_findings

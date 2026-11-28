@@ -5,15 +5,10 @@ Provides consistent Rich-based output across the application.
 """
 
 from rich.console import Console
-from rich.padding import Padding
 from rich.table import Table
 from rich.text import Text
 
 console = Console()
-
-
-def highlighted_text(message: str) -> Padding:
-    return Padding(Text(message, style="#f30d23"), (1, 1), style="on #ffffcc", expand=False)
 
 
 def object_text(objects: list[str]) -> Text:

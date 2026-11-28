@@ -18,6 +18,7 @@ from rich.console import Console
 from ad_kit.checks import scriptpath
 from ad_kit.commands.checks import hosts
 from ad_kit.core.exceptions import CheckExecutionError
+from ad_kit.core.finding import Finding
 
 
 def test_scriptpath_check_reports_paths_and_writable_scripts(monkeypatch):
@@ -319,7 +320,7 @@ def test_host_check_tables_do_not_repeat_section_heading(
     })
     monkeypatch.setattr(hosts, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(hosts, "record_findings", lambda *_args: None)
-    findings = [object()] if with_finding else []
+    findings = [Finding("TEST-001", "Test", "", "", affected_assets=["dc"])] if with_finding else []
     if check_name == "nopac":
         monkeypatch.setattr(hosts, "nopac_check", lambda *_args: ([{
             "dc_ip": "dc", "with_pac_size": 1800, "without_pac_size": 1700,
@@ -347,7 +348,7 @@ def test_host_check_tables_do_not_repeat_section_heading(
     assert text.count(heading) == 1
     if redundant_title != heading:
         assert redundant_title not in text
-    assert (highlight in text) is with_finding
+    assert highlight not in text
 
 
 def test_security_descriptor_without_dacl_is_reported_as_unrestricted():

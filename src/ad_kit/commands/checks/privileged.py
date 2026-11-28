@@ -27,13 +27,12 @@ from ad_kit.core.checks import (
 from ad_kit.core.console import (
     account_group_table,
     console,
-    highlighted_text,
     object_text,
     print_info,
     print_section,
 )
 from ad_kit.core.exceptions import ADKitError
-from ad_kit.core.finding import EvidenceTable
+from ad_kit.core.finding import EvidenceTable, ScreenshotStep
 from ad_kit.core.findings import (
     format_counted_commentary,
     load_finding,
@@ -78,20 +77,33 @@ def run_privileged_group_checks(
 
     with progress("Reviewing privileged group membership..."):
 
-        privileged_results, findings = (
-            privileged_excessive_check(
+        with capture_check_evidence() as privilege_evidence:
+            privileged_results, findings = privileged_excessive_check(
                 session_data["dc_ip"],
                 session_data["standard_user"],
                 std_pass,
             )
-        )
+        for finding in findings:
+            names = {"privileged-enabled-users"}
+            if finding.id == "PRIV-001":
+                names.add("privileged-groups")
+            finding.screenshot_steps.extend(
+                ScreenshotStep("Privileged account enumeration", format_check_evidence(record))
+                for record in privilege_evidence if record.name in names
+            )
         record_findings(findings)
-        builtin_accounts, builtin_account_findings = builtin_accounts_check(
-            session_data["dc_ip"],
-            session_data["domain"],
-            session_data["standard_user"],
-            std_pass,
-        )
+        with capture_check_evidence() as builtin_evidence:
+            builtin_accounts, builtin_account_findings = builtin_accounts_check(
+                session_data["dc_ip"],
+                session_data["domain"],
+                session_data["standard_user"],
+                std_pass,
+            )
+        for finding in builtin_account_findings:
+            finding.screenshot_steps.extend(
+                ScreenshotStep("Built-in account status", format_check_evidence(record))
+                for record in builtin_evidence if record.name == "builtin-account-status"
+            )
         record_findings(builtin_account_findings)
         administrative_accounts = {
             member
@@ -107,14 +119,15 @@ def run_privileged_group_checks(
                 "excluding default controller groups only."
             )
 
-        dcsync_trustees = dcsync_check(
-            session_data["dc_ip"],
-            session_data["domain"],
-            session_data["standard_user"],
-            std_pass,
-            administrative_accounts,
-            dc_hostnames,
-        )
+        with capture_check_evidence() as dcsync_evidence:
+            dcsync_trustees = dcsync_check(
+                session_data["dc_ip"],
+                session_data["domain"],
+                session_data["standard_user"],
+                std_pass,
+                administrative_accounts,
+                dc_hostnames,
+            )
 
     expected_dcsync_sids = _expected_dcsync_sids(session_data)
     dcsync_trustees = [
@@ -134,6 +147,11 @@ def run_privileged_group_checks(
         )
     ]
     replication_findings = dcsync_findings(dcsync_trustees)
+    for finding in replication_findings:
+        finding.screenshot_steps.extend(
+            ScreenshotStep("DCSync access control", format_check_evidence(record))
+            for record in dcsync_evidence if record.name == "dcsync-rights"
+        )
     record_findings(replication_findings)
 
     table = Table()
@@ -170,8 +188,6 @@ def run_privileged_group_checks(
         ),
     )
 
-    if findings:
-        console.print(highlighted_text("Privileged membership or protected account population warrants review"))
     console.print(table)
 
     account_table = Table(title="Built-in Account Status")
@@ -197,8 +213,6 @@ def run_privileged_group_checks(
         account_table.add_row(label, account["account_name"], status)
 
     console.print()
-    if builtin_account_findings:
-        console.print(highlighted_text("Built-in account configuration warrants review"))
     console.print(account_table)
 
     dcsync_table = Table(title="Unexpected DCSync Principals")
@@ -219,8 +233,6 @@ def run_privileged_group_checks(
         dcsync_table.add_row("No unexpected trustees found", "", "", "")
 
     console.print()
-    if replication_findings:
-        console.print(highlighted_text("Unexpected DCSync-related replication rights"))
     console.print(dcsync_table)
 
 
@@ -246,7 +258,7 @@ def run_delegation_checks(
 
         std_pass = authenticate_standard_user()
 
-    with progress("Reviewing delegation configuration..."):
+    with capture_check_evidence() as evidence, progress("Reviewing delegation configuration..."):
 
         delegation_results, findings = (
             delegation_check(
@@ -283,10 +295,13 @@ def run_delegation_checks(
         ]),
     )
 
-    if findings:
-        console.print(highlighted_text("Delegation configuration warrants review"))
     console.print(table)
 
+    for finding in findings:
+        finding.screenshot_steps.extend(
+            ScreenshotStep("Delegation configuration", format_check_evidence(record))
+            for record in evidence if record.name == "delegation-find"
+        )
     record_findings(findings)
 
 def run_kerberoast_checks(
@@ -310,7 +325,7 @@ def run_kerberoast_checks(
 
         std_pass = authenticate_standard_user()
 
-    with progress("Checking for Kerberoastable accounts..."):
+    with capture_check_evidence() as evidence, progress("Checking for Kerberoastable accounts..."):
 
         kerberoast_results, findings = (
             kerberoast_check(
@@ -321,12 +336,30 @@ def run_kerberoast_checks(
             )
         )
 
-    if findings:
-        console.print(highlighted_text("Accounts susceptible to Kerberoasting"))
     console.print(account_group_table(
         kerberoast_results["accounts"], kerberoast_results["privileged_groups"]
     ))
 
+    for finding in findings:
+        for record in evidence:
+            if record.name == "kerberoast":
+                def redact_hashes(text: str) -> str:
+                    return "\n".join(
+                        "[REDACTED Kerberos hash]" if "$krb5" in line.casefold() else line
+                        for line in text.splitlines()
+                    )
+
+                safe_record = CheckEvidence(
+                    record.name, record.command,
+                    redact_hashes(record.stdout), redact_hashes(record.stderr),
+                )
+                finding.screenshot_steps.append(
+                    ScreenshotStep("Kerberoastable accounts", format_check_evidence(safe_record))
+                )
+            elif finding.id == "KERB-002" and record.name == "privileged-groups":
+                finding.screenshot_steps.append(
+                    ScreenshotStep("Privileged group membership", format_check_evidence(record))
+                )
     record_findings(findings)
 
 def run_adcs_checks(
@@ -350,7 +383,7 @@ def run_adcs_checks(
 
         std_pass = authenticate_standard_user()
 
-    with progress("Reviewing AD CS configuration..."):
+    with capture_check_evidence() as evidence, progress("Reviewing AD CS configuration..."):
 
         adcs_results, findings = (
             adcs_check(
@@ -376,12 +409,15 @@ def run_adcs_checks(
 
         table.add_row(esc, str(count), object_text(adcs_results[esc]))
 
-    if findings:
-        console.print(highlighted_text("Insecure AD CS configuration"))
     console.print(table)
 
     print_info("Findings are currently generated for ESC1, ESC8 and ESC15.")
 
+    for finding in findings:
+        finding.screenshot_steps.extend(
+            ScreenshotStep("AD CS configuration", format_check_evidence(record))
+            for record in evidence if record.name == "adcs-find"
+        )
     record_findings(findings)
 
 def run_ldap_info_checks(
@@ -406,7 +442,7 @@ def run_ldap_info_checks(
 
         std_pass = authenticate_standard_user()
 
-    with progress("Reviewing LDAP attributes..."):
+    with capture_check_evidence() as evidence, progress("Reviewing LDAP attributes..."):
 
         ldap_info_results = (
             ldap_info_check(
@@ -480,7 +516,6 @@ def run_ldap_info_checks(
         for setting, user, attribute, value in sorted(set(exposed_accounts)):
             preview = (value[:4] if len(value) > 4 else "") + "[REDACTED]"
             detail_table.add_row(setting, object_text([user]), attribute, object_text([preview]))
-        console.print(highlighted_text("Potentially sensitive information in LDAP attributes"))
         console.print(detail_table)
     else:
         print_info("No sensitive LDAP attributes or password values found.")
@@ -515,6 +550,17 @@ def run_ldap_info_checks(
         finding.evidence.extend(
             ldap_info_results["user_passwords"] + ldap_info_results["unix_passwords"]
         )
+        for record in evidence:
+            if record.name != "ldap-info":
+                continue
+            output = re.sub(
+                r"(?im)^(  (?:description|info|userPassword|unixUserPassword): ).*$",
+                r"\1[REDACTED]",
+                record.stdout,
+            )
+            finding.screenshot_steps.append(
+                ScreenshotStep("LDAP information exposure", format_check_evidence(record, output))
+            )
         findings.append(finding)
 
     record_findings(findings)
@@ -569,8 +615,6 @@ def run_coercion_checks(
     if not coercible_dcs:
         table.add_row("Coercible DCs", "0", "-", "-")
 
-    if coercible_dcs or coercion_results["spooler_dcs"]:
-        console.print(highlighted_text("Authentication coercion or DC Print Spooler exposure"))
     console.print(table)
 
     if coercion_results["coercion_dcs"] or coercion_results["spooler_dcs"]:
@@ -641,9 +685,8 @@ def run_coercion_checks(
                 if sample:
                     if index:
                         console.print()
-                    console.print(highlighted_text(titles[record.name]))
-                    console.print(
-                        format_check_evidence(record, sample), markup=False, highlight=False
-                    )
+                    output = format_check_evidence(record, sample)
+                    console.print(output, markup=False, highlight=False)
+                    findings[0].screenshot_steps.append(ScreenshotStep(titles[record.name], output))
 
     record_findings(findings)

@@ -293,19 +293,19 @@ def test_smb_anonymous_evidence_limits_lists_without_invented_commands(monkeypat
     )
     text = output.getvalue()
     assert "[SMB Share and User Enumeration - Empty Credentials]" not in text
-    assert "Share names and user accounts returned with empty credentials" in text
+    assert "Share names and user accounts returned with empty credentials" not in text
     assert "\nTarget: DC" in text
     assert "public" in text and "user09" in text and "user10" not in text
     assert "2 additional row(s) omitted" in text
     assert "partial enumeration" in text and "$ nxc" not in text
 
 
-@pytest.mark.parametrize(("shares", "users", "banner"), [
-    ("  public\n", "", "Share names"),
-    ("", "  alice\n", "User accounts"),
-    ("  public\n", "  alice\n", "Share names and user accounts"),
+@pytest.mark.parametrize(("shares", "users"), [
+    ("  public\n", ""),
+    ("", "  alice\n"),
+    ("  public\n", "  alice\n"),
 ])
-def test_smb_evidence_banner_matches_observed_names(monkeypatch, shares, users, banner):
+def test_smb_evidence_preserves_observed_names_without_label(monkeypatch, shares, users):
     output = io.StringIO()
     monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
     record = unauthenticated.CheckEvidence(
@@ -318,11 +318,13 @@ def test_smb_evidence_banner_matches_observed_names(monkeypatch, shares, users, 
     )
     text = output.getvalue()
     assert "Enumeration - Empty Credentials]" not in text
-    assert f"{banner} returned with empty credentials" in text
+    assert "returned with empty credentials" not in text
+    assert ("public" in text) is bool(shares)
+    assert ("alice" in text) is bool(users)
     assert "identity unverified" in text
 
 
-def test_ldap_evidence_banner_is_red_on_yellow_without_border(monkeypatch):
+def test_ldap_evidence_has_no_finding_label(monkeypatch):
     output = io.StringIO()
     monkeypatch.setattr(
         unauthenticated, "console",
@@ -336,45 +338,14 @@ def test_ldap_evidence_banner_is_red_on_yellow_without_border(monkeypatch):
     )
     text = output.getvalue()
     assert not any(char in text for char in "┌┐└┘│─")
-    assert "\x1b[38;2;243;13;35;48;2;255;255;204m" in text
-    assert "User entries returned with empty credentials" in text
-    assert "\x1b[38;2;243;13;35;48;2;243;13;35m" not in text
-    assert "\x1b[1;38;2;243;13;35;48;2;255;255;204m" not in text
-    assert "\x1b[0m\nTarget: DC" in text
-
-
-def test_finding_highlight_wraps_with_padding_in_narrow_terminal():
-    output = io.StringIO()
-    console = Console(file=output, width=25, force_terminal=True, color_system="truecolor")
-    console.print(console_helpers.highlighted_text("Share names and user accounts returned"))
-
-    lines = output.getvalue().splitlines()
-    assert len(lines) == 4
-    background = "\x1b[48;2;255;255;204m"
-    assert lines[0] == lines[-1] == f"{background}{' ' * 25}\x1b[0m"
-    padding = "\x1b[48;2;255;255;204m \x1b[0m"
-    assert all(line.startswith(padding) and line.endswith(padding) for line in lines[1:-1])
-    assert all("\x1b[38;2;243;13;35;48;2;255;255;204m" in line for line in lines[1:-1])
-    plain_lines = [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in lines]
-    assert all(
-        len(line) <= 25 and line.startswith(" ") and line.endswith(" ")
-        for line in plain_lines
-    )
-
-
-def test_finding_highlight_has_padding_and_treats_markup_as_text():
-    output = io.StringIO()
-    console = Console(file=output, width=80)
-    console.print(console_helpers.highlighted_text("A [literal] finding"))
-
-    assert output.getvalue().splitlines() == [
-        " " * 21, " A [literal] finding ", " " * 21,
-    ]
+    assert "\x1b[48;2;255;255;204m" not in text
+    assert "User entries returned with empty credentials" not in text
+    assert "Target: DC" in text and "alice" in text
 
 
 @pytest.mark.parametrize("protocol", ["ldap", "smb"])
 @pytest.mark.parametrize("width", [120, 50])
-def test_enumeration_highlight_is_above_evidence(monkeypatch, protocol, width):
+def test_enumeration_evidence_has_no_finding_label(monkeypatch, protocol, width):
     output = io.StringIO()
     monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=width))
     if protocol == "ldap":
@@ -392,39 +363,20 @@ def test_enumeration_highlight_is_above_evidence(monkeypatch, protocol, width):
 
     assert unauthenticated._show_anonymous_evidence([record], [result], protocol)
     lines = output.getvalue().splitlines()
-    banner_line = next(i for i, line in enumerate(lines) if banner in line)
-    target_line = next(i for i, line in enumerate(lines) if "Target: DC" in line)
-    assert banner_line < target_line
+    assert banner not in output.getvalue()
+    assert any("Target: DC" in line for line in lines)
     assert any("alice" in line for line in lines)
     assert all(len(line) <= width for line in lines)
 
 
-@pytest.mark.parametrize(("signing", "smbv1", "shares", "expected"), [
-    ("[red]✗ Disabled[/red]", "[green]✓ Disabled[/green]", 0, "SMB signing not required"),
-    ("[red]✗ Disabled[/red]", "[red]✗ Enabled[/red]", 0,
-     "SMB signing not required and SMBv1 supported"),
-    ("[green]✓ Enabled[/green]", "[green]✓ Disabled[/green]", 1,
-     "Empty-credential enumeration permitted"),
-])
-def test_smb_host_banner_combines_confirmed_findings(signing, smbv1, shares, expected):
-    messages = unauthenticated._smb_configuration_messages([{
-        "signing": signing, "smbv1": smbv1, "anonymous_shares": shares, "anonymous_users": None,
-    }])
-    assert unauthenticated._join_findings(messages) == expected
-
-
-@pytest.mark.parametrize(("signing", "binding", "anonymous", "expected"), [
-    ("[green]✓ Required[/green]", "[green]✓ Enforced[/green]", "[green]✓ Disabled[/green]", False),
+@pytest.mark.parametrize(("signing", "binding", "anonymous"), [
+    ("[green]✓ Required[/green]", "[green]✓ Enforced[/green]", "[green]✓ Disabled[/green]"),
     ("[yellow]⚠ Unknown[/yellow]", "[yellow]⚠ Unknown[/yellow]",
-     "[yellow]⚠ Unknown[/yellow]", False),
-    ("[red]✗ Not Required[/red]", "[green]✓ Enforced[/green]", "[green]✓ Disabled[/green]",
-     True),
-    ("[red]✗ Not Required[/red]", "[red]✗ Not Enforced[/red]", "[red]✗ Permitted[/red]",
-     True),
+     "[yellow]⚠ Unknown[/yellow]"),
+    ("[red]✗ Not Required[/red]", "[green]✓ Enforced[/green]", "[green]✓ Disabled[/green]"),
+    ("[red]✗ Not Required[/red]", "[red]✗ Not Enforced[/red]", "[red]✗ Permitted[/red]"),
 ])
-def test_ldap_table_banner_only_describes_confirmed_results(
-    monkeypatch, signing, binding, anonymous, expected
-):
+def test_ldap_table_has_results_without_finding_label(monkeypatch, signing, binding, anonymous):
     output = io.StringIO()
     monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
     monkeypatch.setattr(unauthenticated, "print_section", lambda title: print(title, file=output))
@@ -437,11 +389,12 @@ def test_ldap_table_banner_only_describes_confirmed_results(
 
     unauthenticated.run_ldap_checks()
     text = output.getvalue()
-    assert ("Insecure LDAP configuration" in text) is expected
+    assert "Insecure LDAP configuration" not in text
+    assert "DC" in text and "LDAP Signing" in text and "Channel Binding" in text
 
 
 @pytest.mark.parametrize("has_finding", [False, True])
-def test_asrep_highlight_only_appears_for_a_finding(monkeypatch, has_finding):
+def test_asrep_results_have_no_finding_label(monkeypatch, has_finding):
     output = io.StringIO()
     monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=120))
     monkeypatch.setattr(unauthenticated, "print_section", lambda _title: None)
@@ -461,9 +414,8 @@ def test_asrep_highlight_only_appears_for_a_finding(monkeypatch, has_finding):
     unauthenticated.run_asreproast_checks("secret")
 
     text = output.getvalue()
-    assert ("Accounts susceptible to AS-REP roasting" in text) is has_finding
-    if has_finding:
-        assert text.index("Accounts susceptible to AS-REP roasting") < text.index("alice")
+    assert "Accounts susceptible to AS-REP roasting" not in text
+    assert ("alice" in text) is has_finding
 
 
 def test_smb_orchestration_scopes_users_and_runs_hosts_in_parallel(monkeypatch, tmp_path):
@@ -508,14 +460,14 @@ def test_smb_orchestration_scopes_users_and_runs_hosts_in_parallel(monkeypatch, 
         ("HOST1", "192.0.2.1", False, "example.test"),
         ("HOST2", "192.0.2.1", False, "example.test"),
     ]
-    assert "Share names and user accounts returned with empty credentials" in output.getvalue()
+    assert "Share names and user accounts returned with empty credentials" not in output.getvalue()
     dc_section = output.getvalue().split("SMB Checks - Domain Controllers", 1)[1].split(
         "SMB Checks - Hosts", 1
     )[0]
     host_section = output.getvalue().split("SMB Checks - Hosts", 1)[1].split(
         "SMB Checks - Share Access", 1
     )[0]
-    assert "Insecure SMB configuration" in dc_section
+    assert "Insecure SMB configuration" not in dc_section
     assert "Empty-credential enumeration permitted" not in host_section
     assert "Target: DC" in output.getvalue() and "alice" in output.getvalue()
     assert any(finding.id == "SMB-003" for finding in results._findings)
@@ -655,10 +607,7 @@ def test_smb_host_summary_counts_verified_and_incomplete_results(monkeypatch, tm
     summary = output.getvalue().split("SMB Checks - Hosts", 1)[1].split(
         "SMB Checks - Share Access", 1
     )[0]
-    assert (
-        "SMB signing not required, SMBv1 supported, and empty-credential enumeration permitted"
-        in summary
-    )
+    assert "SMB signing not required" not in summary
     for label, enabled, disabled, unknown in [
         ("SMB Signing", 5, 1, 2),
         ("SMBv1", 1, 6, 1),
@@ -962,7 +911,7 @@ def test_ldap_anonymous_evidence_limits_results_and_marks_missing_rows(monkeypat
     unauthenticated._show_anonymous_evidence(records, result, "ldap")
     text = output.getvalue()
     assert "[LDAP User Enumeration - Empty Credentials]" in text
-    assert "User entries returned with empty credentials" in text
+    assert "User entries returned with empty credentials" not in text
     assert "Target: DC" in text
     assert "Bind: NTLM/SASL with empty username and password" in text
     assert "Filter: (sAMAccountType=805306368)" in text

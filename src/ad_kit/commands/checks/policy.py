@@ -31,13 +31,12 @@ from ad_kit.core.checks import (
 from ad_kit.core.console import (
     account_group_table,
     console,
-    highlighted_text,
     object_text,
     print_info,
     print_section,
 )
 from ad_kit.core.exceptions import ADKitError, CheckExecutionError
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import Finding, ScreenshotStep
 from ad_kit.core.findings import (
     format_counted_commentary,
     load_finding,
@@ -80,7 +79,7 @@ def run_local_admin_checks(
 
         std_pass = authenticate_standard_user()
 
-    with progress("Checking local administrator access..."):
+    with capture_check_evidence() as evidence, progress("Checking local administrator access..."):
 
         local_admin_results = (
             local_admin_check(
@@ -109,8 +108,6 @@ def run_local_admin_checks(
         object_text(local_admin_results["domain_controllers"]),
     )
 
-    if local_admin_results["hosts"] or local_admin_results["domain_controllers"]:
-        console.print(highlighted_text("Standard User has indicated administrative access"))
     console.print(table)
 
     no_dns_hosts = local_admin_results.get("no_dns_hosts", [])
@@ -168,6 +165,16 @@ def run_local_admin_checks(
 
         findings.append(finding)
 
+    for finding in findings:
+        affected = (
+            local_admin_results["hosts"] if finding.id == "LA-001"
+            else local_admin_results["domain_controllers"]
+        )
+        names = {f"local-admin-{host}" for host in affected}
+        finding.screenshot_steps.extend(
+            ScreenshotStep("Local administrator access", format_check_evidence(record))
+            for record in evidence if record.name in names
+        )
     record_findings(findings)
 
 def run_password_policy_checks(
@@ -192,7 +199,7 @@ def run_password_policy_checks(
     if std_pass is None:
         std_pass = authenticate_standard_user()
 
-    with progress("Retrieving password policy..."):
+    with capture_check_evidence() as policy_evidence, progress("Retrieving password policy..."):
 
         password_policy = password_policy_check(
             session_data["dc_ip"],
@@ -220,8 +227,6 @@ def run_password_policy_checks(
     for label, key in settings:
         table.add_row(label, password_policy[key], assessment[key])
 
-    if any(status.startswith("[red]") for status in assessment.values()):
-        console.print(highlighted_text("Weak default password or account lockout policy"))
     console.print(table)
 
     fine_grained: list[FineGrainedPolicy] = []
@@ -239,10 +244,13 @@ def run_password_policy_checks(
         console.print()
         da_user, da_pass = authenticate_domain_admin()
         try:
-            with progress("Retrieving fine-grained password policies..."):
+            with capture_check_evidence() as fgpp_evidence, progress(
+                "Retrieving fine-grained password policies..."
+            ):
                 fine_grained, fgpp_incomplete = fine_grained_password_policies(
                     session_data["dc_ip"], da_user, da_pass
                 )
+            policy_evidence.extend(fgpp_evidence)
         except CheckExecutionError as exc:
             fgpp_incomplete = str(exc)
         try:
@@ -306,10 +314,6 @@ def run_password_policy_checks(
                 "",
             )
             pso_table.add_row("Precedence", pso.precedence or "Unknown", "")
-            if (pso.applies_to or pso is resultant_pso) and any(
-                status.startswith("[red]") for status in pso_assessment.values()
-            ):
-                console.print(highlighted_text("Weak applicable fine-grained password policy"))
             console.print(pso_table)
 
     if not fgpp_skipped:
@@ -554,6 +558,15 @@ def run_password_policy_checks(
         + "\n\n" + validation
     )
     finding.references = list(dict.fromkeys(references))
+    finding.screenshot_steps.extend(
+        ScreenshotStep(
+            "Default password policy" if record.name == "password-policy"
+            else "Fine-grained password policies",
+            format_check_evidence(record),
+        )
+        for record in policy_evidence
+        if record.name in {"password-policy", "password-policy-fine-grained"}
+    )
     record_findings([finding])
 
 def _password_account_groups(
@@ -601,7 +614,7 @@ def run_password_not_required_checks(
     if std_pass is None:
         std_pass = authenticate_standard_user()
 
-    with progress("Checking accounts with PASSWD_NOTREQD..."):
+    with capture_check_evidence() as evidence, progress("Checking accounts with PASSWD_NOTREQD..."):
         results, findings = password_not_required_check(
             session_data["dc_ip"],
             session_data["standard_user"],
@@ -613,13 +626,16 @@ def run_password_not_required_checks(
         "Password not required", session_data["dc_ip"], session_data["standard_user"],
         std_pass, results["accounts"], findings,
     )
-    if findings:
-        console.print(highlighted_text("Enabled accounts do not require a password"))
     console.print(account_group_table(
         results["accounts"], groups,
         account_heading="Enabled Account", status="PASSWD_NOTREQD set",
     ))
 
+    for finding in findings:
+        finding.screenshot_steps.extend(
+            ScreenshotStep("Accounts with PASSWD_NOTREQD", format_check_evidence(record))
+            for record in evidence if record.name == "password-not-required"
+        )
     record_findings(findings)
 
 def run_password_never_expires_checks(
@@ -636,7 +652,9 @@ def run_password_never_expires_checks(
     if std_pass is None:
         std_pass = authenticate_standard_user()
 
-    with progress("Checking accounts with non-expiring passwords..."):
+    with capture_check_evidence() as evidence, progress(
+        "Checking accounts with non-expiring passwords..."
+    ):
         results, findings = password_never_expires_check(
             session_data["dc_ip"],
             session_data["standard_user"],
@@ -648,13 +666,16 @@ def run_password_never_expires_checks(
         "Password never expires", session_data["dc_ip"], session_data["standard_user"],
         std_pass, results["accounts"], findings,
     )
-    if findings:
-        console.print(highlighted_text("Enabled accounts have non-expiring passwords"))
     console.print(account_group_table(
         results["accounts"], groups,
         account_heading="Enabled Account", status="Password never expires",
     ))
 
+    for finding in findings:
+        finding.screenshot_steps.extend(
+            ScreenshotStep("Accounts with non-expiring passwords", format_check_evidence(record))
+            for record in evidence if record.name == "password-never-expires"
+        )
     record_findings(findings)
 
 def run_maq_checks(
@@ -792,8 +813,6 @@ def run_maq_checks(
 
     table.add_row("Machine Cleanup", maq_results["cleanup_method"])
 
-    if maq > 0:
-        console.print(highlighted_text("Machine account quota permits machine creation"))
     console.print(table)
     generated_findings = []
 
@@ -849,6 +868,7 @@ def run_maq_checks(
     if generated_findings and evidence:
         print_section("Machine Account Quota - Probe Evidence")
         console.print(f"Target DC: {session_data['dc_ip']}", markup=False, highlight=False)
+        screenshot_steps: list[ScreenshotStep] = []
         titles = {
             "maq": "1. Checking MAQ",
             "maq-policy": "1. Checking MAQ",
@@ -864,7 +884,7 @@ def run_maq_checks(
             title = titles.get(record.name, record.name)
             if title != previous_title:
                 console.print()
-                console.print(highlighted_text(title))
+                console.print(Text(title, style="bold cyan"))
             excerpt = None
             if record.name == "maq":
                 excerpt = f"ms-DS-MachineAccountQuota: {maq_value}"
@@ -873,8 +893,17 @@ def run_maq_checks(
                     line for line in record.stdout.splitlines()
                     if not line.startswith(("Target: ", "Distinguished name: "))
                 )
-            console.print(format_check_evidence(record, excerpt), markup=False, highlight=False)
+            output = format_check_evidence(record, excerpt)
+            console.print(output, markup=False, highlight=False)
+            if title == previous_title:
+                screenshot_steps[-1].output += f"\n{output}"
+            else:
+                if not screenshot_steps:
+                    output = f"Target DC: {session_data['dc_ip']}\n{output}"
+                screenshot_steps.append(ScreenshotStep(title, output))
             previous_title = title
+        for finding in generated_findings:
+            finding.screenshot_steps.extend(screenshot_steps)
 
     record_findings(generated_findings)
     if maq_results["cleanup_method"] == "Manual Intervention Required":
@@ -984,11 +1013,10 @@ def run_dns_checks(
 
     table.add_row("Record Cleanup", dns_results["cleanup_method"])
 
-    if findings:
-        console.print(highlighted_text("Standard User can create DNS records"))
     console.print(table)
     if findings and evidence:
         print_section("DNS Record Creation - Command Evidence")
+        screenshot_steps = []
         has_summary = any(record.name == "dns-record-confirm" for record in evidence)
         display_evidence = [
             record for record in evidence if not (has_summary and record.name == "dns-record-query")
@@ -1006,9 +1034,16 @@ def run_dns_checks(
                 console.print()
             title = titles.get(record.name, record.name)
             if title != previous_title:
-                console.print(highlighted_text(title))
-            console.print(format_check_evidence(record), markup=False, highlight=False)
+                console.print(Text(title, style="bold cyan"))
+            output = format_check_evidence(record)
+            console.print(output, markup=False, highlight=False)
+            if title == previous_title:
+                screenshot_steps[-1].output += f"\n{output}"
+            else:
+                screenshot_steps.append(ScreenshotStep(title, output))
             previous_title = title
+        for finding in findings:
+            finding.screenshot_steps.extend(screenshot_steps)
 
     record_findings(findings)
 
@@ -1132,22 +1167,29 @@ def run_pre2k_checks(
         table.add_row(*row)
     if not pre2k_results["accounts"]:
         table.add_row("-", "Not observed")
-    if findings:
-        console.print(highlighted_text("Pre-Windows 2000 computer credentials permit authentication"))
     console.print(table)
 
     if findings:
         print_section("Pre-Windows 2000 Computer Accounts - Probe Evidence")
+        screenshot_steps = []
         for record in evidence:
             if record.name == "pre2k":
-                console.print(
-                    highlighted_text("1. Finding pre-created accounts and requesting TGTs")
-                )
-                console.print(format_check_evidence(record), markup=False, highlight=False)
+                title = "1. Finding pre-created accounts and requesting TGTs"
+                output = format_check_evidence(record)
+                console.print(Text(title, style="bold cyan"))
+                console.print(output, markup=False, highlight=False)
+                screenshot_steps.append(ScreenshotStep(title, output))
         for index, record in enumerate(validation_evidence):
             console.print()
             if index == 0:
-                console.print(highlighted_text("2. Validating TGTs against LDAP"))
-            console.print(format_check_evidence(record), markup=False, highlight=False)
+                console.print(Text("2. Validating TGTs against LDAP", style="bold cyan"))
+            output = format_check_evidence(record)
+            console.print(output, markup=False, highlight=False)
+            if index == 0:
+                screenshot_steps.append(ScreenshotStep("2. Validating TGTs against LDAP", output))
+            else:
+                screenshot_steps[-1].output += f"\n\n{output}"
+        for finding in findings:
+            finding.screenshot_steps.extend(screenshot_steps)
 
     record_findings(findings)

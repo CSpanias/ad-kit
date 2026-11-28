@@ -73,7 +73,15 @@ def _evidence_body(finding: Finding) -> str:
 
 def _screenshot_preview(finding: Finding) -> str:
     cards = []
-    for evidence in finding.screenshot_evidence:
+    if finding.screenshot_steps:
+        steps = "".join(
+            '<div class="screenshot-step">'
+            f'<p class="screenshot-summary">{escape(step.title)}</p>'
+            f'<pre class="screenshot-output">{escape(step.output)}</pre></div>'
+            for step in finding.screenshot_steps
+        )
+        cards.append(f'<section class="screenshot-card">{steps}</section>')
+    for evidence in finding.screenshot_evidence if not cards else []:
         field_parts = []
         for label, value in evidence.fields:
             emphasis = ' class="screenshot-emphasis"' if label == evidence.highlighted_field else ""
@@ -86,18 +94,7 @@ def _screenshot_preview(finding: Finding) -> str:
         )
 
     if not cards:
-        content = ""
-        if finding.evidence_table:
-            content += _evidence_table(finding.evidence_table, include_introduction=False)
-        if finding.evidence:
-            content += _list_section("Evidence", finding.evidence)
-        if finding.affected_assets:
-            content += _list_section("Affected assets", finding.affected_assets)
-        if not (
-            finding.evidence or finding.affected_assets
-            or (finding.evidence_table and finding.evidence_table.rows)
-        ):
-            content += "<p>No supporting evidence was recorded for this finding.</p>"
+        content = "<p>No screenshot-ready check output was captured for this finding.</p>"
         cards.append(
             '<section class="screenshot-card">'
             f'<p class="screenshot-summary">{escape(finding.title)}</p>'
@@ -223,7 +220,8 @@ def render_html(findings: list[Finding], incomplete: list[str] | None = None) ->
     .finding summary {{ cursor: pointer; font-weight: 650; }}
     .screenshot-card {{
       background: #fff; color: #242424; border: 1px solid #000; padding: 28px 32px;
-      max-width: 720px; margin: 1rem 0; font: 15px/1.5 system-ui, sans-serif;
+      box-sizing: border-box; width: fit-content; max-width: min(100%, 786px);
+      margin: 1rem 0; font: 15px/1.5 system-ui, sans-serif;
     }}
     .screenshot-summary {{
       display: inline-block; margin: 0 0 24px; padding: 5px 9px;
@@ -239,6 +237,11 @@ def render_html(findings: list[Finding], incomplete: list[str] | None = None) ->
     .screenshot-emphasis {{ color: #a52b26; font-weight: 650; }}
     .screenshot-card ul {{ margin-bottom: 0; }}
     .screenshot-card li {{ white-space: pre-wrap; }}
+    .screenshot-step + .screenshot-step {{ margin-top: 24px; }}
+    .screenshot-output {{
+      margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+      font: 14px/1.5 ui-monospace, monospace;
+    }}
     .copy-controls {{ margin: .75rem 0; }}
     .text {{ white-space: pre-wrap; line-height: 1.55; }}
     .table-container {{ overflow-x: auto; }}
