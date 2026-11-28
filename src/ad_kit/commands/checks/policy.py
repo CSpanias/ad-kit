@@ -84,14 +84,6 @@ def run_local_admin_checks(
             )
         )
 
-    no_dns_hosts = local_admin_results.get("no_dns_hosts", [])
-    if no_dns_hosts:
-        count = len(no_dns_hosts)
-        print_info(
-            f"Skipped {count} {count_form(count, 'host', 'hosts')} "
-            "without A or AAAA DNS records."
-        )
-
     table = Table()
 
     table.add_column("Setting", style="cyan")
@@ -111,6 +103,14 @@ def run_local_admin_checks(
     )
 
     console.print(table)
+
+    no_dns_hosts = local_admin_results.get("no_dns_hosts", [])
+    if no_dns_hosts:
+        count = len(no_dns_hosts)
+        print_info(
+            f"Skipped {count} {count_form(count, 'host', 'hosts')} "
+            "without A or AAAA DNS records."
+        )
 
     findings = []
 

@@ -9,13 +9,12 @@ ad-kit enum
 ## What it does
 
 1. **Discover the target domain**: Identifies the Domain Controller (DC) and domain name from a DC IP address.
-2. **Configure NetExec's audit mode**: Ensures `audit_mode = *` is set in NetExec's configuration.
-3. **Validate a Standard User account**: Prompts for and validates standard user credentials.
-4. **Validate a Domain Admin account**: Prompts for and validates Domain Admin credentials (required for NTDS dump).
-5. **Enumerate Domain Controllers**: Discovers all DCs and saves their hostnames and IP addresses.
-6. **Create user and machine account lists**: Exports domain users and computers to artefact files.
-7. **Collect BloodHound data**: Runs RustHound-CE to collect AD graph data (optional).
-8. **Dump NTDS**: Extracts NTDS.dit using Impacket secretsdump (optional, requires Domain Admin).
+2. **Validate a Standard User account**: Prompts for and validates standard user credentials.
+3. **Validate a Domain Admin account**: Prompts for and validates Domain Admin credentials (required for NTDS dump).
+4. **Enumerate Domain Controllers**: Discovers all DCs and saves their hostnames and IP addresses.
+5. **Create user and machine account lists**: Exports domain users and computers to artefact files.
+6. **Collect BloodHound data**: Runs RustHound-CE to collect AD graph data (optional).
+7. **Dump NTDS**: Extracts NTDS.dit using Impacket secretsdump (optional, requires Domain Admin).
 
 ## Commands run
 
@@ -23,33 +22,19 @@ The following show the external commands run during enumeration. Placeholders
 represent values supplied or discovered during the session; ad-kit passes
 arguments directly rather than invoking a shell.
 
-### Domain discovery and NetExec configuration
+### Domain discovery, credential validation and DC enumeration
 
-```bash
-nxc ldap <dc-ip>
-```
-
-If `~/.nxc/nxc.conf` does not exist, ad-kit first runs `netexec --help` to
-initialise it. It then sets `audit_mode = *` in the configuration file directly;
-there is no separate command for that change.
-
-### Credential validation and DC enumeration
-
-For each account selected for validation, ad-kit runs:
-
-```bash
-nxc ldap <dc-ip> -u '<username>' -p '<password>'
-```
+ad-kit reads the selected DC's LDAP RootDSE, performs identity-verified
+authenticated LDAP binds, and checks privileged group membership using LDAP.
+It queries LDAP for DC computer accounts and resolves their hostnames using
+the selected DC's DNS service. DNS or LDAP failures are reported rather than
+silently excluding controllers.
 
 If standard user authentication fails, ad-kit offers to retry the password
 or cancel enumeration.
 
 It uses the validated standard user for subsequent LDAP operations, or the
-validated privileged account if no standard user is available:
-
-```bash
-nxc ldap <dc-ip> -u '<username>' -p '<password>' --dc-list
-```
+validated privileged account if no standard user is available.
 
 ### Domain data collection
 
@@ -103,11 +88,11 @@ do not prevent the workflow from continuing. The impact summary describes data
 collection and asks for confirmation before an NTDS dump; declining cancels
 enumeration.
 
-Credential validation uses NetExec LDAP and reports the protocol in the
-console. NetExec's `Pwn3d!` marker indicates membership in one of several
-privileged groups, not necessarily Domain Admin membership or permission to
-dump NTDS. The absence of that marker does not prove an account is
-unprivileged.
+Credential validation checks the privileged groups used by NetExec's LDAP
+`Pwn3d!` marker, including nested and primary-group membership. A match does
+not necessarily mean Domain Admin membership or permission to dump NTDS.
+The absence of a match does not prove an account is unprivileged; other
+privileged groups and delegated rights are not assessed by this validation.
 
 If the Domain Admin account cannot be validated but the standard user was
 validated, enumeration continues using the standard account. A requested NTDS
@@ -152,7 +137,6 @@ Artefacts are written to the `ad-kit/` directory:
 
 ## Prerequisites
 
-- NetExec (`netexec` or `nxc`) must be installed
 - RustHound-CE (`rusthound-ce`) must be installed (for BloodHound)
 - Impacket (`secretsdump.py`) must be installed (for NTDS dump)
 - Valid Standard User and Domain Admin credentials

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from ad_kit.core.console import print_warning
+from ad_kit.core.console import console, print_warning
 from ad_kit.core.finding import Finding
 from ad_kit.core.util import count_form
 from ad_kit.reporting import html, json, sureformat
@@ -55,6 +55,7 @@ def write_reports(
     basename = f"ad-kit_findings_{run_name}"
     html.write_report(_findings, directory / f"{basename}.html", _incomplete)
     if _incomplete:
+        console.print()
         print_warning(
             f"Assessment incomplete: {len(_incomplete)} coverage "
             f"{count_form(len(_incomplete), 'gap', 'gaps')}. "

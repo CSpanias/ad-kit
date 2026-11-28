@@ -1,6 +1,7 @@
 """Advisory prerequisites and impact summaries for assessment workflows."""
 
 import json
+import subprocess
 from pathlib import Path
 from shutil import which
 
@@ -15,6 +16,9 @@ CHECK_TOOLS = {
     "privileged": (("dacledit.py", "impacket"),),
     "dns": (("bloodyAD", "bloodyad"),),
     "adcs": (("certipy", "certipy"),),
+    "local-admin": (("nxc", "netexec"),),
+    "coercion": (("nxc", "netexec"),),
+    "nopac": (("nxc", "netexec"),),
 }
 
 CHECK_IMPACTS = {
@@ -39,17 +43,40 @@ def _warn_missing_tools(tools: dict[str, str]) -> bool:
     return missing
 
 
+def configure_nxc() -> None:
+    """Keep NetExec's credential-redacting audit mode enabled for its checks."""
+    config = Path.home() / ".nxc" / "nxc.conf"
+    if not config.exists():
+        subprocess.run(["nxc", "--help"], capture_output=True, text=True, check=False)
+    if not config.exists():
+        print_warning("NetExec configuration not found; audit mode could not be configured.")
+        return
+    content = config.read_text(encoding="utf-8")
+    if "audit_mode = *" in content:
+        return
+    updated = []
+    found = False
+    for line in content.splitlines():
+        if line.startswith("audit_mode"):
+            updated.append("audit_mode = *")
+            found = True
+        else:
+            updated.append(line)
+    if not found:
+        updated.append("audit_mode = *")
+    config.write_text("\n".join(updated) + "\n", encoding="utf-8")
+    print_info("NetExec audit mode configured.")
+
+
 def check_preflight(modules: list[str]) -> None:
     """Warn about known prerequisites without preventing partial execution."""
     print_section("Preflight")
-    direct_checks = {
-        "ldap", "ldap-info", "scriptPath", "password-not-required",
-        "password-never-expires", "pass-pol", "privileged", "delegation", "maq",
-    }
-    tools = {"nxc": "netexec"} if any(module not in direct_checks for module in modules) else {}
+    tools: dict[str, str] = {}
     for module in modules:
         tools.update(CHECK_TOOLS.get(module, ()))
     missing = _warn_missing_tools(tools)
+    if "nxc" in tools and which("nxc"):
+        configure_nxc()
 
     session_path = ARTEFACTS_DIR / "session.json"
     session = None
@@ -114,13 +141,11 @@ def check_preflight(modules: list[str]) -> None:
 def enum_preflight(*, collect: bool, dump_ntds: bool, retrieval: bool) -> None:
     """Warn about tools required by the selected enumeration options."""
     print_section("Preflight")
-    tools = {"nxc": "netexec"}
+    tools: dict[str, str] = {}
     if collect:
         tools["rusthound-ce"] = "rusthound"
     if dump_ntds:
         tools["secretsdump.py"] = "impacket"
-    if not (Path.home() / ".nxc" / "nxc.conf").exists():
-        tools["netexec"] = "netexec"
     missing = _warn_missing_tools(tools)
     if retrieval and which("ip") is None:
         print_warning("'ip' is not on PATH; SCP retrieval address selection may fail.")
@@ -154,7 +179,6 @@ def confirm_enum_impact(*, collect: bool, dump_ntds: bool) -> bool:
     """Describe enumeration collection and confirm NTDS extraction."""
     print_section("Assessment Impact")
     print_info("Enumeration queries AD and saves collected account and computer data.")
-    print_info("NetExec's local audit mode configuration may be updated.")
     if collect:
         print_info("RustHound collection saves directory data for BloodHound.")
     if not dump_ntds:

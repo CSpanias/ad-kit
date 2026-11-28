@@ -148,6 +148,12 @@ SMB-004:
     The check does not create or modify files. Write-related permissions do not
     necessarily grant direct file-write access, and effective access may also
     depend on filesystem permissions and server-side controls.
+    WRITE indicates that a generic write or add-file access request was
+    accepted on the share root, suggesting files may be created there.
+    WRITE (ACL) indicates that a request to change the discretionary ACL or
+    ownership was accepted; this may allow the user to grant themselves write
+    access, but direct file-write access was not confirmed.
+    WRITE (SUBDIR) indicates that a request to add a subdirectory was accepted.
 
   remediation: |
     Review access to the affected shares and apply the principle of least

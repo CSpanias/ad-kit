@@ -21,6 +21,18 @@ def failure(name):
     return CheckExecutionError(name, [], returncode=2, stderr="command failed")
 
 
+def test_final_incomplete_warning_is_separated_from_evidence(monkeypatch, tmp_path):
+    results.reset()
+    output = io.StringIO()
+    monkeypatch.setattr(results, "console", Console(file=output, width=160))
+    monkeypatch.setattr(results, "print_warning", lambda message: print(message, file=output))
+    results.record_incomplete("Coercion", "DC", "probe failed", notify=False)
+    print("SPOOLER service enabled", file=output)
+    results.write_reports(tmp_path)
+    assert "SPOOLER service enabled\n\nAssessment incomplete: 1 coverage gap." in output.getvalue()
+    results.reset()
+
+
 def test_smb_keeps_successes_and_reports_each_incomplete_host(monkeypatch, tmp_path):
     results.reset()
     warnings = []
@@ -105,6 +117,54 @@ def test_smb_summarises_multiple_partial_and_unknown_hosts(monkeypatch, tmp_path
     assert "SMB configuration - B: Unknown: signing" in results._incomplete
     assert (tmp_path / "findings-smb-unknown-hosts.txt").read_text().splitlines() == ["A", "B"]
     results.reset()
+
+
+def test_smb_unverified_identity_does_not_make_completed_checks_unknown(monkeypatch, tmp_path):
+    results.reset()
+    warnings = []
+    monkeypatch.setattr(unauthenticated, "print_warning", warnings.append)
+    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "tester", "domain_computers_exported": True,
+    })
+    monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: ["DC"])
+    monkeypatch.setattr(
+        unauthenticated, "filter_hosts_without_dns", lambda hosts, *_: (hosts, [], [])
+    )
+    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: ["DC"])
+    monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(unauthenticated, "progress", no_progress)
+    monkeypatch.setattr(unauthenticated, "smb_share_access_check", lambda *_args: ([], []))
+    monkeypatch.setattr(unauthenticated, "smb_configuration_check", lambda host, *_args, **_kw: {
+        "host": host, "signing": "[green]✓ Enabled[/green]",
+        "smbv1": "[green]✓ Disabled[/green]", "null_auth": None, "guest_auth": False,
+        "empty_auth": True, "anonymous_shares": 0, "anonymous_users": 0,
+        "anonymous_shares_complete": True, "anonymous_users_complete": True,
+        "anonymous_incomplete": [],
+    })
+    unauthenticated.run_smb_checks("secret")
+    assert not warnings
+    assert not results._incomplete
+    assert not (tmp_path / "findings-smb-unknown-hosts.txt").read_text()
+    results.reset()
+
+
+def test_local_admin_dns_skip_notice_follows_table(monkeypatch):
+    output = io.StringIO()
+    monkeypatch.setattr(policy, "console", Console(file=output, width=160))
+    monkeypatch.setattr(policy, "print_section", lambda *_args: None)
+    monkeypatch.setattr(policy, "print_info", lambda message: print(f"[*] {message}", file=output))
+    monkeypatch.setattr(policy, "progress", no_progress)
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+        "domain_computers_exported": True,
+    })
+    monkeypatch.setattr(policy, "local_admin_check", lambda *_args: {
+        "hosts": [], "domain_controllers": [], "no_dns_hosts": ["A", "B"],
+    })
+    monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
+    policy.run_local_admin_checks("secret")
+    text = output.getvalue()
+    assert "┘\n[*] Skipped 2 hosts without A or AAAA DNS records." in text
 
 
 def test_smb_configuration_warnings_precede_share_access(monkeypatch, tmp_path):

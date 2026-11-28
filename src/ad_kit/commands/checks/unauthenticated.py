@@ -438,7 +438,9 @@ def run_smb_checks(
                     (result["signing"] == "[yellow]⚠ Unknown[/yellow]", "signing"),
                     (result["smbv1"] == "[yellow]⚠ Unknown[/yellow]", "SMBv1"),
                     (
-                        result["null_auth"] is None and not result.get("guest_auth", False),
+                        result["null_auth"] is None
+                        and not result.get("guest_auth", False)
+                        and not result.get("empty_auth", False),
                         "anonymous access",
                     ),
                 )
@@ -663,9 +665,6 @@ def run_smb_checks(
             )
 
     console.print(share_table)
-    if share_checks_run or share_failed_hosts:
-        console.print()
-
     if share_checks_run:
         if not displayed_shares and not share_failed_hosts:
             print_info("No reportable SMB shares found for the Standard User.")

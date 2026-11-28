@@ -78,6 +78,9 @@ def test_smb_empty_credentials_use_actual_session_flags(
     assert seen == ["users"]
     evidence = (tmp_path / "smb-anonymous-enumeration-dc.txt").read_text()
     assert "public" in evidence and "alice" in evidence and "partial" in evidence
+    identity = "Guest" if guest else "null" if expected_null else "identity unverified"
+    assert f"Session: SMB login with empty username and password ({identity})" in evidence
+    assert "\n\nMethod: SRVS" in evidence and "\n\nMethod: SAMR" in evidence
 
 
 def test_smb_users_are_paged_and_partial_results_are_preserved(monkeypatch):
@@ -271,7 +274,7 @@ def test_smb_unverified_session_uses_legacy_when_available(
     assert result["anonymous_shares"] == 1
     assert modern.closed and legacy.closed
     evidence = (tmp_path / "smb-anonymous-enumeration-host.txt").read_text()
-    assert ("Session: null" if legacy_login_succeeds else "identity unverified") in evidence
+    assert ("(null)" if legacy_login_succeeds else "(identity unverified)") in evidence
 
 
 def test_smb_anonymous_evidence_limits_lists_without_invented_commands(monkeypatch):

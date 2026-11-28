@@ -6,10 +6,12 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
+from impacket.ldap.ldapasn1 import SearchResultEntry
 from rich.console import Console
 
 from ad_kit.commands import enum
 from ad_kit.core import util
+from ad_kit.core.exceptions import CheckExecutionError
 
 NTDS_RECORD = (
     "example.test\\alice:1105:aad3b435b51404eeaad3b435b51404ee:"
@@ -17,37 +19,125 @@ NTDS_RECORD = (
 )
 
 
-@pytest.mark.parametrize(
-    ("line", "expected"),
-    [
-        ("[+] example.test\\alice:********", (True, False)),
-        ("[+] example.test\\alice:******** (Pwn3d!)", (True, True)),
-        ("[-] example.test\\alice:******** STATUS_LOGON_FAILURE", (False, False)),
-    ],
-)
-def test_validate_credentials_uses_ldap_and_account_result(monkeypatch, line, expected):
-    def run(command, **_kwargs):
-        assert command == ["nxc", "ldap", "192.0.2.1", "-u", "alice", "-p", "secret"]
-        return SimpleNamespace(
-            returncode=0,
-            stdout=f"[+] unrelated output (Pwn3d!)\nLDAP 192.0.2.1 389 DC01 {line}\n",
-        )
-
-    monkeypatch.setattr(enum.subprocess, "run", run)
-    assert enum.validate_credentials("192.0.2.1", "alice", "secret") == expected
+def ldap_entry(dn, **values):
+    entry = SearchResultEntry()
+    entry["objectName"] = dn
+    for name, value in values.items():
+        attribute = entry["attributes"].getComponentType().clone()
+        attribute["type"] = name
+        attribute["vals"].setComponentByPosition(0, value.encode())
+        entry["attributes"].append(attribute)
+    return entry
 
 
-@pytest.mark.parametrize(
-    ("returncode", "stdout"),
-    [(1, ""), (0, "[+] unrelated output (Pwn3d!)")],
-)
-def test_validation_failure_does_not_infer_success(monkeypatch, returncode, stdout):
+def test_identify_domain_controller_uses_rootdse_and_closes_connection(monkeypatch):
+    class Connection:
+        closed = False
+
+        def search(self, **kwargs):
+            assert kwargs["searchBase"] == "" and kwargs["scope"] == 0
+            return [ldap_entry(
+                "", dnsHostName="dc01.example.test",
+                defaultNamingContext="DC=example,DC=test",
+            )]
+
+        def close(self):
+            self.closed = True
+
+    connection = Connection()
+    monkeypatch.setattr(enum, "LDAPConnection", lambda *_args, **_kw: connection)
+    assert enum.identify_domain_controller("192.0.2.1") == ("DC01", "EXAMPLE.TEST")
+    assert connection.closed
+
+
+def test_identify_domain_controller_rejects_mismatched_rootdse(monkeypatch):
+    class Connection:
+        closed = False
+
+        def search(self, **_kwargs):
+            return [ldap_entry(
+                "", dnsHostName="dc01.other.test", defaultNamingContext="DC=example,DC=test",
+            )]
+
+        def close(self):
+            self.closed = True
+
+    connection = Connection()
+    monkeypatch.setattr(enum, "LDAPConnection", lambda *_args, **_kw: connection)
+    with pytest.raises(RuntimeError, match="outside the discovered domain"):
+        enum.identify_domain_controller("192.0.2.1")
+    assert connection.closed
+
+
+def test_dc_enumeration_uses_ldap_and_selected_dns(monkeypatch):
+    queries = []
+    monkeypatch.setattr(enum, "authenticated_ldap_search", lambda *args, **_kw: (
+        [ldap_entry("CN=DC01", dNSHostName="dc01.example.test")], ""
+    ))
     monkeypatch.setattr(
-        enum.subprocess, "run",
-        lambda *_args, **_kwargs: SimpleNamespace(returncode=returncode, stdout=stdout),
+        enum, "_resolve_host",
+        lambda *args: queries.append(args) or "192.0.2.10",
     )
-    with pytest.raises(RuntimeError, match="LDAP credential validation"):
-        enum.validate_credentials("192.0.2.1", "alice", "secret")
+    assert enum.enumerate_domain_controllers("192.0.2.1", "example.test", "user", "secret") == [
+        ("DC01.EXAMPLE.TEST", "192.0.2.10")
+    ]
+    assert queries == [("DC01.EXAMPLE.TEST", "192.0.2.1", "example.test")]
+
+
+def test_dc_enumeration_does_not_ignore_dns_errors(monkeypatch):
+    monkeypatch.setattr(enum, "authenticated_ldap_search", lambda *_args, **_kw: (
+        [ldap_entry("CN=DC01", dNSHostName="dc01.example.test")], ""
+    ))
+    def fail(*_args):
+        raise OSError("DNS failed")
+    monkeypatch.setattr(enum, "_resolve_host", fail)
+    with pytest.raises(OSError, match="DNS failed"):
+        enum.enumerate_domain_controllers("192.0.2.1", "example.test", "user", "secret")
+
+
+@pytest.mark.parametrize("privileged", [True, False])
+def test_validate_credentials_checks_nested_and_primary_privileged_groups(monkeypatch, privileged):
+    monkeypatch.setattr(enum, "validate_ldap_credentials", lambda *_args: "valid")
+    monkeypatch.setattr(enum, "domain_sid", lambda *_args: "S-1-5-21-1-2-3")
+    queries = []
+
+    def search(name, _dc, _domain, _user, _password, query, attributes, **kwargs):
+        queries.append((name, query, attributes, kwargs))
+        if name == "enum-privileged-groups":
+            return [ldap_entry("CN=Domain Admins,CN=Users,DC=example,DC=test")], ""
+        return ([ldap_entry("CN=alice,DC=example,DC=test")] if privileged else []), ""
+
+    monkeypatch.setattr(enum, "authenticated_ldap_search", search)
+    assert enum.validate_credentials("192.0.2.1", "example.test", "alice", "secret") == (
+        True, privileged
+    )
+    assert "(objectSid=S-1-5-21-1-2-3-512)" in queries[0][1]
+    assert "(objectSid=S-1-5-32-544)" in queries[0][1]
+    assert queries[0][3]["binary_sid_filter"] is True
+    assert "memberOf:1.2.840.113556.1.4.1941:=CN=Domain Admins" in queries[1][1]
+    assert "(primaryGroupID=512)" in queries[1][1]
+    assert "(sAMAccountName=alice)" in queries[1][1]
+
+
+@pytest.mark.parametrize("status", ["invalid", "locked", "unknown"])
+def test_validation_failure_does_not_infer_success(monkeypatch, status):
+    monkeypatch.setattr(enum, "validate_ldap_credentials", lambda *_args: status)
+    monkeypatch.setattr(enum, "domain_sid", lambda *_args: pytest.fail("unexpected LDAP query"))
+    if status == "invalid":
+        assert enum.validate_credentials("192.0.2.1", "example.test", "alice", "secret") == (
+            False, False
+        )
+    else:
+        with pytest.raises(RuntimeError, match="LDAP credential validation"):
+            enum.validate_credentials("192.0.2.1", "example.test", "alice", "secret")
+
+
+def test_missing_privileged_groups_does_not_mark_user_unprivileged(monkeypatch):
+    monkeypatch.setattr(enum, "validate_ldap_credentials", lambda *_args: "valid")
+    monkeypatch.setattr(enum, "domain_sid", lambda *_args: "S-1-5-21-1-2-3")
+    monkeypatch.setattr(enum, "authenticated_ldap_search", lambda *_args, **_kw: ([], ""))
+    with pytest.raises(RuntimeError, match="did not return any privileged groups"):
+        enum.validate_credentials("192.0.2.1", "example.test", "alice", "secret")
 
 
 @pytest.mark.parametrize("retry", [True, False])
@@ -76,11 +166,11 @@ def test_standard_user_password_retry_uses_corrected_credentials(monkeypatch, re
         console.print(f"{label} {'yes' if choices[label] else 'no'}")
         return choices[label]
 
-    def validate(dc, username, password):
+    def validate(dc, _domain, username, password):
         validations.append((dc, username, password))
         return password == "correct", False
 
-    def controllers(dc, username, password):
+    def controllers(dc, _domain, username, password):
         downstream.append((dc, username, password))
         return [("DC01.EXAMPLE.TEST", "192.0.2.1")]
 
@@ -91,7 +181,6 @@ def test_standard_user_password_retry_uses_corrected_credentials(monkeypatch, re
     monkeypatch.setattr(enum, "enum_preflight", lambda **_kwargs: None)
     monkeypatch.setattr(enum, "confirm_enum_impact", lambda **_kwargs: True)
     monkeypatch.setattr(enum, "identify_domain_controller", lambda _dc: ("DC01", "EXAMPLE.TEST"))
-    monkeypatch.setattr(enum, "configure_nxc", lambda: None)
     monkeypatch.setattr(enum, "validate_credentials", validate)
     monkeypatch.setattr(enum, "enumerate_domain_controllers", controllers)
     monkeypatch.setattr(enum, "write_results", lambda *_args: None)
@@ -124,7 +213,6 @@ def test_privileged_standard_user_is_rejected_without_retry(monkeypatch):
     monkeypatch.setattr(enum, "enum_preflight", lambda **_kwargs: None)
     monkeypatch.setattr(enum, "confirm_enum_impact", lambda **_kwargs: True)
     monkeypatch.setattr(enum, "identify_domain_controller", lambda _dc: ("DC01", "EXAMPLE.TEST"))
-    monkeypatch.setattr(enum, "configure_nxc", lambda: None)
     monkeypatch.setattr(enum, "validate_credentials", lambda *_args: (True, True))
     monkeypatch.setattr(enum, "print_error", errors.append)
     monkeypatch.setattr(
@@ -132,18 +220,18 @@ def test_privileged_standard_user_is_rejected_without_retry(monkeypatch):
         lambda *_args: pytest.fail("A privileged standard user must not be used for enumeration"),
     )
     assert enum.run_enumeration() is False
-    assert errors == ["Standard user is marked privileged by NetExec LDAP."]
+    assert errors == ["Standard user belongs to a privileged LDAP group."]
 
 
 @pytest.mark.parametrize(
-    "admin_output",
+    "admin_result",
     [
-        "[-] example.test\\admin:******** STATUS_LOGON_FAILURE",
-        "[+] example.test\\admin:********",
-        "",
+        (False, False),
+        (True, False),
+        None,
     ],
 )
-def test_failed_admin_validation_continues_with_standard_user(monkeypatch, tmp_path, admin_output):
+def test_failed_admin_validation_continues_with_standard_user(monkeypatch, tmp_path, admin_result):
     prompts = iter(["192.0.2.1", "alice", "secret", "admin", "admin-secret"])
     confirms = iter([True, True, False, True, False])
     messages = []
@@ -153,21 +241,18 @@ def test_failed_admin_validation_continues_with_standard_user(monkeypatch, tmp_p
     monkeypatch.setattr(enum.typer, "confirm", lambda *_args, **_kwargs: next(confirms))
     monkeypatch.setattr(enum, "confirm_enum_impact", lambda **_kwargs: True)
     monkeypatch.setattr(enum, "identify_domain_controller", lambda _dc: ("DC01", "EXAMPLE.TEST"))
-    monkeypatch.setattr(enum, "configure_nxc", lambda: None)
+    def validate(_dc, _domain, user, _password):
+        calls.append(user)
+        if user == "alice":
+            return True, False
+        if admin_result is None:
+            raise CheckExecutionError("privilege-validation", [], stderr="LDAP validation failed")
+        return admin_result
 
-    def run(command, **_kwargs):
-        calls.append(command)
-        assert command[0:2] == ["nxc", "ldap"]
-        output = (
-            "[+] example.test\\alice:********"
-            if command[4] == "alice" else admin_output
-        )
-        return SimpleNamespace(returncode=0, stdout=output)
-
-    monkeypatch.setattr(enum.subprocess, "run", run)
+    monkeypatch.setattr(enum, "validate_credentials", validate)
     monkeypatch.setattr(
         enum, "enumerate_domain_controllers",
-        lambda _dc, user, _password: (
+        lambda _dc, _domain, user, _password: (
             [("DC01.EXAMPLE.TEST", "192.0.2.1")] if user == "alice" else []
         ),
     )
@@ -203,7 +288,6 @@ def test_failed_admin_validation_without_standard_user_stops(monkeypatch):
     monkeypatch.setattr(enum.typer, "confirm", lambda *_args, **_kwargs: next(confirms))
     monkeypatch.setattr(enum, "confirm_enum_impact", lambda **_kwargs: True)
     monkeypatch.setattr(enum, "identify_domain_controller", lambda _dc: ("DC01", "EXAMPLE.TEST"))
-    monkeypatch.setattr(enum, "configure_nxc", lambda: None)
     monkeypatch.setattr(enum, "validate_credentials", lambda *_args: (False, False))
     monkeypatch.setattr(enum, "save_session", saved.append)
     monkeypatch.setattr(
@@ -320,10 +404,9 @@ def test_enumeration_retrieves_only_current_run_files(
     monkeypatch.setattr(enum.typer, "confirm", lambda *_args, **_kwargs: next(confirms))
     monkeypatch.setattr(enum, "confirm_enum_impact", lambda **_kwargs: True)
     monkeypatch.setattr(enum, "identify_domain_controller", lambda _dc: ("DC01", "EXAMPLE.TEST"))
-    monkeypatch.setattr(enum, "configure_nxc", lambda: None)
     monkeypatch.setattr(
         enum, "validate_credentials",
-        lambda _dc, username, _password: (True, username == "admin"),
+        lambda _dc, _domain, username, _password: (True, username == "admin"),
     )
     monkeypatch.setattr(
         enum, "enumerate_domain_controllers",

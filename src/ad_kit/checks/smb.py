@@ -449,10 +449,10 @@ def smb_configuration_check(
                 shares_complete = not share_error
                 enumeration = [
                     f"Target: {host}",
-                    "Session: " + (
-                        "Guest" if guest_auth else "null" if null_auth
-                        else "empty credentials; identity unverified"
-                    ),
+                    "Session: SMB login with empty username and password ("
+                    + ("Guest" if guest_auth else "null" if null_auth else "identity unverified")
+                    + ")",
+                    "",
                     "Method: SRVS RPC share-name enumeration",
                     "Shares:",
                     *(f"  {entry[0]}" for entry in entries),
@@ -466,7 +466,7 @@ def smb_configuration_check(
                     users, user_error, user_denied = _user_names(enumeration_connection)
                     anonymous_users = len(users) if users or not user_error else None
                     users_complete = not user_error
-                    enumeration.extend(["Method: SAMR RPC account enumeration", "Users:"])
+                    enumeration.extend(["", "Method: SAMR RPC account enumeration", "Users:"])
                     enumeration.extend(f"  {user}" for user in users)
                     if user_error:
                         incomplete.append(user_error)

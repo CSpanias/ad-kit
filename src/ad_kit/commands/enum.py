@@ -8,9 +8,19 @@ import tempfile
 from pathlib import Path
 
 import typer
+from impacket.ldap.ldap import LDAPConnection
+from impacket.ldap.ldapasn1 import SearchResultEntry
 from rich.table import Table
 
-from ad_kit.checks.ldap import authenticated_ldap_search, ldap_attributes
+from ad_kit.checks.ldap import (
+    authenticated_ldap_search,
+    domain_base_dn,
+    domain_sid,
+    escape_ldap_filter,
+    ldap_attributes,
+    validate_ldap_credentials,
+)
+from ad_kit.checks.smb import _resolve_host
 from ad_kit.commands.rusthound import run_rusthound
 from ad_kit.core.console import (
     console,
@@ -20,6 +30,7 @@ from ad_kit.core.console import (
     print_success,
     print_warning,
 )
+from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.preflight import confirm_enum_impact, enum_preflight
 from ad_kit.core.util import generate_scp_command, get_artefacts_dir, progress, save_session
 
@@ -165,24 +176,31 @@ def identify_domain_controller(
             hostname or domain cannot be identified.
     """
 
-    result = subprocess.run(
-        ["nxc", "ldap", dc_ip],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    output = result.stdout
-    name_match = re.search(r"\(name:([^)]+)\)", output)
-    domain_match = re.search(r"\(domain:([^)]+)\)", output)
-
-    if not name_match or not domain_match:
-        raise RuntimeError("Failed to identify the Domain Controller.")
-
-    hostname = name_match.group(1).upper()
-    domain = domain_match.group(1).upper()
-
-    return hostname, domain
+    connection = LDAPConnection(f"ldap://{dc_ip}", dstIp=dc_ip)
+    try:
+        rows = connection.search(
+            searchBase="", scope=0, searchFilter="(objectClass=*)",
+            attributes=["dnsHostName", "defaultNamingContext"], sizeLimit=0,
+        )
+    finally:
+        connection.close()
+    if len(rows) != 1 or not isinstance(rows[0], SearchResultEntry):
+        raise RuntimeError("LDAP RootDSE did not identify the Domain Controller.")
+    attributes = ldap_attributes(rows[0])
+    hostnames = attributes.get("dnshostname", [])
+    naming_contexts = attributes.get("defaultnamingcontext", [])
+    if len(hostnames) != 1 or len(naming_contexts) != 1:
+        raise RuntimeError("LDAP RootDSE did not return a unique hostname and domain.")
+    fqdn = hostnames[0].decode("utf-8").rstrip(".")
+    naming_context = naming_contexts[0].decode("utf-8")
+    labels = naming_context.split(",")
+    if not all(re.fullmatch(r"DC=[A-Za-z0-9_-]+", label, re.IGNORECASE) for label in labels):
+        raise RuntimeError("LDAP RootDSE returned an invalid domain naming context.")
+    domain = ".".join(label[3:] for label in labels)
+    domain_base_dn(domain)
+    if not fqdn.casefold().endswith("." + domain.casefold()) or "." not in fqdn:
+        raise RuntimeError("LDAP RootDSE returned a hostname outside the discovered domain.")
+    return fqdn.split(".", 1)[0].upper(), domain.upper()
 
 
 def write_results(
@@ -221,57 +239,14 @@ def write_results(
     )
 
 
-def configure_nxc() -> None:
-    """
-    Ensure NetExec audit mode is enabled.
-    """
-
-    nxc_config = Path.home() / ".nxc" / "nxc.conf"
-
-    if not nxc_config.exists():
-        subprocess.run(
-            ["netexec", "--help"],
-            capture_output=True,
-            text=True,
-        )
-
-    if not nxc_config.exists():
-        print_info(
-            "NetExec configuration not found. Run NetExec once to generate it."
-        )
-        return
-
-    content = nxc_config.read_text(encoding="utf-8")
-
-    if "audit_mode = *" in content:
-        print_success("NetExec audit mode already configured.")
-        return
-
-    updated = []
-    audit_mode_found = False
-
-    for line in content.splitlines():
-        if line.startswith("audit_mode"):
-            updated.append("audit_mode = *")
-            audit_mode_found = True
-        else:
-            updated.append(line)
-
-    if not audit_mode_found:
-        updated.append("audit_mode = *")
-
-    nxc_config.write_text("\n".join(updated) + "\n", encoding="utf-8")
-
-    print_success("NetExec audit mode configured.")
-
-
 def validate_credentials(
     dc_ip: str,
+    domain: str,
     username: str,
     password: str,
 ) -> tuple[bool, bool]:
     """
-    Validate credentials and NetExec's privilege marker using LDAP.
+    Validate credentials and the privileged group memberships used by NetExec.
 
     Returns:
         (
@@ -279,31 +254,41 @@ def validate_credentials(
             privileged_access,
         )
     """
-    result = subprocess.run(
-        [
-            "nxc", "ldap", dc_ip,
-            "-u", username,
-            "-p", password,
-        ],
-        capture_output=True,
-        text=True,
+    status = validate_ldap_credentials(dc_ip, domain, username, password)
+    if status == "invalid":
+        return False, False
+    if status != "valid":
+        raise RuntimeError(f"LDAP credential validation returned {status}.")
+
+    sid = domain_sid("enum-domain-sid", dc_ip, domain, username, password)
+    group_sids = [f"{sid}-{rid}" for rid in (512, 519, 544)]
+    group_sids += [f"S-1-5-32-{rid}" for rid in (544, 549, 551)]
+    group_filter = "(|" + "".join(f"(objectSid={value})" for value in group_sids) + ")"
+    groups, _ = authenticated_ldap_search(
+        "enum-privileged-groups", dc_ip, domain, username, password,
+        group_filter, ["distinguishedName"], binary_sid_filter=True,
     )
-
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"LDAP credential validation failed (NetExec exit code {result.returncode})."
-        )
-
-    account = username.rsplit("\\", 1)[-1].lower()
-    for line in result.stdout.splitlines():
-        if f"\\{account}:" not in line.lower():
-            continue
-        if "[+]" in line:
-            return (True, "Pwn3d!" in line)
-        if "[-]" in line:
-            return (False, False)
-
-    raise RuntimeError("Unable to determine the LDAP credential validation result.")
+    if not groups:
+        raise RuntimeError("LDAP did not return any privileged groups for validation.")
+    group_filters = []
+    for group in groups:
+        dn = str(group["objectName"])
+        if not dn:
+            raise RuntimeError("LDAP returned a privileged group without a distinguished name.")
+        group_filters.append(f"(memberOf:1.2.840.113556.1.4.1941:={escape_ldap_filter(dn)})")
+    group_filters.extend(f"(primaryGroupID={rid})" for rid in (512, 519, 544, 549, 551))
+    account = username.rsplit("\\", 1)[-1].split("@", 1)[0]
+    search_filter = (
+        f"(&(objectCategory=user)(sAMAccountName={escape_ldap_filter(account)})"
+        f"(|{''.join(group_filters)}))"
+    )
+    entries, _ = authenticated_ldap_search(
+        "enum-account-privileges", dc_ip, domain, username, password,
+        search_filter, ["sAMAccountName"],
+    )
+    if len(entries) > 1:
+        raise RuntimeError("LDAP returned multiple accounts during privilege validation.")
+    return True, bool(entries)
 
 
 def export_domain_users(
@@ -375,6 +360,7 @@ def export_domain_users(
 
 def enumerate_domain_controllers(
     dc_ip: str,
+    domain: str,
     username: str,
     password: str,
 ) -> list[tuple[str, str]]:
@@ -398,43 +384,19 @@ def enumerate_domain_controllers(
         RuntimeError:
             If Domain Controllers cannot be identified.
     """
-    result = subprocess.run(
-        [
-            "nxc",
-            "ldap",
-            dc_ip,
-            "-u",
-            username,
-            "-p",
-            password,
-            "--dc-list",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    entries, _ = authenticated_ldap_search(
+        "enum-domain-controllers", dc_ip, domain, username, password,
+        "(userAccountControl:1.2.840.113556.1.4.803:=8192)", ["dNSHostName"],
     )
-
-    if result.returncode != 0:
-        raise RuntimeError("Failed to enumerate Domain Controllers.")
-
-    dcs = []
-
-    dc_regex = re.compile(r"([A-Za-z0-9.-]+\.[A-Za-z0-9.-]+)\s*=\s*([0-9.]+)")
-
-    for line in result.stdout.splitlines():
-
-        match = dc_regex.search(line)
-
-        if not match:
-            continue
-
-        hostname = match.group(1).upper()
-        ip = match.group(2)
-
-        dcs.append((hostname, ip))
-
-    dcs = sorted(set(dcs))
-
+    dcs = set()
+    for entry in entries:
+        hostnames = ldap_attributes(entry).get("dnshostname", [])
+        if len(hostnames) != 1 or not hostnames[0]:
+            raise RuntimeError("LDAP returned a Domain Controller without a unique DNS hostname.")
+        hostname = hostnames[0].decode("utf-8").rstrip(".").upper()
+        address = _resolve_host(hostname, dc_ip, domain)
+        dcs.add((hostname, address))
+    dcs = sorted(dcs)
     if not dcs:
         raise RuntimeError("No Domain Controllers were identified.")
 
@@ -643,14 +605,6 @@ def run_enumeration() -> bool:
         print_success(f"Identified Domain: {domain}")
 
         #-----------------------------------------------------------------------
-        # NXC CONFIGURATION (AUDIT MODE)
-        #-----------------------------------------------------------------------
-        
-        print_section("NXC Configuration")
-
-        configure_nxc()
-
-        #-----------------------------------------------------------------------
         # DOMAIN ACCOUNTS VALIDATION
         #-----------------------------------------------------------------------
         
@@ -664,7 +618,7 @@ def run_enumeration() -> bool:
         # Standard user
         if validate_std:
             while True:
-                valid, pwned = validate_credentials(dc_ip, std_user, std_pass)
+                valid, pwned = validate_credentials(dc_ip, domain, std_user, std_pass)
                 if valid:
                     break
                 print_error("Standard user LDAP authentication failed.")
@@ -677,29 +631,31 @@ def run_enumeration() -> bool:
                 console.print()
 
             if pwned:
-                print_error("Standard user is marked privileged by NetExec LDAP.")
+                print_error("Standard user belongs to a privileged LDAP group.")
                 return False
 
             std_validated = True
-            print_success("Standard user authenticated via LDAP (not marked privileged by NetExec).")
+            print_success(
+                "Standard user authenticated via LDAP (no checked privileged group found)."
+            )
 
         # Domain Admin
         if validate_da:
             try:
-                valid, pwned = validate_credentials(dc_ip, da_user, da_pass)
-            except RuntimeError as exc:
+                valid, pwned = validate_credentials(dc_ip, domain, da_user, da_pass)
+            except (RuntimeError, CheckExecutionError) as exc:
                 print_error(str(exc))
             else:
                 if not valid:
                     print_error("Domain Admin LDAP authentication failed.")
                 elif not pwned:
                     print_error(
-                        "Account authenticated via LDAP but was not marked privileged by NetExec."
+                        "Account authenticated via LDAP but no checked privileged group was found."
                     )
                 else:
                     da_validated = True
                     print_success(
-                        "Account authenticated via LDAP and marked privileged by NetExec."
+                        "Account authenticated via LDAP and matched a privileged group."
                     )
 
             if not da_validated:
@@ -736,6 +692,7 @@ def run_enumeration() -> bool:
 
         domain_controllers = enumerate_domain_controllers(
             dc_ip,
+            domain,
             ldap_user,
             ldap_pass,
         )

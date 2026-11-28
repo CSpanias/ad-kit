@@ -136,7 +136,6 @@ def test_user_collection_is_saved_before_computer_failure(monkeypatch):
     monkeypatch.setattr(enum.typer, "prompt", lambda *_args, **_kwargs: next(prompts))
     monkeypatch.setattr(enum.typer, "confirm", lambda *_args, **_kwargs: next(confirms))
     monkeypatch.setattr(enum, "identify_domain_controller", lambda _dc: ("DC01", "EXAMPLE.TEST"))
-    monkeypatch.setattr(enum, "configure_nxc", lambda: None)
     monkeypatch.setattr(enum, "validate_credentials", lambda *_args: (True, False))
     monkeypatch.setattr(enum, "enumerate_domain_controllers", lambda *_args: [("DC01.EXAMPLE.TEST", "192.0.2.1")])
     monkeypatch.setattr(enum, "write_results", lambda *_args: None)

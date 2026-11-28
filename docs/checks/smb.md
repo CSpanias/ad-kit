@@ -41,7 +41,8 @@ ad-kit records:
 - **SMB signing** - required or not.
 - **SMBv1** - enabled or not.
 - **Empty-credential enumeration** - whether share or user enumeration was
-  verified after an anonymous or Guest-mapped SMB session.
+  verified after an empty-credential SMB login, including sessions whose
+  identity could not be verified.
 - **Anonymous enumeration** - share counts on all hosts and account counts
   on Domain Controllers, when enumeration succeeds.
 - **Share access** - readable and write-related share permissions reported for
@@ -50,6 +51,18 @@ ad-kit records:
   write-related permissions generate a finding. Its evidence table groups
   shares by host and reported permissions; write-related permissions alone do
   not prove direct file-write access.
+
+- **WRITE**: The share root accepted a generic write or add-file access
+  request, suggesting the user may be able to create files directly there.
+- **WRITE (ACL)**: The share root accepted a request to change its
+  discretionary access control list or ownership. This may allow the user to
+  grant themselves write access first, but direct file-write access was not
+  confirmed.
+- **WRITE (SUBDIR)**: The share root accepted a request to add a subdirectory.
+
+These are access checks, not attempts to change permissions or create files.
+Effective access may also depend on filesystem permissions and server-side
+controls.
 
 The signing, SMBv1, and anonymous checks are unauthenticated. The
 share-access checks use the Standard User account and are prompted only when

@@ -207,7 +207,10 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     output = io.StringIO()
     messages = []
     monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
-    monkeypatch.setattr(unauthenticated, "print_info", messages.append)
+    monkeypatch.setattr(
+        unauthenticated, "print_info",
+        lambda message: (messages.append(message), print(f"[*] {message}", file=output)),
+    )
     monkeypatch.setattr(unauthenticated, "print_section", lambda title: print(title, file=output))
     monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(unauthenticated, "track_items", lambda items, _label: items)
@@ -263,6 +266,7 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     assert len(messages) == 1
     assert "Read-only IPC$ and print$ shares are omitted" in messages[0]
     assert "evidence directory" not in messages[0]
+    assert "┘\n[*] Read-only IPC$ and print$" in table
     finding = next(finding for finding in results._findings if finding.id == "SMB-004")
     assert "identified multiple Server Message Block (SMB) shares" in finding.commentary
     assert "access control list (ACL)" in markdown.format_paragraphs(finding.commentary)
@@ -278,20 +282,26 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     rendered = markdown.format_findings([finding])
     assert "Affected Assets" not in rendered
     assert "**Note:** The check does not create or modify files." in rendered
+    assert "suggesting files may be created there" in rendered
+    assert "may allow the user to grant themselves write access" in rendered
+    assert "WRITE (SUBDIR) indicates" in rendered
     assert "| Hostname or IP address | Share(s) | Permissions |" in rendered
     assert "| --- | --- | --- |" in rendered
     assert "| host-A | Writable, Shared, Reversed | READ, WRITE |" in rendered
     assert "| host-B | print$ | WRITE (SUBDIR) |" in rendered
     report = html.render_html([finding])
     assert "<strong>Note:</strong>" in report
+    assert "suggesting files may be created there" in report
+    assert "may allow the user to grant themselves write access" in report
     assert "<th>Hostname or IP address</th><th>Share(s)</th><th>Permissions</th>" in report
     assert "<td>Writable, Shared, Reversed</td>" in report
     assert "Affected Assets" not in report
     json.reset()
     json.collect([finding])
-    assert "Note: The check does not create or modify files." in (
-        json.get_findings()[0]["description"]
-    )
+    description = json.get_findings()[0]["description"]
+    assert "Note: The check does not create or modify files." in description
+    assert "suggesting files may be created there" in description
+    assert "may allow the user to grant themselves write access" in description
     json.reset()
     results.reset()
 

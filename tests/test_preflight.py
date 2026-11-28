@@ -21,8 +21,8 @@ def test_preflight_reports_only_selected_missing_tools_and_inventory(monkeypatch
 
     preflight.check_preflight(["smb", "dns"])
 
-    assert set(seen) == {"nxc", "bloodyAD"}
-    assert any("ad-kit tools install netexec" in warning for warning in warnings)
+    assert set(seen) == {"bloodyAD"}
+    assert not any("ad-kit tools install netexec" in warning for warning in warnings)
     assert any("ad-kit tools install bloodyad" in warning for warning in warnings)
     assert any("domain-computers.txt" in warning for warning in warnings)
     assert any("Domain computer collection is incomplete" in warning for warning in warnings)
@@ -59,7 +59,7 @@ def test_privileged_preflight_does_not_require_bloodyad(monkeypatch, tmp_path):
     assert set(seen) == {"dacledit.py"}
 
 
-@pytest.mark.parametrize("module", ["pass-pol", "maq"])
+@pytest.mark.parametrize("module", ["pass-pol", "maq", "smb", "pre2k", "tombstone"])
 def test_direct_check_preflight_does_not_require_netexec(monkeypatch, tmp_path, module):
     seen = []
     monkeypatch.setattr(preflight, "ARTEFACTS_DIR", tmp_path)
@@ -71,11 +71,41 @@ def test_direct_check_preflight_does_not_require_netexec(monkeypatch, tmp_path, 
     assert not seen
 
 
+@pytest.mark.parametrize("module", ["local-admin", "coercion", "nopac"])
+def test_netexec_checks_warn_when_it_is_missing(monkeypatch, tmp_path, module):
+    seen = []
+    warnings = []
+    monkeypatch.setattr(preflight, "ARTEFACTS_DIR", tmp_path)
+    monkeypatch.setattr(preflight, "print_warning", warnings.append)
+    monkeypatch.setattr(preflight, "which", lambda command: seen.append(command) or None)
+    (tmp_path / "session.json").write_text(json.dumps({
+        "domain": "example.test", "dc_ip": "192.0.2.1", "standard_user": "alice",
+    }))
+    preflight.check_preflight([module])
+    assert seen == ["nxc", "nxc"]
+    assert any("ad-kit tools install netexec" in warning for warning in warnings)
+
+
+def test_netexec_check_preflight_configures_audit_mode(monkeypatch, tmp_path):
+    config_dir = tmp_path / ".nxc"
+    config_dir.mkdir()
+    config = config_dir / "nxc.conf"
+    config.write_text("[nxc]\naudit_mode =\nother = value\n")
+    monkeypatch.setattr(preflight.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(preflight, "ARTEFACTS_DIR", tmp_path)
+    monkeypatch.setattr(preflight, "which", lambda command: command)
+    (tmp_path / "session.json").write_text(json.dumps({
+        "domain": "example.test", "dc_ip": "192.0.2.1", "standard_user": "alice",
+    }))
+    preflight.check_preflight(["nopac"])
+    assert config.read_text() == "[nxc]\naudit_mode = *\nother = value\n"
+
+
 def test_enum_preflight_checks_only_selected_optional_tools(monkeypatch):
     seen = []
     monkeypatch.setattr(preflight, "which", lambda command: seen.append(command) or command)
     preflight.enum_preflight(collect=False, dump_ntds=True, retrieval=False)
-    assert "nxc" in seen and "secretsdump.py" in seen
+    assert "nxc" not in seen and "secretsdump.py" in seen
     assert "rusthound-ce" not in seen and "ip" not in seen
 
 

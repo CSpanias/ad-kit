@@ -19,7 +19,6 @@ This bootstraps the assessment by:
 
 - Discovering the target domain
 - Enumerating Domain Controllers
-- Configuring NetExec's audit mode
 - Validating a Standard User account
 - Validating a Domain Admin account
 - Creating user and machine account lists
@@ -44,6 +43,9 @@ Or run specific checks:
 ad-kit check ldap
 ad-kit check ldap pass-pol smb
 ```
+
+For checks that use NetExec, preflight configures its credential-redacting
+audit mode when NetExec is available.
 
 Each assessment run generates:
 
