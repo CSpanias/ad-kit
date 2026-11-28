@@ -51,15 +51,12 @@ from .credentials import authenticate_standard_user
 def _print_evidence_banner(message: str) -> None:
     lines = Text(message).wrap(console, max(1, console.width - 4))
     width = max(line.cell_len for line in lines)
-    banner = Text()
-    # Eighth-blocks keep the yellow fill inside the red outline.
-    banner.append("▁" * (width + 4) + "\n", style="#f30d23")
+    banner = Text(style="#f30d23 on #ffffcc")
+    # Fill the border cells to avoid gaps caused by glyph antialiasing.
+    banner.append("▔" * (width + 4) + "\n")
     for line in lines:
-        banner.append(
-            f"▏ {line.plain}{' ' * (width - line.cell_len)} ▕\n",
-            style="#f30d23 on #ffffcc",
-        )
-    banner.append("▔" * (width + 4), style="#f30d23")
+        banner.append(f"▏ {line.plain}{' ' * (width - line.cell_len)} ▕\n")
+    banner.append("▁" * (width + 4))
     console.print(banner, soft_wrap=True)
     console.print()
 
