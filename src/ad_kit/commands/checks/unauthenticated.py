@@ -1,8 +1,6 @@
 from collections.abc import Mapping, Sequence
 
-from rich import box
 from rich.padding import Padding
-from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
@@ -53,13 +51,7 @@ from .credentials import authenticate_standard_user
 
 def _print_evidence_banner(message: str) -> None:
     console.print(
-        Panel(
-            Padding(Text(message, style="#f30d23"), (1, 1), style="on #ffffcc"),
-            box=box.SQUARE,
-            border_style="#f30d23",
-            expand=False,
-            padding=0,
-        )
+        Padding(Text(message, style="#f30d23"), (1, 1), style="on #ffffcc", expand=False)
     )
     console.print()
 

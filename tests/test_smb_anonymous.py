@@ -294,7 +294,7 @@ def test_smb_anonymous_evidence_limits_lists_without_invented_commands(monkeypat
     text = output.getvalue()
     assert "[SMB Share and User Enumeration - Empty Credentials]" in text
     assert "Share names and user accounts returned with empty credentials" in text
-    assert "┘\n\nTarget: DC" in text
+    assert "\n\nTarget: DC" in text
     assert "public" in text and "user09" in text and "user10" not in text
     assert "2 additional row(s) omitted" in text
     assert "partial enumeration" in text and "$ nxc" not in text
@@ -323,7 +323,7 @@ def test_smb_evidence_banner_matches_observed_names(monkeypatch, shares, users, 
     assert "identity unverified" in text
 
 
-def test_ldap_evidence_banner_has_red_border_without_yellow_outside(monkeypatch):
+def test_ldap_evidence_banner_is_red_on_yellow_without_border(monkeypatch):
     output = io.StringIO()
     monkeypatch.setattr(
         unauthenticated, "console",
@@ -336,19 +336,16 @@ def test_ldap_evidence_banner_has_red_border_without_yellow_outside(monkeypatch)
         [record], [{"dc_hostname": "DC", "anonymous_bind": "[red]✗ Permitted[/red]"}], "ldap"
     )
     text = output.getvalue()
-    assert "\x1b[38;2;243;13;35m┌" in text
-    assert "┐\x1b[0m" in text
-    assert "\x1b[38;2;243;13;35m└" in text
-    assert "┘\x1b[0m" in text
-    assert "\x1b[38;2;243;13;35m│" in text
+    assert not any(char in text for char in "┌┐└┘│─")
     assert "\x1b[38;2;243;13;35;48;2;255;255;204m" in text
+    assert "\x1b[48;2;255;255;204m" in text
     assert "User entries returned with empty credentials" in text
     assert "\x1b[38;2;243;13;35;48;2;243;13;35m" not in text
     assert "\x1b[1;38;2;243;13;35;48;2;255;255;204m" not in text
     assert "\x1b[0m\n\nTarget: DC" in text
 
 
-def test_evidence_banner_wraps_without_gaps_in_narrow_terminal(monkeypatch):
+def test_evidence_banner_wraps_and_keeps_padding_in_narrow_terminal(monkeypatch):
     output = io.StringIO()
     monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=25))
 
@@ -356,10 +353,11 @@ def test_evidence_banner_wraps_without_gaps_in_narrow_terminal(monkeypatch):
 
     lines = output.getvalue().splitlines()
     assert all(len(line) <= 25 for line in lines)
-    assert lines[0].startswith("┌─") and lines[0].endswith("─┐")
-    assert lines[-2].startswith("└─") and lines[-2].endswith("─┘")
-    assert all(line.startswith("│ ") and line.endswith(" │") for line in lines[1:-2])
-    assert lines[1].strip("│ ") == "" and lines[-3].strip("│ ") == ""
+    assert lines[0].strip() == "" and lines[-2].strip() == ""
+    assert all(line.startswith(" ") and line.endswith(" ") for line in lines[1:-2])
+    assert " ".join(line.strip() for line in lines[1:-2]) == (
+        "Share names and user accounts returned"
+    )
     assert len({len(line) for line in lines[:-1]}) == 1
 
 
