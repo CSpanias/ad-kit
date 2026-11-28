@@ -24,7 +24,14 @@ from ad_kit.core.checks import (
     format_check_evidence,
     load_dc_hostnames,
 )
-from ad_kit.core.console import account_group_table, console, object_text, print_info, print_section
+from ad_kit.core.console import (
+    account_group_table,
+    console,
+    highlighted_text,
+    object_text,
+    print_info,
+    print_section,
+)
 from ad_kit.core.exceptions import ADKitError
 from ad_kit.core.finding import EvidenceTable
 from ad_kit.core.findings import (
@@ -126,7 +133,8 @@ def run_privileged_group_checks(
             )
         )
     ]
-    record_findings(dcsync_findings(dcsync_trustees))
+    replication_findings = dcsync_findings(dcsync_trustees)
+    record_findings(replication_findings)
 
     table = Table()
 
@@ -162,6 +170,8 @@ def run_privileged_group_checks(
         ),
     )
 
+    if findings:
+        console.print(highlighted_text("Privileged membership or protected account population warrants review"))
     console.print(table)
 
     account_table = Table(title="Built-in Account Status")
@@ -187,6 +197,8 @@ def run_privileged_group_checks(
         account_table.add_row(label, account["account_name"], status)
 
     console.print()
+    if builtin_account_findings:
+        console.print(highlighted_text("Built-in account configuration warrants review"))
     console.print(account_table)
 
     dcsync_table = Table(title="Unexpected DCSync Principals")
@@ -207,6 +219,8 @@ def run_privileged_group_checks(
         dcsync_table.add_row("No unexpected trustees found", "", "", "")
 
     console.print()
+    if replication_findings:
+        console.print(highlighted_text("Unexpected DCSync-related replication rights"))
     console.print(dcsync_table)
 
 
@@ -269,6 +283,8 @@ def run_delegation_checks(
         ]),
     )
 
+    if findings:
+        console.print(highlighted_text("Delegation configuration warrants review"))
     console.print(table)
 
     record_findings(findings)
@@ -305,6 +321,8 @@ def run_kerberoast_checks(
             )
         )
 
+    if findings:
+        console.print(highlighted_text("Accounts susceptible to Kerberoasting"))
     console.print(account_group_table(
         kerberoast_results["accounts"], kerberoast_results["privileged_groups"]
     ))
@@ -358,6 +376,8 @@ def run_adcs_checks(
 
         table.add_row(esc, str(count), object_text(adcs_results[esc]))
 
+    if findings:
+        console.print(highlighted_text("Insecure AD CS configuration"))
     console.print(table)
 
     print_info("Findings are currently generated for ESC1, ESC8 and ESC15.")
@@ -460,6 +480,7 @@ def run_ldap_info_checks(
         for setting, user, attribute, value in sorted(set(exposed_accounts)):
             preview = (value[:4] if len(value) > 4 else "") + "[REDACTED]"
             detail_table.add_row(setting, object_text([user]), attribute, object_text([preview]))
+        console.print(highlighted_text("Potentially sensitive information in LDAP attributes"))
         console.print(detail_table)
     else:
         print_info("No sensitive LDAP attributes or password values found.")
@@ -548,6 +569,8 @@ def run_coercion_checks(
     if not coercible_dcs:
         table.add_row("Coercible DCs", "0", "-", "-")
 
+    if coercible_dcs or coercion_results["spooler_dcs"]:
+        console.print(highlighted_text("Authentication coercion or DC Print Spooler exposure"))
     console.print(table)
 
     if coercion_results["coercion_dcs"] or coercion_results["spooler_dcs"]:

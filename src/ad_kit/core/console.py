@@ -11,6 +11,10 @@ from rich.text import Text
 console = Console()
 
 
+def highlighted_text(message: str) -> Text:
+    return Text(message, style="#f30d23 on #ffffcc")
+
+
 def object_text(objects: list[str]) -> Text:
     return Text("\n".join(objects) if objects else "-")
 

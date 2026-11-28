@@ -28,7 +28,14 @@ from ad_kit.core.checks import (
     format_check_evidence,
     warn_test_artifact_remaining,
 )
-from ad_kit.core.console import account_group_table, console, object_text, print_info, print_section
+from ad_kit.core.console import (
+    account_group_table,
+    console,
+    highlighted_text,
+    object_text,
+    print_info,
+    print_section,
+)
 from ad_kit.core.exceptions import ADKitError, CheckExecutionError
 from ad_kit.core.finding import Finding
 from ad_kit.core.findings import (
@@ -102,6 +109,8 @@ def run_local_admin_checks(
         object_text(local_admin_results["domain_controllers"]),
     )
 
+    if local_admin_results["hosts"] or local_admin_results["domain_controllers"]:
+        console.print(highlighted_text("Standard User has indicated administrative access"))
     console.print(table)
 
     no_dns_hosts = local_admin_results.get("no_dns_hosts", [])
@@ -211,6 +220,8 @@ def run_password_policy_checks(
     for label, key in settings:
         table.add_row(label, password_policy[key], assessment[key])
 
+    if any(status.startswith("[red]") for status in assessment.values()):
+        console.print(highlighted_text("Weak default password or account lockout policy"))
     console.print(table)
 
     fine_grained: list[FineGrainedPolicy] = []
@@ -295,6 +306,10 @@ def run_password_policy_checks(
                 "",
             )
             pso_table.add_row("Precedence", pso.precedence or "Unknown", "")
+            if (pso.applies_to or pso is resultant_pso) and any(
+                status.startswith("[red]") for status in pso_assessment.values()
+            ):
+                console.print(highlighted_text("Weak applicable fine-grained password policy"))
             console.print(pso_table)
 
     if not fgpp_skipped:
@@ -598,6 +613,8 @@ def run_password_not_required_checks(
         "Password not required", session_data["dc_ip"], session_data["standard_user"],
         std_pass, results["accounts"], findings,
     )
+    if findings:
+        console.print(highlighted_text("Enabled accounts do not require a password"))
     console.print(account_group_table(
         results["accounts"], groups,
         account_heading="Enabled Account", status="PASSWD_NOTREQD set",
@@ -631,6 +648,8 @@ def run_password_never_expires_checks(
         "Password never expires", session_data["dc_ip"], session_data["standard_user"],
         std_pass, results["accounts"], findings,
     )
+    if findings:
+        console.print(highlighted_text("Enabled accounts have non-expiring passwords"))
     console.print(account_group_table(
         results["accounts"], groups,
         account_heading="Enabled Account", status="Password never expires",
@@ -708,6 +727,7 @@ def run_maq_checks(
     table.add_column("Value", style="green")
 
     maq_value = maq_results["machine_account_quota"]
+    maq = int(maq_value)
     maq_color = (
         "red"
         if str(maq_value).isdecimal() and int(maq_value) > 0
@@ -772,10 +792,10 @@ def run_maq_checks(
 
     table.add_row("Machine Cleanup", maq_results["cleanup_method"])
 
+    if maq > 0:
+        console.print(highlighted_text("Machine account quota permits machine creation"))
     console.print(table)
     generated_findings = []
-
-    maq = int(maq_results["machine_account_quota"])
 
     if maq > 0:
 
@@ -964,6 +984,8 @@ def run_dns_checks(
 
     table.add_row("Record Cleanup", dns_results["cleanup_method"])
 
+    if findings:
+        console.print(highlighted_text("Standard User can create DNS records"))
     console.print(table)
     if findings and evidence:
         print_section("DNS Record Creation - Command Evidence")
@@ -984,7 +1006,7 @@ def run_dns_checks(
                 console.print()
             title = titles.get(record.name, record.name)
             if title != previous_title:
-                console.print(Text(title, style="bold cyan"))
+                console.print(highlighted_text(title))
             console.print(format_check_evidence(record), markup=False, highlight=False)
             previous_title = title
 
@@ -1110,6 +1132,8 @@ def run_pre2k_checks(
         table.add_row(*row)
     if not pre2k_results["accounts"]:
         table.add_row("-", "Not observed")
+    if findings:
+        console.print(highlighted_text("Pre-Windows 2000 computer credentials permit authentication"))
     console.print(table)
 
     if findings:

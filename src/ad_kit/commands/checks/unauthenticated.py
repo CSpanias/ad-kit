@@ -1,7 +1,5 @@
 from collections.abc import Mapping, Sequence
 
-from rich.measure import Measurement
-from rich.padding import Padding
 from rich.table import Table
 from rich.text import Text
 
@@ -26,6 +24,7 @@ from ad_kit.core.checks import (
 from ad_kit.core.console import (
     account_group_table,
     console,
+    highlighted_text,
     object_text,
     print_info,
     print_section,
@@ -48,30 +47,6 @@ from ad_kit.core.util import (
 from ad_kit.reporting.results import record_findings, record_incomplete
 
 from .credentials import authenticate_standard_user
-
-
-def _evidence_banner(message: str) -> Padding:
-    return Padding(Text(message, style="#f30d23"), (1, 1), style="on #ffffcc", expand=False)
-
-
-def _print_with_banner(content: Table | Text, messages: list[str], *, banner_top: int = 0) -> None:
-    if not messages:
-        console.print(content)
-        return
-
-    banner = _evidence_banner("\n".join(messages))
-    content_width = Measurement.get(console, console.options, content).maximum
-    banner_width = Measurement.get(console, console.options, banner).maximum
-    if content_width + 2 + banner_width <= console.width:
-        layout = Table.grid()
-        layout.add_column()
-        layout.add_column()
-        layout.add_row(content, Padding(banner, (banner_top, 0, 0, 2)))
-        console.print(layout)
-    else:
-        console.print(banner)
-        console.print()
-        console.print(content)
 
 
 def _smb_configuration_messages(results: list[dict]) -> list[str]:
@@ -150,12 +125,8 @@ def _show_anonymous_evidence(
         else:
             banner = "Share names returned with empty credentials"
         console.print()
-        excerpt_lines = excerpt.splitlines()
-        names_index = next(
-            index for index, line in enumerate(excerpt_lines[:-1])
-            if line in ("Shares:", "Users:") and excerpt_lines[index + 1].startswith("  ")
-        )
-        _print_with_banner(Text(excerpt), [banner], banner_top=max(0, names_index - 1))
+        console.print(highlighted_text(banner))
+        console.print(excerpt, markup=False, highlight=False)
         return True
 
     for result in results:
@@ -184,11 +155,8 @@ def _show_anonymous_evidence(
             style="bold cyan",
             markup=False,
         )
-        _print_with_banner(
-            Text("\n".join(excerpt_lines)),
-            ["User entries returned with empty credentials"],
-            banner_top=max(0, users_index - 1),
-        )
+        console.print(highlighted_text("User entries returned with empty credentials"))
+        console.print("\n".join(excerpt_lines), markup=False, highlight=False)
         return True
     return False
 
@@ -237,7 +205,9 @@ def run_ldap_checks() -> None:
         or result["anonymous_bind"] == "[red]✗ Permitted[/red]"
         for result in ldap_results
     )
-    _print_with_banner(table, ["Insecure LDAP configuration"] if has_findings else [])
+    if has_findings:
+        console.print(highlighted_text("Insecure LDAP configuration"))
+    console.print(table)
     _show_anonymous_evidence(evidence, ldap_results, "ldap")
 
     record_findings(ldap_findings)
@@ -296,6 +266,8 @@ def run_tombstone_checks(
                 else []
             ),
         )
+        if deleted_objects is not None and deleted_objects > 0:
+            console.print(highlighted_text("Deleted AD objects accessible to Standard User"))
         console.print(table)
         if deleted_objects is not None:
             print_info(
@@ -587,9 +559,9 @@ def run_smb_checks(
             ))
         dc_table.add_row(*row)
 
-    _print_with_banner(
-        dc_table, ["Insecure SMB configuration"] if _smb_configuration_messages(dc_results) else []
-    )
+    if _smb_configuration_messages(dc_results):
+        console.print(highlighted_text("Insecure SMB configuration"))
+    console.print(dc_table)
     dc_evidence_shown = _show_anonymous_evidence(
         dc_evidence,
         [
@@ -635,7 +607,9 @@ def run_smb_checks(
     host_table.add_row(*row)
 
     host_messages = _smb_configuration_messages(host_results)
-    _print_with_banner(host_table, [_join_findings(host_messages)] if host_messages else [])
+    if host_messages:
+        console.print(highlighted_text(_join_findings(host_messages)))
+    console.print(host_table)
     if unknown_hosts:
         count = len({host.casefold() for host in unknown_hosts})
         print_warning(
@@ -745,10 +719,9 @@ def run_smb_checks(
                 ", ".join(permissions),
             )
 
-    _print_with_banner(
-        share_table, ["Standard User has write-related SMB share permissions"]
-        if writable_shares else []
-    )
+    if writable_shares:
+        console.print(highlighted_text("Standard User has write-related SMB share permissions"))
+    console.print(share_table)
     if share_checks_run:
         if not displayed_shares and not share_failed_hosts:
             print_info("No reportable SMB shares found for the Standard User.")
@@ -959,6 +932,8 @@ def run_asreproast_checks(
             record_incomplete("AS-REP privileged membership", "", str(exc))
             groups = None
 
+    if findings:
+        console.print(highlighted_text("Accounts susceptible to AS-REP roasting"))
     console.print(account_group_table(asrep_results["accounts"], groups))
 
     return std_pass

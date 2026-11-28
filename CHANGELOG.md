@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Added screenshot-ready LDAP and SMB evidence titles and highlighted
-  observation banners, with consistent escaping of returned names.
+- Added highlighted finding summaries above check tables and LDAP and SMB
+  evidence observations, with consistent escaping of returned names.
 - Migrated NoPAC and Local Administrator checks to direct Impacket calls
   (`getKerberosTGT` and `SMBConnection`); they no longer require NetExec.
   Authentication coercion still requires NetExec.

@@ -1345,6 +1345,9 @@ def test_other_checks_show_known_affected_objects(monkeypatch, tmp_path, kind):
         })
         module.run_local_admin_checks("pw")
         expected = "WS01"
+        assert output.getvalue().index("Standard User has indicated administrative access") < (
+            output.getvalue().index("WS01")
+        )
     elif kind == "adcs":
         monkeypatch.setattr(module, "adcs_check", lambda *_args: ({"ESC1": ["Template1"]}, []))
         monkeypatch.setattr(module, "print_info", lambda *_args: None)
@@ -1436,6 +1439,7 @@ def test_tombstone_table_and_notes_remain_per_controller(monkeypatch):
     text = output.getvalue()
     assert "Domain Controller" not in text and "Deleted Objects" not in text
     assert text.count("Standard User Access") == 2
+    assert text.count("Deleted AD objects accessible to Standard User") == 1
     assert notes == [
         "A total of 1 deleted object was identified on the DC1 DC.",
         "A total of 0 deleted objects were identified on the DC2 DC.",
@@ -1488,6 +1492,7 @@ def test_privileged_summary_omits_member_list(monkeypatch):
     text = output.getvalue()
     assert "Domain Admins" in text and "adminCount=1 accounts" in text
     assert "Excessive" in text and "Review" in text
+    assert "Privileged membership or protected account population warrants review" in text
     assert "Accounts Requiring Review" not in text
     assert all(member not in text for member in ("alice", "bob", "stale"))
     assert findings in recorded_findings

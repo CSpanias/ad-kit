@@ -115,7 +115,10 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     output = io.StringIO()
     commands = []
     recorded = []
-    monkeypatch.setattr(policy, "console", Console(file=output, width=200))
+    monkeypatch.setattr(
+        policy, "console",
+        Console(file=output, width=200, force_terminal=True, color_system="truecolor"),
+    )
     monkeypatch.setattr(policy, "print_section", lambda title: print(title, file=output))
     monkeypatch.setattr(policy, "require_session", lambda: {
         "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
@@ -150,6 +153,8 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert len(commands) == 3
 
     text = output.getvalue()
+    assert "\x1b[38;2;243;13;35;48;2;255;255;204m1. Creating a DNS record\x1b[0m" in text
+    assert "Standard User can create DNS records" in text
     assert text.count("$ ") == len(commands)
     assert "successfully added" in text
     assert "successfully removed" in text
@@ -193,6 +198,7 @@ def test_maq_without_finding_does_not_display_evidence(monkeypatch, tmp_path):
     )
     policy.run_maq_checks("secret")
     assert "Machine Account Quota - Probe Evidence" not in output.getvalue()
+    assert "Machine account quota permits machine creation" not in output.getvalue()
     assert "STALE" not in output.getvalue()
 
 
@@ -214,6 +220,7 @@ def test_dns_without_finding_does_not_display_evidence(monkeypatch, tmp_path):
     )
     policy.run_dns_checks("secret")
     assert "DNS Record Creation - Command Evidence" not in output.getvalue()
+    assert "Standard User can create DNS records" not in output.getvalue()
     assert "access denied" in (tmp_path / "evidence" / "dns-record-create.txt").read_text()
 
 
@@ -296,6 +303,8 @@ def test_dns_confirmation_interruption_still_attempts_cleanup(monkeypatch):
 
 
 def test_unknown_policy_is_not_reported_as_weak(monkeypatch):
+    output = io.StringIO()
+    monkeypatch.setattr(policy, "console", Console(file=output, width=120))
     _patch_ldap_search(
         monkeypatch, _domain_policy_entry(pwdProperties="invalid", minPwdLength="invalid")
     )
@@ -312,6 +321,7 @@ def test_unknown_policy_is_not_reported_as_weak(monkeypatch):
     monkeypatch.setattr(policy, "record_incomplete", lambda *args: incomplete.append(args))
     policy.run_password_policy_checks("password")
     assert findings == []
+    assert "Weak default password or account lockout policy" not in output.getvalue()
     assert len(incomplete) == 1
     assert "minimum length" in incomplete[0][2]
 
@@ -341,6 +351,8 @@ def test_default_policy_reads_domain_object_attributes(monkeypatch):
 
 
 def test_mixed_policy_reports_only_known_weaknesses(monkeypatch):
+    output = io.StringIO()
+    monkeypatch.setattr(policy, "console", Console(file=output, width=120))
     _patch_ldap_search(
         monkeypatch,
         _domain_policy_entry(
@@ -368,6 +380,9 @@ def test_mixed_policy_reports_only_known_weaknesses(monkeypatch):
     monkeypatch.setattr(policy, "record_incomplete", lambda *args: incomplete.append(args))
     policy.run_password_policy_checks("password")
     assert len(findings) == 1
+    assert output.getvalue().index("Weak default password or account lockout policy") < (
+        output.getvalue().index("Minimum Length")
+    )
     assert "Minimum password length" in findings[0].commentary
     assert "Password history" not in findings[0].commentary
     assert "lockout duration" not in findings[0].commentary

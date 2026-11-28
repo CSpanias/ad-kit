@@ -5,7 +5,6 @@ from contextlib import nullcontext
 
 import pytest
 from rich.console import Console
-from rich.table import Table
 
 from ad_kit.checks import smb
 from ad_kit.commands.checks import unauthenticated
@@ -338,57 +337,26 @@ def test_ldap_evidence_banner_is_red_on_yellow_without_border(monkeypatch):
     text = output.getvalue()
     assert not any(char in text for char in "┌┐└┘│─")
     assert "\x1b[38;2;243;13;35;48;2;255;255;204m" in text
-    assert "\x1b[48;2;255;255;204m" in text
     assert "User entries returned with empty credentials" in text
     assert "\x1b[38;2;243;13;35;48;2;243;13;35m" not in text
     assert "\x1b[1;38;2;243;13;35;48;2;255;255;204m" not in text
-    assert "\x1b[0m\n\nTarget: DC" in text
+    assert "\x1b[0m\nTarget: DC" in text
 
 
-def test_evidence_banner_wraps_and_keeps_padding_in_narrow_terminal(monkeypatch):
+def test_finding_highlight_wraps_without_padding_in_narrow_terminal(monkeypatch):
     output = io.StringIO()
-    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=25))
-
-    unauthenticated._print_with_banner(
-        Table(), ["Share names and user accounts returned"]
-    )
+    console = Console(file=output, width=25, force_terminal=True, color_system="truecolor")
+    console.print(console_helpers.highlighted_text("Share names and user accounts returned"))
 
     lines = output.getvalue().splitlines()
-    assert all(len(line) <= 25 for line in lines)
-    banner_lines = lines[:4]
-    assert banner_lines[0].strip() == "" and banner_lines[-1].strip() == ""
-    assert all(line.startswith(" ") and line.endswith(" ") for line in banner_lines[1:-1])
-    assert " ".join(line.strip() for line in banner_lines[1:-1]) == (
-        "Share names and user accounts returned"
-    )
-    assert len({len(line) for line in banner_lines}) == 1
-
-
-@pytest.mark.parametrize(("width", "side_by_side"), [(80, True), (30, False)])
-def test_finding_banner_moves_above_table_when_space_is_limited(monkeypatch, width, side_by_side):
-    output = io.StringIO()
-    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=width))
-    table = Table()
-    table.add_column("Host")
-    table.add_row("server")
-
-    unauthenticated._print_with_banner(table, ["SMB signing not required"])
-
-    lines = output.getvalue().splitlines()
-    banner_line = next(i for i, line in enumerate(lines) if "SMB signing not required" in line)
-    table_line = next(i for i, line in enumerate(lines) if "Host" in line)
-    if side_by_side:
-        assert banner_line == table_line
-    else:
-        assert banner_line < table_line
-    assert all(len(line) <= width for line in lines)
+    assert len(lines) == 2
+    assert all(line.startswith("\x1b[38;2;243;13;35;48;2;255;255;204m") for line in lines)
+    assert all(not line.startswith(" ") and not line.endswith(" ") for line in lines)
 
 
 @pytest.mark.parametrize("protocol", ["ldap", "smb"])
-@pytest.mark.parametrize(("width", "side_by_side"), [(120, True), (50, False)])
-def test_enumeration_banner_is_next_to_names_or_above_evidence(
-    monkeypatch, protocol, width, side_by_side
-):
+@pytest.mark.parametrize("width", [120, 50])
+def test_enumeration_highlight_is_above_evidence(monkeypatch, protocol, width):
     output = io.StringIO()
     monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=width))
     if protocol == "ldap":
@@ -407,12 +375,8 @@ def test_enumeration_banner_is_next_to_names_or_above_evidence(
     assert unauthenticated._show_anonymous_evidence([record], [result], protocol)
     lines = output.getvalue().splitlines()
     banner_line = next(i for i, line in enumerate(lines) if banner in line)
-    users_line = next(i for i, line in enumerate(lines) if "Users:" in line)
     target_line = next(i for i, line in enumerate(lines) if "Target: DC" in line)
-    if side_by_side:
-        assert banner_line == users_line and lines[users_line].index(banner) > 0
-    else:
-        assert banner_line < target_line
+    assert banner_line < target_line
     assert any("alice" in line for line in lines)
     assert all(len(line) <= width for line in lines)
 
@@ -456,6 +420,32 @@ def test_ldap_table_banner_only_describes_confirmed_results(
     unauthenticated.run_ldap_checks()
     text = output.getvalue()
     assert ("Insecure LDAP configuration" in text) is expected
+
+
+@pytest.mark.parametrize("has_finding", [False, True])
+def test_asrep_highlight_only_appears_for_a_finding(monkeypatch, has_finding):
+    output = io.StringIO()
+    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=120))
+    monkeypatch.setattr(unauthenticated, "print_section", lambda _title: None)
+    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(unauthenticated, "record_findings", lambda _findings: None)
+    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+        "domain_users_exported": True,
+    })
+    findings = [unauthenticated.Finding("ASREP-001", "AS-REP", "", "")] if has_finding else []
+    monkeypatch.setattr(
+        unauthenticated, "asreproast_check",
+        lambda *_args: ({"accounts": ["alice"] if has_finding else []}, findings),
+    )
+    monkeypatch.setattr(unauthenticated, "asreproast_privileged_check", lambda *_args: ({}, []))
+
+    unauthenticated.run_asreproast_checks("secret")
+
+    text = output.getvalue()
+    assert ("Accounts susceptible to AS-REP roasting" in text) is has_finding
+    if has_finding:
+        assert text.index("Accounts susceptible to AS-REP roasting") < text.index("alice")
 
 
 def test_smb_orchestration_scopes_users_and_runs_hosts_in_parallel(monkeypatch, tmp_path):

@@ -3,7 +3,7 @@ from rich.table import Table
 from ad_kit.checks.nopac import nopac_check
 from ad_kit.checks.scriptpath import scriptpath_check
 from ad_kit.core.checks import get_evidence_dir
-from ad_kit.core.console import console, print_info, print_section
+from ad_kit.core.console import console, highlighted_text, print_info, print_section
 from ad_kit.core.util import progress, require_session
 from ad_kit.reporting.results import record_findings, record_incomplete
 
@@ -71,6 +71,8 @@ def run_nopac_checks(
             f"[{status_style}]{result['status']}[/{status_style}]",
         )
 
+    if findings:
+        console.print(highlighted_text("NoPAC vulnerability detected"))
     console.print(table)
     record_findings(findings)
 
@@ -143,6 +145,8 @@ def run_scriptpath_checks(
             "N/A",
         )
 
+    if findings:
+        console.print(highlighted_text("Logon script writable by Standard User"))
     console.print(table)
 
     evidence_lines: list[str] = []

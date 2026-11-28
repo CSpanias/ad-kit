@@ -39,9 +39,8 @@ read-only `IPC$` and `print$` entries. Writable entries for these shares remain
 visible. Probe evidence remains in the evidence directory, and the
 omission does not affect findings.
 Confirmed configuration findings and write-related share permissions are
-highlighted beside their respective tables when space allows, or above them in
-narrower terminals. Read-only shares and unknown results do not trigger a
-finding banner.
+highlighted above their respective tables. Read-only shares and unknown
+results do not trigger a finding highlight.
 
 ## What it checks
 
@@ -112,8 +111,7 @@ For confirmed anonymous-enumeration findings, the console displays one current-r
 sample with a highlighted banner identifying the kinds of names returned with
 empty credentials. It shows the actual probe and observed names, limited to ten
 per list. Names are unquoted, with control characters and backslashes escaped.
-The banner appears beside the names when space allows, or above the evidence in
-narrower terminals.
+The observation is highlighted above the evidence.
 It prefers a controller and falls back to another host with share names.
 Evidence for other hosts remains in the evidence directory.
 
