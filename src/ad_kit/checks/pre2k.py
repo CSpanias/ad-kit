@@ -1,223 +1,276 @@
-"""
-Pre-Windows 2000 computer account assessment checks.
+"""Assess pre-created computer accounts and their default credentials."""
 
-This module implements checks relating to pre-created Active Directory computer 
-accounts susceptible to the legacy pre-Windows 2000 machine account password
-convention.
-
-Checks implemented within this module are intended to identify situations where 
-Kerberos authentication can be achieved using predictable default machine 
-account credentials.
-"""
-
+import hashlib
 import os
 import re
-import stat
 import struct
+import tempfile
 from pathlib import Path
+from typing import TypedDict
 
-from impacket.krb5.ccache import CCache
+from impacket.krb5 import constants
+from impacket.krb5.ccache import CCache, Credential
+from impacket.krb5.crypto import InvalidChecksum
+from impacket.krb5.kerberosv5 import KerberosError, SessionKeyDecryptionError, getKerberosTGT
+from impacket.krb5.types import Principal
+from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
+from impacket.ldap.ldapasn1 import SearchResultEntry
+from OpenSSL import SSL
 from pyasn1.error import PyAsn1Error
 
-from ad_kit.core.checks import ANSI_ESCAPE_PATTERN, run_check
+from ad_kit.checks.ldap import (
+    authenticated_ldap_search,
+    domain_base_dn,
+    ldap_attributes,
+    verify_ldap_identity,
+)
+from ad_kit.core.checks import CheckEvidence, append_captured_evidence, get_evidence_dir
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
+from ad_kit.reporting.results import record_incomplete
+
+_ERRORS = (
+    LDAPSessionError, KerberosError, OSError, SSL.Error, EOFError, PyAsn1Error,
+    ValueError, UnicodeError, KeyError, TypeError, IndexError, NotImplementedError, struct.error,
+    InvalidChecksum,
+)
 
 
-def pre2k_check(
-    dc_ip: str,
-    username: str,
-    password: str,
-) -> tuple[dict, list[Finding]]:
-    """
-    Identify pre-created computer accounts that permit authentication using the 
-    legacy pre-Windows 2000 machine account password convention.
+class Pre2kResults(TypedDict):
+    accounts_found: int
+    accounts: list[str]
+    tgt_obtained: bool
+    account_tgts: dict[str, str]
+    tickets: dict[str, Credential]
+    ticket_errors: dict[str, str]
 
-    Args:
-        dc_ip:
-            Domain Controller IP address.
 
-        username:
-            Domain username.
+def _redact(text: str, *secrets: str) -> str:
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "[REDACTED]")
+    return text
 
-        password:
-            Domain password.
 
-    Returns:
-        A tuple containing:
-
-        - Parsed pre-created computer account results.
-        - Generated findings.
-    """
-
-    output = run_check(
-        "pre2k",
-        [
-            "nxc",
-            "ldap",
-            dc_ip,
-            "-u",
-            username,
-            "-p",
-            password,
-            "-M",
-            "pre2k",
-        ],
-        kerberos_dc=dc_ip,
-    )
-
-    results = {
-        "accounts_found": 0,
-        "accounts": [],
-        "tgt_obtained": False,
-        "account_tgts": {},
-    }
-
-    findings: list[Finding] = []
-
-    for line in output.splitlines():
-
-        lower_line = line.lower()
-
-        if "pre-created computer account:" in lower_line:
-
-            account = (line.split(":")[-1].strip())
-            results["accounts"].append(account)
-
-        elif match := re.search(r"\bfound\s+(\d+)\s+pre-created computer accounts?\b", lower_line):
-
-            results["accounts_found"] = int(match.group(1))
-
-        elif "successfully obtained tgt" in lower_line:
-
-            results["tgt_obtained"] = True
-
-        match = re.search(
-            r"\b(successfully obtained tgt|failed to get tgt|error obtaining tgt)"
-            r"\s+for\s+([^\s@:]+)@",
-            lower_line,
-        )
-        if match:
-            account = match.group(2).removesuffix("$")
-            results["account_tgts"][account] = {
-                "successfully obtained tgt": "Successful",
-                "failed to get tgt": "Failed",
-                "error obtaining tgt": "Error",
-            }[match.group(1)]
-
-    if (
-        results["accounts_found"] > 0
-        and results["tgt_obtained"]
-    ):
-
-        finding = load_finding("pre2k", "PRE2K-001")
-        format_counted_commentary(finding, results["accounts_found"], "account", "accounts")
-
-        if len(results["accounts"]) == 1:
-
-            finding.evidence.append(
-                f"Pre-created computer account '{results['accounts'][0]}' was "
-                "identified."
-            )
-
-        elif len(results["accounts"]) > 1:
-
-            finding.evidence.append(
-                "Multiple pre-created computer accounts were identified."
-            )
-
-        finding.evidence.append(
-            "A Kerberos TGT was successfully "
-            "obtained using the default machine account password convention."
-        )
-
-        findings.append(finding)
-
-    return results, findings
+def _evidence(name: str, details: list[str], *secrets: str) -> None:
+    output = _redact("\n".join(details), *secrets)
+    (get_evidence_dir() / f"{name}.txt").write_text(output + "\n", encoding="utf-8")
+    append_captured_evidence([CheckEvidence(name, [], output, "")])
 
 
 def pre2k_cache_dir() -> Path:
+    """Keep the existing cache location for compatibility with prior runs."""
     nxc_path = os.environ.get("NXC_PATH", str(Path.home() / ".nxc"))
     return Path(os.path.normpath(nxc_path)) / "modules" / "pre2k" / "ccache"
 
 
-def _cache_signature(info: os.stat_result) -> tuple[int, int, int, int]:
-    return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
-
-
-def snapshot_pre2k_caches(cache_dir: Path) -> dict[str, tuple[int, int, int, int]]:
+def _save_cache(cache: CCache, principal: str) -> Path:
+    if not re.fullmatch(r"[a-z0-9_.-]+", principal):
+        raise ValueError("Cannot safely determine the ticket cache filename.")
+    directory = pre2k_cache_dir()
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    destination = directory / f"{principal}.ccache"
+    temporary = None
     try:
-        with os.scandir(cache_dir) as entries:
-            return {
-                entry.name: _cache_signature(Path(entry.path).lstat())
-                for entry in entries
-                if entry.name.endswith(".ccache") and entry.is_file(follow_symlinks=False)
-            }
-    except FileNotFoundError:
-        return {}
+        with tempfile.NamedTemporaryFile(mode="wb", dir=directory, delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(cache.getData())
+        os.replace(temporary, destination)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+    return destination
+
+
+def _matching_tgt(cache: CCache, account: str, domain: str) -> Credential:
+    expected = f"{account.removesuffix('$')}@{domain}".casefold()
+    client = cache.principal.prettyPrint().decode("utf-8").casefold()
+    tgt_name = f"krbtgt/{domain}@{domain}".casefold()
+    credential = cache.getCredential(tgt_name, anySPN=False)
+    if credential is None:
+        raise ValueError("The acquired ticket contains no matching TGT.")
+    ticket_client = credential["client"].prettyPrint().decode("utf-8").casefold()
+    ticket_server = credential["server"].prettyPrint().decode("utf-8").casefold()
+    if (
+        client.replace("$@", "@") != expected
+        or ticket_client.replace("$@", "@") != expected
+        or ticket_server != tgt_name
+    ):
+        raise ValueError("The acquired ticket does not match the account and domain.")
+    return credential
+
+
+def pre2k_check(
+    dc_ip: str, username: str, password: str, domain: str
+) -> tuple[Pre2kResults, list[Finding]]:
+    """Find pre-created accounts and request a TGT once for each candidate."""
+    rows, _ = authenticated_ldap_search(
+        "pre2k-query", dc_ip, domain, username, password,
+        "(&(objectClass=computer)(userAccountControl=4128))",
+        ["sAMAccountName", "userAccountControl"],
+    )
+    accounts: list[str] = []
+    seen: set[str] = set()
+    for row in rows:
+        try:
+            values = ldap_attributes(row)
+            names = values.get("samaccountname", [])
+            flags = values.get("useraccountcontrol", [])
+            if len(names) != 1 or len(flags) != 1 or flags[0] != b"4128":
+                raise ValueError("LDAP returned an incomplete pre-created computer record.")
+            account = names[0].decode("utf-8")
+            if not account.endswith("$") or not account[:-1] or account.casefold() in seen:
+                raise ValueError("LDAP returned an invalid or duplicate computer account.")
+            seen.add(account.casefold())
+            accounts.append(account)
+        except (ValueError, UnicodeError, PyAsn1Error) as exc:
+            record_incomplete("Pre2K account discovery", dc_ip, str(exc))
+
+    results: Pre2kResults = {
+        "accounts_found": len(accounts),
+        "accounts": accounts,
+        "tgt_obtained": False,
+        "account_tgts": {},
+        "tickets": {},
+        "ticket_errors": {},
+    }
+    details = [
+        f"Target DC: {dc_ip}",
+        "Method: authenticated LDAP search and Kerberos TGT requests",
+        f"Found {len(accounts)} pre-created computer account(s).",
+    ]
+    for account in accounts:
+        principal = account[:-1].lower()
+        machine_password = principal[:14]
+        try:
+            tgt, _cipher, old_key, session_key = getKerberosTGT(
+                Principal(principal, type=constants.PrincipalNameType.NT_PRINCIPAL.value),
+                machine_password, domain, "", "", kdcHost=dc_ip,
+            )
+        except KerberosError as exc:
+            if exc.getErrorCode() == constants.ErrorCodes.KDC_ERR_PREAUTH_FAILED.value:
+                results["account_tgts"][principal] = "Failed"
+                details.append(f"{account}: TGT request rejected (pre-authentication failed).")
+            else:
+                results["account_tgts"][principal] = "Error"
+                reason = _redact(f"TGT request failed: {exc}", password, machine_password)
+                details.append(f"{account}: {reason}")
+                record_incomplete("Pre2K TGT acquisition", account, reason)
+            continue
+        except (SessionKeyDecryptionError, InvalidChecksum):
+            results["account_tgts"][principal] = "Error"
+            reason = "The TGT response could not be decrypted or verified."
+            details.append(f"{account}: {reason}")
+            record_incomplete("Pre2K TGT acquisition", account, reason)
+            continue
+        except _ERRORS as exc:
+            results["account_tgts"][principal] = "Error"
+            reason = f"TGT request failed ({type(exc).__name__})."
+            if isinstance(exc, OSError):
+                reason = _redact(f"{reason} {exc}", password, machine_password)
+            details.append(f"{account}: {reason}")
+            record_incomplete("Pre2K TGT acquisition", account, reason)
+            continue
+
+        results["tgt_obtained"] = True
+        results["account_tgts"][principal] = "Successful"
+        details.append(f"{account}: TGT successfully obtained.")
+        try:
+            cache = CCache()
+            cache.fromTGT(tgt, old_key, session_key)
+            credential = _matching_tgt(cache, account, domain)
+            results["tickets"][account.casefold()] = credential
+            try:
+                path = _save_cache(cache, principal)
+            except (OSError, ValueError, TypeError, KeyError, IndexError, struct.error,
+                    PyAsn1Error) as exc:
+                reason = _redact(
+                    f"Could not save the acquired ticket cache: {type(exc).__name__}: {exc}",
+                    password, machine_password,
+                )
+                details.append(f"{account}: {reason}")
+                record_incomplete("Pre2K ticket cache", account, reason)
+            else:
+                details.append(f"{account}: Ticket cache saved to {path}.")
+        except _ERRORS as exc:
+            reason = f"Could not verify the acquired ticket ({type(exc).__name__})."
+            details.append(f"{account}: {reason}")
+            results["ticket_errors"][account.casefold()] = reason
+
+    _evidence("pre2k", details, password)
+    findings: list[Finding] = []
+    if results["tgt_obtained"]:
+        finding = load_finding("pre2k", "PRE2K-001")
+        format_counted_commentary(finding, len(accounts), "account", "accounts")
+        if len(accounts) == 1:
+            finding.evidence.append(f"Pre-created computer account '{accounts[0]}' was identified.")
+        elif len(accounts) > 1:
+            finding.evidence.append("Multiple pre-created computer accounts were identified.")
+        finding.evidence.append(
+            "A Kerberos TGT was successfully obtained using the default machine account "
+            "password convention."
+        )
+        findings.append(finding)
+    return results, findings
+
+
+def resolve_dc_hostname(dc_ip: str, domain: str) -> str:
+    """Read the actual target DC's hostname from its RootDSE."""
+    connection = None
+    try:
+        connection = LDAPConnection(f"ldap://{domain.rstrip('.')}", dstIp=dc_ip)
+        rows = connection.search(
+            searchBase="", scope=0, searchFilter="(objectClass=*)",
+            attributes=["dnsHostName"], sizeLimit=0,
+        )
+        if len(rows) != 1 or not isinstance(rows[0], SearchResultEntry):
+            raise ValueError("LDAP did not return the DC's RootDSE.")
+        values = ldap_attributes(rows[0]).get("dnshostname", [])
+        if len(values) != 1:
+            raise ValueError("LDAP did not return a unique DC hostname.")
+        return values[0].decode("utf-8").rstrip(".")
+    except _ERRORS as exc:
+        raise CheckExecutionError("pre2k-dc-hostname", [], stderr=str(exc)) from None
+    finally:
+        if connection is not None:
+            connection.close()
 
 
 def validate_pre2k_ldap(
-    account: str,
-    domain: str,
-    dc_ip: str,
-    cache_dir: Path,
-    before: dict[str, tuple[int, int, int, int]],
+    account: str, domain: str, dc_ip: str, credential: Credential, dc_hostname: str
 ) -> tuple[bool, str]:
-    """Use only a newly written, matching NetExec TGT cache for an LDAP bind."""
+    """Validate the current in-memory TGT with a signed, identity-verified bind."""
     principal = account.removesuffix("$").lower()
-    if not account.endswith("$") or not re.fullmatch(r"[a-z0-9_.-]+", principal):
-        return False, "Cannot safely determine the NetExec ticket cache filename."
-    cache_path = cache_dir / f"{principal}.ccache"
+    details = [
+        f"Target DC: {dc_hostname} ({dc_ip})",
+        "Method: signed Kerberos LDAP using the newly acquired TGT",
+        f"Account: {account}",
+    ]
+    connection = None
+    reason = ""
     try:
-        info = cache_path.lstat()
-        if not stat.S_ISREG(info.st_mode):
-            return False, "The NetExec ticket cache is not a regular file."
-        if before.get(cache_path.name) == _cache_signature(info):
-            return False, "The NetExec ticket cache was not updated by this run."
-        cache = CCache.loadFile(str(cache_path))
-        if cache is None:
-            return False, "The NetExec ticket cache could not be loaded."
-        expected = f"{principal}@{domain}".casefold()
-        client = cache.principal.prettyPrint().decode("utf-8").casefold()
-        tgt_name = f"krbtgt/{domain}@{domain}".casefold()
-        credential = cache.getCredential(tgt_name, anySPN=False)
-        if credential is None:
-            return False, "The NetExec cache contains no matching TGT."
-        ticket_client = credential["client"].prettyPrint().decode("utf-8").casefold()
-        ticket_server = credential["server"].prettyPrint().decode("utf-8").casefold()
-        if (
-            client.replace("$@", "@") != expected
-            or ticket_client.replace("$@", "@") != expected
-            or ticket_server != tgt_name
-        ):
-            return False, "The NetExec ticket cache does not match the account and domain."
-    except FileNotFoundError:
-        return False, "NetExec did not save a ticket cache for this account."
-    except (
-        OSError, ValueError, UnicodeError, KeyError, TypeError, IndexError,
-        NotImplementedError, struct.error, PyAsn1Error,
-    ):
-        return False, "The NetExec ticket cache could not be read or verified."
-
-    try:
-        output = run_check(
-            f"pre2k-ldap-{principal}",
-            [
-                "env", f"KRB5CCNAME={cache_path}", "nxc", "ldap", dc_ip,
-                "--use-kcache", "--kdcHost", dc_ip, "--dns-server", dc_ip,
-            ],
-            show_progress=False, kerberos_dc=dc_ip,
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+", dc_hostname):
+            raise ValueError("Invalid domain controller hostname.")
+        ticket_user = credential["client"].prettyPrint().decode("utf-8").rsplit("@", 1)[0]
+        connection = LDAPConnection(
+            f"ldap://{dc_hostname}", baseDN=domain_base_dn(domain), dstIp=dc_ip
         )
-    except CheckExecutionError as exc:
-        return False, str(exc)
-    auth = re.compile(
-        r"^\s*LDAPS?\s+\S+\s+\d+\s+\S+\s+\[\+\]\s+"
-        + re.escape(domain) + r"\\" + re.escape(principal)
-        + r"\$?\s+from ccache\b",
-        re.IGNORECASE | re.MULTILINE,
-    )
-    if not auth.search(ANSI_ESCAPE_PATTERN.sub("", output)):
-        return False, "NetExec did not confirm LDAP authentication using the matching cache."
-    return True, ""
+        connection.kerberosLogin(
+            ticket_user, "", domain=domain, kdcHost=dc_ip,
+            TGT=credential.toTGT(), useCache=False,
+        )
+        identity = verify_ldap_identity(connection, account)
+        details.append(f"Bind response: authenticated as {ascii(identity)}")
+    except _ERRORS as exc:
+        reason = f"Kerberos LDAP validation failed: {type(exc).__name__}: {exc}"
+        details.append(reason)
+    finally:
+        if connection is not None:
+            connection.close()
+    evidence_principal = re.sub(r"[^a-z0-9_.-]", "_", principal)
+    if evidence_principal != principal:
+        digest = hashlib.sha256(principal.encode("utf-8")).hexdigest()[:12]
+        evidence_principal += f"-{digest}"
+    _evidence(f"pre2k-ldap-{evidence_principal}", details)
+    return not reason, reason

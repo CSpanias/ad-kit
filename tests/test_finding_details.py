@@ -164,54 +164,98 @@ def test_password_account_commentary_uses_actual_count(
     assert f"identified {count_word} {noun} with the" in findings[0].commentary
 
 
+def _raise(error):
+    raise error
+
+
+def _setup_pre2k(monkeypatch, tmp_path, accounts):
+    rows = [
+        _ldap_entry(f"CN={account},DC=example,DC=test", {
+            "sAMAccountName": [account.encode()], "userAccountControl": [b"4128"],
+        })
+        for account in accounts
+    ]
+    calls = []
+    def search(*args, **kwargs):
+        calls.append((args, kwargs))
+        return rows, "dc"
+    monkeypatch.setattr(pre2k, "authenticated_ldap_search", search)
+    monkeypatch.setattr(pre2k, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(pre2k, "pre2k_cache_dir", lambda: tmp_path / "caches")
+    class Cache:
+        def fromTGT(self, *args):
+            self.args = args
+        def getData(self):
+            return b"ticket-cache"
+    monkeypatch.setattr(pre2k, "CCache", Cache)
+    monkeypatch.setattr(pre2k, "_matching_tgt", lambda _cache, account, _domain: account)
+    monkeypatch.setattr(
+        pre2k, "getKerberosTGT", lambda *_args, **_kwargs: (b"ticket", None, b"old", b"session")
+    )
+    return calls
+
+
 @pytest.mark.parametrize(("count", "noun", "count_word"), [
     (1, "account", "one"), (2, "accounts", "two"),
 ])
-def test_pre2k_commentary_counts_identified_accounts(monkeypatch, count, noun, count_word):
-    output = (
-        f"PRE2K 192.0.2.10 389 DC01 [+] Found {count} pre-created computer accounts\n"
-        "PRE2K 192.0.2.10 389 DC01 [+] Successfully obtained TGT"
-    )
-    monkeypatch.setattr(pre2k, "run_check", lambda *_args, **_kwargs: output)
-    results, findings = pre2k.pre2k_check("dc", "user", "password")
+def test_pre2k_commentary_counts_identified_accounts(
+    monkeypatch, tmp_path, count, noun, count_word
+):
+    _setup_pre2k(monkeypatch, tmp_path, [f"PC{i}$" for i in range(count)])
+    results, findings = pre2k.pre2k_check("dc", "user", "password", "example.test")
     assert results["accounts_found"] == count
     assert f"{count_word} pre-created computer\n{noun}" in findings[0].commentary
     assert "Ticket Granting Ticket (TGT)" in findings[0].commentary
     assert "A Kerberos TGT was successfully" in findings[0].evidence[-1]
 
 
-def test_pre2k_counts_accounts_when_tgt_request_is_denied(monkeypatch):
-    output = (
-        "PRE2K 192.0.2.10 389 DC01 Pre-created computer account: LAB-PRE2K$\n"
-        "PRE2K 192.0.2.10 389 DC01 [+] Found 1 pre-created computer accounts\n"
-        "PRE2K 192.0.2.10 389 DC01 [-] Failed to get TGT for "
-        "lab-pre2k@adkit.test: KDC_ERR_PREAUTH_FAILED"
-    )
-    monkeypatch.setattr(pre2k, "run_check", lambda *_args, **_kwargs: output)
-    results, findings = pre2k.pre2k_check("dc", "user", "password")
-    assert results == {
-        "accounts_found": 1,
-        "accounts": ["LAB-PRE2K$"],
-        "tgt_obtained": False,
-        "account_tgts": {"lab-pre2k": "Failed"},
-    }
+def test_pre2k_counts_accounts_when_tgt_request_is_denied(monkeypatch, tmp_path):
+    _setup_pre2k(monkeypatch, tmp_path, ["LAB-PRE2K$"])
+    error = pre2k.KerberosError(error=pre2k.constants.ErrorCodes.KDC_ERR_PREAUTH_FAILED.value)
+    monkeypatch.setattr(pre2k, "getKerberosTGT", lambda *_args, **_kwargs: _raise(error))
+    results, findings = pre2k.pre2k_check("dc", "user", "password", "example.test")
+    assert results["accounts_found"] == 1
+    assert results["accounts"] == ["LAB-PRE2K$"]
+    assert results["tgt_obtained"] is False
+    assert results["account_tgts"] == {"lab-pre2k": "Failed"}
     assert not findings
 
 
-def test_pre2k_attributes_ticket_results_to_each_account(monkeypatch):
-    output = "\n".join([
-        "PRE2K dc 389 DC Pre-created computer account: FIRST$",
-        "PRE2K dc 389 DC Pre-created computer account: SECOND$",
-        "PRE2K dc 389 DC Pre-created computer account: THIRD$",
-        "PRE2K dc 389 DC [+] Found 3 pre-created computer accounts",
-        "PRE2K dc 389 DC [+] Successfully obtained TGT for first@example.test",
-        "PRE2K dc 389 DC [-] Error obtaining TGT for second@example.test: KDC_ERR_ETYPE_NOSUPP",
-        "PRE2K dc 389 DC [+] Successfully obtained TGT for 1 (pre-created) computer accounts",
-    ])
-    monkeypatch.setattr(pre2k, "run_check", lambda *_args, **_kwargs: output)
-    results, _ = pre2k.pre2k_check("dc", "user", "password")
-    assert results["account_tgts"] == {"first": "Successful", "second": "Error"}
+def test_pre2k_attributes_ticket_results_to_each_account(monkeypatch, tmp_path):
+    _setup_pre2k(monkeypatch, tmp_path, ["FIRST$", "SECOND$", "THIRD$"])
+    requests = []
+    def request(principal, password, domain, *args, **kwargs):
+        requests.append((str(principal), password, domain, kwargs))
+        if str(principal) == "second":
+            raise OSError("KDC unavailable")
+        return (b"ticket", None, b"old", b"session")
+    monkeypatch.setattr(pre2k, "getKerberosTGT", request)
+    incomplete = []
+    monkeypatch.setattr(pre2k, "record_incomplete", lambda *args: incomplete.append(args))
+    results, _ = pre2k.pre2k_check("dc", "user", "password", "example.test")
+    assert results["account_tgts"] == {
+        "first": "Successful", "second": "Error", "third": "Successful"
+    }
     assert results["accounts"] == ["FIRST$", "SECOND$", "THIRD$"]
+    assert requests[0] == ("first", "first", "example.test", {"kdcHost": "dc"})
+    assert len(requests) == 3 and incomplete[0][0] == "Pre2K TGT acquisition"
+
+
+@pytest.mark.parametrize("error", [
+    pre2k.SessionKeyDecryptionError("secret ticket data", None, None, None, None),
+    pre2k.InvalidChecksum("secret ticket data"),
+])
+def test_pre2k_decryption_errors_are_incomplete_without_leaking_ticket(
+    monkeypatch, tmp_path, error
+):
+    _setup_pre2k(monkeypatch, tmp_path, ["FIRST$"])
+    incomplete = []
+    monkeypatch.setattr(pre2k, "getKerberosTGT", lambda *_args, **_kwargs: _raise(error))
+    monkeypatch.setattr(pre2k, "record_incomplete", lambda *args: incomplete.append(args))
+    results, findings = pre2k.pre2k_check("dc", "user", "password", "example.test")
+    assert results["account_tgts"] == {"first": "Error"} and not findings
+    assert incomplete and "decrypted or verified" in incomplete[0][2]
+    assert "secret ticket data" not in (tmp_path / "pre2k.txt").read_text()
 
 
 def test_pre2k_shows_each_account_and_its_ticket_result(monkeypatch, tmp_path):
@@ -224,11 +268,11 @@ def test_pre2k_shows_each_account_and_its_ticket_result(monkeypatch, tmp_path):
         "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
         "dc_controllers": [{"ip": "dc", "hostname": "dc.example.test"}],
     })
-    monkeypatch.setattr(policy, "pre2k_cache_dir", lambda: tmp_path)
     monkeypatch.setattr(policy, "validate_pre2k_ldap", lambda *_args: (True, ""))
     monkeypatch.setattr(policy, "pre2k_check", lambda *_args: ({
         "accounts": ["FIRST$", "SECOND$", "THIRD$"],
         "account_tgts": {"first": "Successful", "second": "Failed"},
+        "tickets": {"first$": object()},
     }, []))
     policy.run_pre2k_checks("pw")
     text = output.getvalue()
@@ -238,42 +282,62 @@ def test_pre2k_shows_each_account_and_its_ticket_result(monkeypatch, tmp_path):
     assert "Accounts Identified" not in text
 
 
-def _mock_pre2k_cache(monkeypatch, client=b"lab-pre2k@EXAMPLE.TEST",
+def _mock_pre2k_cache(client=b"lab-pre2k@EXAMPLE.TEST",
                        server=b"krbtgt/EXAMPLE.TEST@EXAMPLE.TEST"):
     def principal(value):
         return SimpleNamespace(prettyPrint=lambda: value)
 
-    credential = {"client": principal(client), "server": principal(server)}
+    class Ticket(dict):
+        def toTGT(self):
+            return {"ticket": "test"}
+
+    credential = Ticket(client=principal(client), server=principal(server))
     cache = SimpleNamespace(
         principal=principal(client), getCredential=lambda *_args, **_kwargs: credential
     )
-    monkeypatch.setattr(pre2k.CCache, "loadFile", lambda _path: cache)
+    return cache, credential
 
 
-def test_pre2k_uses_current_netexec_tgt_for_ldap(monkeypatch, tmp_path):
-    cache = tmp_path / "lab-pre2k.ccache"
-    cache.write_bytes(b"old")
-    before = pre2k.snapshot_pre2k_caches(tmp_path)
-    cache.write_bytes(b"new-current-cache")
-    _mock_pre2k_cache(monkeypatch, client=b"LAB-PRE2K$@EXAMPLE.TEST")
-    calls = []
-
-    def run(name, command, **kwargs):
-        calls.append((name, command, kwargs))
-        return "LDAP 192.0.2.1 389 DC01 [+] EXAMPLE.TEST\\lab-pre2k from ccache"
-
-    monkeypatch.setattr(pre2k, "run_check", run)
+@pytest.mark.parametrize("valid_identity", [True, False])
+def test_pre2k_direct_kerberos_uses_matching_ticket_and_verifies_identity(
+    monkeypatch, tmp_path, valid_identity
+):
+    _, credential = _mock_pre2k_cache(client=b"LAB-PRE2K$@EXAMPLE.TEST")
+    connections = []
+    class Connection:
+        def __init__(self, url, **kwargs):
+            self.url = url
+            self.options = kwargs
+            self.closed = False
+            connections.append(self)
+        def kerberosLogin(self, *args, **kwargs):
+            self.args, self.kwargs = args, kwargs
+        def close(self):
+            self.closed = True
+    monkeypatch.setattr(pre2k, "LDAPConnection", Connection)
+    monkeypatch.setattr(pre2k, "get_evidence_dir", lambda: tmp_path)
+    def verify(_connection, username):
+        assert username == "LAB-PRE2K$"
+        if not valid_identity:
+            raise ValueError("identity not confirmed")
+        return "u:EXAMPLE\\LAB-PRE2K$"
+    monkeypatch.setattr(pre2k, "verify_ldap_identity", verify)
     success, reason = pre2k.validate_pre2k_ldap(
-        "LAB-PRE2K$", "example.test", "192.0.2.1", tmp_path, before
+        "LAB-PRE2K$", "example.test", "192.0.2.1", credential, "dc.example.test"
     )
-    assert success and not reason
-    assert calls[0][1] == [
-        "env", f"KRB5CCNAME={cache}", "nxc", "ldap", "192.0.2.1", "--use-kcache",
-        "--kdcHost", "192.0.2.1", "--dns-server", "192.0.2.1",
-    ]
+    assert success is valid_identity
+    assert bool(reason) is not valid_identity
+    connection = connections[0]
+    assert connection.url == "ldap://dc.example.test"
+    assert connection.options["dstIp"] == "192.0.2.1"
+    assert connection.args == ("LAB-PRE2K$", "")
+    assert connection.kwargs["TGT"] == {"ticket": "test"}
+    assert connection.kwargs["useCache"] is False
+    assert connection.closed
+    assert "Kerberos LDAP" in (tmp_path / "pre2k-ldap-lab-pre2k.txt").read_text()
 
 
-def test_pre2k_reads_a_serialized_impacket_ticket_cache(monkeypatch, tmp_path):
+def test_pre2k_validates_a_serialized_impacket_ticket_cache(tmp_path):
     cache = CCache()
     cache.setDefaultHeader()
     cache.principal = CachePrincipal()
@@ -296,67 +360,142 @@ def test_pre2k_reads_a_serialized_impacket_ticket_cache(monkeypatch, tmp_path):
     credential.secondTicket["length"] = 0
     cache.credentials.append(credential)
     (tmp_path / "lab-pre2k.ccache").write_bytes(cache.getData())
-    monkeypatch.setattr(
-        pre2k, "run_check",
-        lambda *_args, **_kwargs: "LDAP dc 389 DC [+] example.test\\lab-pre2k from ccache",
-    )
-    assert pre2k.validate_pre2k_ldap("LAB-PRE2K$", "example.test", "dc", tmp_path, {}) == (
-        True, ""
-    )
+    loaded = CCache.loadFile(str(tmp_path / "lab-pre2k.ccache"))
+    assert pre2k._matching_tgt(loaded, "LAB-PRE2K$", "example.test") is not None
 
 
-@pytest.mark.parametrize("data", [b"", b"\x05\x01", b"\x05\x04"])
-def test_pre2k_handles_corrupt_or_unsupported_real_caches(monkeypatch, tmp_path, data):
-    (tmp_path / "lab-pre2k.ccache").write_bytes(data)
-    monkeypatch.setattr(
-        pre2k, "run_check", lambda *_args, **_kwargs: pytest.fail("Unexpected bind")
-    )
-    success, reason = pre2k.validate_pre2k_ldap(
-        "LAB-PRE2K$", "example.test", "dc", tmp_path, {}
-    )
-    assert not success and "could not be read or verified" in reason
-
-
-@pytest.mark.parametrize("case", ["missing", "stale", "client", "server", "malformed"])
-def test_pre2k_rejects_unusable_ticket_caches(monkeypatch, tmp_path, case):
-    cache = tmp_path / "lab-pre2k.ccache"
-    if case != "missing":
-        cache.write_bytes(b"old")
-    before = pre2k.snapshot_pre2k_caches(tmp_path)
-    if case not in {"missing", "stale"}:
-        cache.write_bytes(b"new-current-cache")
-    _mock_pre2k_cache(
-        monkeypatch,
-        client=b"OTHER@EXAMPLE.TEST" if case == "client" else b"lab-pre2k@EXAMPLE.TEST",
-        server=b"ldap/DC@EXAMPLE.TEST" if case == "server" else b"krbtgt/EXAMPLE.TEST@EXAMPLE.TEST",
-    )
-    if case == "malformed":
-        def malformed(_path):
-            raise ValueError("secret cache content")
-        monkeypatch.setattr(pre2k.CCache, "loadFile", malformed)
-    monkeypatch.setattr(
-        pre2k, "run_check", lambda *_args, **_kwargs: pytest.fail("Unexpected bind")
-    )
-    success, reason = pre2k.validate_pre2k_ldap(
-        "LAB-PRE2K$", "example.test", "dc", tmp_path, before
-    )
-    assert not success and reason
-    assert "secret cache content" not in reason
-
-
-@pytest.mark.parametrize("output", [
-    "LDAP dc 389 DC [+] example.test\\other from ccache",
-    "LDAP dc 389 DC [-] KDC_ERR_S_PRINCIPAL_UNKNOWN",
-    "LDAP dc 389 DC [+] example.test\\lab-pre2k",
+@pytest.mark.parametrize(("client", "server"), [
+    (b"other@EXAMPLE.TEST", b"krbtgt/EXAMPLE.TEST@EXAMPLE.TEST"),
+    (b"lab-pre2k@EXAMPLE.TEST", b"ldap/DC@EXAMPLE.TEST"),
 ])
-def test_pre2k_requires_confirmed_matching_cache_authentication(monkeypatch, tmp_path, output):
-    (tmp_path / "lab-pre2k.ccache").write_bytes(b"ticket")
-    _mock_pre2k_cache(monkeypatch)
-    monkeypatch.setattr(pre2k, "run_check", lambda *_args, **_kwargs: output)
-    success, reason = pre2k.validate_pre2k_ldap(
-        "LAB-PRE2K$", "example.test", "dc", tmp_path, {}
+def test_pre2k_rejects_mismatched_ticket_identity(client, server):
+    cache, _ = _mock_pre2k_cache(client=client, server=server)
+    with pytest.raises(ValueError):
+        pre2k._matching_tgt(cache, "LAB-PRE2K$", "example.test")
+
+
+def test_pre2k_direct_probe_queries_exact_candidates_and_saves_current_ticket(
+    monkeypatch, tmp_path
+):
+    calls = _setup_pre2k(monkeypatch, tmp_path, ["LAB-PRE2K$"])
+    results, findings = pre2k.pre2k_check("dc", "user", "secret", "example.test")
+    assert calls[0][0][5] == "(&(objectClass=computer)(userAccountControl=4128))"
+    assert calls[0][0][6] == ["sAMAccountName", "userAccountControl"]
+    assert results["account_tgts"] == {"lab-pre2k": "Successful"}
+    assert results["tickets"] == {"lab-pre2k$": "LAB-PRE2K$"}
+    assert (tmp_path / "caches" / "lab-pre2k.ccache").read_bytes() == b"ticket-cache"
+    assert findings and "secret" not in (tmp_path / "pre2k.txt").read_text()
+
+
+def test_pre2k_cache_failure_keeps_tgt_and_validatable_ticket(monkeypatch, tmp_path):
+    _setup_pre2k(monkeypatch, tmp_path, ["LAB-PRE2K$"])
+    incomplete = []
+    monkeypatch.setattr(pre2k, "record_incomplete", lambda *args: incomplete.append(args))
+    monkeypatch.setattr(pre2k, "_save_cache", lambda *_args: _raise(OSError("disk full")))
+    results, findings = pre2k.pre2k_check("dc", "user", "secret", "example.test")
+    assert results["tgt_obtained"] and results["tickets"]["lab-pre2k$"]
+    assert findings and incomplete[0][0] == "Pre2K ticket cache"
+
+
+def test_pre2k_converts_real_impacket_tgt_to_cache_and_validation_ticket(monkeypatch, tmp_path):
+    from impacket.krb5.asn1 import AS_REP, EncASRepPart, seq_set
+    from impacket.krb5.crypto import Key, _enctype_table
+    from pyasn1.codec.der import encoder
+
+    original_match = pre2k._matching_tgt
+    _setup_pre2k(monkeypatch, tmp_path, ["LAB-PRE2K$"])
+    monkeypatch.setattr(pre2k, "CCache", CCache)
+    monkeypatch.setattr(pre2k, "_matching_tgt", original_match)
+    old_key = Key(23, b"o" * 16)
+    session_key = Key(23, b"s" * 16)
+    cipher = _enctype_table[23]
+    reply_part = EncASRepPart()
+    reply_part["key"]["keytype"] = 23
+    reply_part["key"]["keyvalue"] = session_key.contents
+    reply_part["last-req"][0]["lr-type"] = 0
+    reply_part["last-req"][0]["lr-value"] = "20261128000000Z"
+    reply_part["nonce"] = 1
+    reply_part["flags"] = pre2k.constants.encodeFlags([])
+    reply_part["authtime"] = "20261128000000Z"
+    reply_part["starttime"] = "20261128000000Z"
+    reply_part["endtime"] = "20261129000000Z"
+    reply_part["srealm"] = "EXAMPLE.TEST"
+    server = Principal("krbtgt/EXAMPLE.TEST", type=2)
+    seq_set(reply_part, "sname", server.components_to_asn1)
+
+    reply = AS_REP()
+    reply["pvno"] = 5
+    reply["msg-type"] = 11
+    reply["crealm"] = "EXAMPLE.TEST"
+    seq_set(reply, "cname", Principal("lab-pre2k", type=1).components_to_asn1)
+    reply["ticket"]["tkt-vno"] = 5
+    reply["ticket"]["realm"] = "EXAMPLE.TEST"
+    seq_set(reply["ticket"], "sname", server.components_to_asn1)
+    reply["ticket"]["enc-part"]["etype"] = 23
+    reply["ticket"]["enc-part"]["cipher"] = b"encrypted-ticket"
+    reply["enc-part"]["etype"] = 23
+    reply["enc-part"]["cipher"] = cipher.encrypt(
+        old_key, 3, encoder.encode(reply_part), b"c" * 8
     )
-    assert not success and "did not confirm" in reason
+    monkeypatch.setattr(
+        pre2k, "getKerberosTGT",
+        lambda *_args, **_kwargs: (encoder.encode(reply), cipher, old_key, session_key),
+    )
+    results, _ = pre2k.pre2k_check("dc", "user", "password", "example.test")
+    assert results["tickets"]["lab-pre2k$"].toTGT()["sessionKey"].contents == session_key.contents
+    cache = CCache.loadFile(str(tmp_path / "caches" / "lab-pre2k.ccache"))
+    assert pre2k._matching_tgt(cache, "LAB-PRE2K$", "example.test") is not None
+
+
+def test_pre2k_rejects_bad_ldap_rows_and_limits_password_to_fourteen_characters(
+    monkeypatch, tmp_path
+):
+    calls = _setup_pre2k(monkeypatch, tmp_path, ["ABCDEFGHIJKLMNO$", "BAD$"])
+    incomplete, requests = [], []
+    monkeypatch.setattr(pre2k, "record_incomplete", lambda *args: incomplete.append(args))
+    rows = [
+        _ldap_entry("CN=long,DC=example,DC=test", {
+            "sAMAccountName": [b"ABCDEFGHIJKLMNO$"], "userAccountControl": [b"4128"],
+        }),
+        _ldap_entry("CN=bad,DC=example,DC=test", {"sAMAccountName": [b"BAD$"]}),
+    ]
+    monkeypatch.setattr(pre2k, "authenticated_ldap_search", lambda *_args, **_kwargs: (rows, "dc"))
+    def request(principal, password, *_args, **_kwargs):
+        requests.append((str(principal), password))
+        return b"ticket", None, b"old", b"session"
+    monkeypatch.setattr(pre2k, "getKerberosTGT", request)
+    results, _ = pre2k.pre2k_check("dc", "user", "secret", "example.test")
+    assert results["accounts"] == ["ABCDEFGHIJKLMNO$"]
+    assert requests == [("abcdefghijklmno", "abcdefghijklmn")]
+    assert incomplete[0][0] == "Pre2K account discovery"
+    assert not calls
+
+
+def test_pre2k_invalid_acquired_ticket_does_not_get_saved(monkeypatch, tmp_path):
+    _setup_pre2k(monkeypatch, tmp_path, ["LAB-PRE2K$"])
+    monkeypatch.setattr(pre2k, "_matching_tgt", lambda *_args: _raise(ValueError("wrong identity")))
+    results, findings = pre2k.pre2k_check("dc", "user", "password", "example.test")
+    assert results["tgt_obtained"] and findings
+    assert not results["tickets"] and "ValueError" in results["ticket_errors"]["lab-pre2k$"]
+    assert not (tmp_path / "caches").exists()
+
+
+def test_pre2k_resolves_hostname_from_target_rootdse(monkeypatch):
+    connections = []
+    class Connection:
+        def __init__(self, url, **kwargs):
+            self.url, self.options, self.closed = url, kwargs, False
+            connections.append(self)
+        def search(self, **kwargs):
+            self.query = kwargs
+            return [_ldap_entry("", {"dnsHostName": [b"dc.example.test"]})]
+        def close(self):
+            self.closed = True
+    monkeypatch.setattr(pre2k, "LDAPConnection", Connection)
+    assert pre2k.resolve_dc_hostname("192.0.2.1", "example.test") == "dc.example.test"
+    assert connections[0].options["dstIp"] == "192.0.2.1"
+    assert connections[0].query["searchBase"] == "" and connections[0].query["scope"] == 0
+    assert connections[0].closed
 
 
 def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_path):
@@ -367,7 +506,6 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
         policy, "print_section", lambda title: console.print(f"[{title}]", markup=False)
     )
     monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(policy, "pre2k_cache_dir", lambda: tmp_path)
     monkeypatch.setattr(policy, "require_session", lambda: {
         "dc_ip": "192.0.2.1", "standard_user": "user", "domain": "example.test",
         "dc_controllers": [
@@ -380,27 +518,23 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
 
     def check(*_args):
         append_captured_evidence([CheckEvidence(
-            "pre2k", ["nxc", "ldap", "dc", "-p", "[REDACTED]", "-M", "pre2k"],
-            "PRE2K dc 389 DC Pre-created computer account: PC1$\n"
-            "PRE2K dc 389 DC [+] Found 2 pre-created computer accounts\n"
-            "PRE2K dc 389 DC [+] Successfully obtained TGT for pc1@example.test\n"
-            "PRE2K dc 389 DC [+] Successfully obtained TGT for pc2@example.test\n", "",
+            "pre2k", [], "Method: authenticated LDAP and Kerberos\n"
+            "PC1$: TGT successfully obtained.\nPC2$: TGT successfully obtained.\n", "",
         )])
         return {
             "accounts": ["PC1$", "PC2$", "PC3$"],
             "account_tgts": {"pc1": "Successful", "pc2": "Successful", "pc3": "Failed"},
+            "tickets": {"pc1$": "ticket-1", "pc2$": "ticket-2"},
         }, [finding]
 
-    def validate(account, domain, ip, cache_dir, before):
-        validations.append((account, domain, ip, cache_dir, before))
+    def validate(account, domain, ip, credential, dc_hostname):
+        validations.append((account, domain, ip, credential, dc_hostname))
         name = account.removesuffix("$").lower()
         append_captured_evidence([CheckEvidence(
-            f"pre2k-ldap-{name}",
-            ["env", f"KRB5CCNAME={cache_dir / (name + '.ccache')}", "nxc", "ldap", ip,
-             "--use-kcache", "--kdcHost", ip, "--dns-server", ip],
+            f"pre2k-ldap-{name}", [],
             (
                 "LDAP dc 389 DC [-] LDAP failed" if account == "PC2$"
-                else "LDAP dc 389 DC [+] example.test\\pc1 from ccache"
+                else "Method: signed Kerberos LDAP\nBind response: authenticated as PC1$"
             ), "",
         )])
         if account == "PC2$":
@@ -414,37 +548,32 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
     policy.run_pre2k_checks("secret")
     text = output.getvalue()
     assert [row[0] for row in validations] == ["PC1$", "PC2$"]
-    assert all(row[3] == tmp_path for row in validations)
+    assert [row[3] for row in validations] == ["ticket-1", "ticket-2"]
+    assert all(row[4] == "dc.example.test" for row in validations)
     assert "LDAP Validation" in text and "Unknown" in text
-    assert "$ nxc ldap dc -p '[REDACTED]' -M pre2k" in text
-    assert "Successfully obtained TGT for pc1@example.test" in text
-    assert "Pre-created computer account: PC1$" not in text
-    assert "$ KRB5CCNAME=" in text and "nxc ldap 192.0.2.1 --use-kcache" in text
-    assert "example.test\\pc1 from ccache" in text and "LDAP failed" in text
+    assert "PC1$: TGT successfully obtained." in text
+    assert "nxc" not in text
+    assert "authenticated as PC1$" in text and "LDAP failed" in text
     assert "[Full output:" not in text and "env KRB5CCNAME" not in text
     assert incomplete == [("Pre2K LDAP validation", "PC2$", "LDAP failed")]
     assert recorded == [finding] and "`PC1$` authenticated to LDAP" in finding.evidence[0]
     assert "secret" not in text
 
 
-def test_pre2k_snapshot_error_preserves_tgt_finding(monkeypatch, tmp_path):
+def test_pre2k_invalid_ticket_preserves_tgt_finding(monkeypatch):
     output = io.StringIO()
     monkeypatch.setattr(policy, "console", Console(file=output, width=160))
     monkeypatch.setattr(policy, "print_section", lambda *_args: None)
     monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(policy, "pre2k_cache_dir", lambda: tmp_path)
     monkeypatch.setattr(policy, "require_session", lambda: {
         "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "user",
-        "dc_controllers": [{"ip": "192.0.2.2", "hostname": "wrong.example.test"}],
+        "dc_controllers": [{"ip": "192.0.2.1", "hostname": "dc.example.test"}],
     })
     finding = Finding("PRE2K-001", "Pre2k", "Comment", "Fix")
     monkeypatch.setattr(policy, "pre2k_check", lambda *_args: ({
         "accounts": ["PC1$"], "tgt_obtained": True, "account_tgts": {"pc1": "Successful"},
+        "tickets": {}, "ticket_errors": {"pc1$": "ticket did not match"},
     }, [finding]))
-    def failed_snapshot(_path):
-        raise PermissionError("cache access denied")
-
-    monkeypatch.setattr(policy, "snapshot_pre2k_caches", failed_snapshot)
     monkeypatch.setattr(
         policy, "validate_pre2k_ldap",
         lambda *_args: pytest.fail("Must not use an unverified cache"),
@@ -454,8 +583,41 @@ def test_pre2k_snapshot_error_preserves_tgt_finding(monkeypatch, tmp_path):
     monkeypatch.setattr(policy, "record_incomplete", lambda *args: incomplete.append(args))
     policy.run_pre2k_checks("secret")
     assert recorded == [finding]
-    assert incomplete and "cache access denied" in incomplete[0][2]
+    assert incomplete and "ticket did not match" in incomplete[0][2]
     assert "Unknown" in output.getvalue()
+
+
+@pytest.mark.parametrize("lookup_succeeds", [True, False])
+def test_pre2k_uses_target_rootdse_if_controller_mapping_is_missing(monkeypatch, lookup_succeeds):
+    monkeypatch.setattr(policy, "console", Console(file=io.StringIO(), width=160))
+    monkeypatch.setattr(policy, "print_section", lambda *_args: None)
+    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "user",
+        "dc_controllers": [{"ip": "192.0.2.2", "hostname": "wrong.example.test"}],
+    })
+    monkeypatch.setattr(policy, "pre2k_check", lambda *_args: ({
+        "accounts": ["PC1$"], "tgt_obtained": True, "account_tgts": {"pc1": "Successful"},
+        "tickets": {"pc1$": "ticket"},
+    }, []))
+    calls, incomplete = [], []
+    def resolve(ip, domain):
+        assert (ip, domain) == ("192.0.2.1", "example.test")
+        if not lookup_succeeds:
+            raise OSError("DC lookup failed")
+        return "dc.example.test"
+    monkeypatch.setattr(policy, "resolve_dc_hostname", resolve)
+    monkeypatch.setattr(
+        policy, "validate_pre2k_ldap",
+        lambda *args: (calls.append(args) or True, ""),
+    )
+    monkeypatch.setattr(policy, "record_incomplete", lambda *args: incomplete.append(args))
+    monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
+    policy.run_pre2k_checks("secret")
+    if lookup_succeeds:
+        assert calls[0][-1] == "dc.example.test" and not incomplete
+    else:
+        assert not calls and "DC lookup failed" in incomplete[0][2]
 
 
 def test_pre2k_unattributed_tgt_records_incomplete(monkeypatch):
@@ -463,7 +625,7 @@ def test_pre2k_unattributed_tgt_records_incomplete(monkeypatch):
     monkeypatch.setattr(policy, "print_section", lambda *_args: None)
     monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(policy, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user",
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
     })
     monkeypatch.setattr(policy, "pre2k_check", lambda *_args: ({
         "accounts": ["PC1$"], "tgt_obtained": True, "account_tgts": {},
@@ -472,7 +634,7 @@ def test_pre2k_unattributed_tgt_records_incomplete(monkeypatch):
     monkeypatch.setattr(policy, "record_incomplete", lambda *args: incomplete.append(args))
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
     policy.run_pre2k_checks("secret")
-    assert incomplete and "did not identify a matching account" in incomplete[0][2]
+    assert incomplete and "no matching account" in incomplete[0][2]
 
 
 def test_delegation_parses_enabled_accounts_from_netexec_table(monkeypatch):
@@ -1189,7 +1351,6 @@ def test_other_checks_show_known_affected_objects(monkeypatch, tmp_path, kind):
         module.run_adcs_checks("pw")
         expected = "Template1"
     elif kind == "pre2k":
-        monkeypatch.setattr(module, "pre2k_cache_dir", lambda: tmp_path)
         monkeypatch.setattr(module, "record_incomplete", lambda *_args: None)
         monkeypatch.setattr(module, "pre2k_check", lambda *_args: (
             {

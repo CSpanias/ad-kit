@@ -1,12 +1,9 @@
-import re
-import shlex
-
 import typer
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 from rich.text import Text
 
-from ad_kit.checks.dns import dns_confirmation_excerpt, dns_record_creation_check
+from ad_kit.checks.dns import dns_record_creation_check
 from ad_kit.checks.local_admin import local_admin_check
 from ad_kit.checks.maq import delete_machine_account, maq_check
 from ad_kit.checks.password_never_expires import password_never_expires_check
@@ -21,9 +18,8 @@ from ad_kit.checks.passwords import (
     resultant_policy_name,
 )
 from ad_kit.checks.pre2k import (
-    pre2k_cache_dir,
     pre2k_check,
-    snapshot_pre2k_caches,
+    resolve_dc_hostname,
     validate_pre2k_ldap,
 )
 from ad_kit.core.checks import (
@@ -827,7 +823,7 @@ def run_maq_checks(
 
     if generated_findings and evidence:
         print_section("Machine Account Quota - Probe Evidence")
-        console.print(f"Target: {session_data['dc_ip']}", markup=False, highlight=False)
+        console.print(f"Target DC: {session_data['dc_ip']}", markup=False, highlight=False)
         titles = {
             "maq": "1. Checking MAQ",
             "maq-policy": "1. Checking MAQ",
@@ -841,8 +837,8 @@ def run_maq_checks(
             if record.name == "maq-computer-containers":
                 continue
             title = titles.get(record.name, record.name)
-            console.print()
             if title != previous_title:
+                console.print()
                 console.print(Text(title, style="bold cyan"))
             excerpt = None
             if record.name == "maq":
@@ -966,19 +962,14 @@ def run_dns_checks(
     console.print(table)
     if findings and evidence:
         print_section("DNS Record Creation - Command Evidence")
-        for index, record in enumerate(evidence):
+        has_summary = any(record.name == "dns-record-confirm" for record in evidence)
+        display_evidence = [
+            record for record in evidence if not (has_summary and record.name == "dns-record-query")
+        ]
+        for index, record in enumerate(display_evidence):
             if index:
                 console.print()
-            excerpt = None
-            if record.name == "dns-record-confirm":
-                excerpt, _ = dns_confirmation_excerpt(
-                    record.stdout, dns_results["record_name"], dns_results["record_ip"]
-                )
-                excerpt = (
-                    f"[Filtered DNS dump for {dns_results['record_name']}]\n"
-                    + (excerpt or "No matching record returned.")
-                )
-            console.print(format_check_evidence(record, excerpt), markup=False, highlight=False)
+            console.print(format_check_evidence(record), markup=False, highlight=False)
 
     record_findings(findings)
 
@@ -1003,14 +994,6 @@ def run_pre2k_checks(
 
         std_pass = (authenticate_standard_user())
 
-    cache_dir = pre2k_cache_dir()
-    try:
-        cache_snapshot = snapshot_pre2k_caches(cache_dir)
-        snapshot_error = ""
-    except OSError as exc:
-        cache_snapshot = None
-        snapshot_error = f"Could not inspect existing NetExec ticket caches: {exc}"
-
     with (
         capture_check_evidence() as evidence,
         progress("Checking pre-created computer accounts..."),
@@ -1021,6 +1004,7 @@ def run_pre2k_checks(
                 session_data["dc_ip"],
                 session_data["standard_user"],
                 std_pass,
+                session_data["domain"],
             )
         )
 
@@ -1033,24 +1017,49 @@ def run_pre2k_checks(
     if pre2k_results.get("tgt_obtained") and not successful_accounts:
         record_incomplete(
             "Pre2K LDAP validation", "",
-            "NetExec reported a TGT but did not identify a matching account.",
+            "A TGT was obtained but no matching account was identified.",
         )
     if successful_accounts:
         domain = session_data.get("domain")
+        dc_hostname = next(
+            (
+                controller.get("hostname")
+                for controller in session_data.get("dc_controllers", [])
+                if isinstance(controller, dict)
+                and controller.get("ip") == session_data["dc_ip"]
+                and isinstance(controller.get("hostname"), str)
+            ),
+            None,
+        )
+        if dc_hostname and "." not in dc_hostname and domain:
+            dc_hostname = f"{dc_hostname}.{domain.rstrip('.')}"
+        hostname_error = ""
+        if not dc_hostname and domain and pre2k_results.get("tickets"):
+            try:
+                dc_hostname = resolve_dc_hostname(session_data["dc_ip"], domain)
+            except (ADKitError, OSError, ValueError, RuntimeError) as exc:
+                hostname_error = f"Could not determine the target DC hostname: {exc}"
         with (
             capture_check_evidence() as validation_evidence,
             progress("Validating Pre-Windows 2000 tickets against LDAP..."),
         ):
             for account in successful_accounts:
-                if cache_snapshot is None:
-                    reason = snapshot_error
-                    success = False
-                elif not domain:
+                credential = pre2k_results.get("tickets", {}).get(account.casefold())
+                if not domain:
                     reason = "The domain name is missing."
+                    success = False
+                elif credential is None:
+                    reason = pre2k_results.get("ticket_errors", {}).get(
+                        account.casefold(),
+                        "The acquired TGT could not be verified for LDAP validation.",
+                    )
+                    success = False
+                elif not dc_hostname:
+                    reason = hostname_error or "The target DC hostname is missing."
                     success = False
                 else:
                     success, reason = validate_pre2k_ldap(
-                        account, domain, session_data["dc_ip"], cache_dir, cache_snapshot
+                        account, domain, session_data["dc_ip"], credential, dc_hostname,
                     )
                 validations[account.casefold()] = success
                 if success:
@@ -1087,26 +1096,12 @@ def run_pre2k_checks(
     console.print(table)
 
     if findings:
-        print_section("Pre-Windows 2000 Computer Accounts - Command Evidence")
+        print_section("Pre-Windows 2000 Computer Accounts - Probe Evidence")
         for record in evidence:
             if record.name == "pre2k":
-                lines = [
-                    line for line in record.stdout.splitlines()
-                    if "successfully obtained tgt" in line.casefold()
-                    or re.search(r"\bfound\s+\d+\s+pre-created computer accounts?\b", line, re.I)
-                ]
-                excerpt = "\n".join(lines)
-                console.print(format_check_evidence(record, excerpt), markup=False, highlight=False)
+                console.print(format_check_evidence(record), markup=False, highlight=False)
         for record in validation_evidence:
             console.print()
-            formatted = format_check_evidence(record)
-            cache_path = record.command[1].partition("=")[2]
-            command = (
-                f"$ KRB5CCNAME={shlex.quote(cache_path)} "
-                f"{shlex.join(record.command[2:])}"
-            )
-            console.print(
-                command + formatted[formatted.index("\n"):], markup=False, highlight=False
-            )
+            console.print(format_check_evidence(record), markup=False, highlight=False)
 
     record_findings(findings)

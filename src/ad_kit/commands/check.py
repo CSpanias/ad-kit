@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from ad_kit.checks.ldap import ldap_connection_scope
 from ad_kit.core.console import console as console
 from ad_kit.core.console import print_error
 from ad_kit.core.exceptions import ADKitError
@@ -175,6 +176,7 @@ def _export_domain(csacyber: bool) -> str | None:
     return domain.strip()
 
 
+@ldap_connection_scope()
 def run_selected_checks(modules: list[str], *, csacyber: bool = False) -> bool:
     """Execute selected checks, reusing one Standard User password."""
     unknown = set(modules).difference(AVAILABLE_CHECKS)
@@ -214,6 +216,7 @@ def run_selected_checks(modules: list[str], *, csacyber: bool = False) -> bool:
     return not results.has_failed_checks()
 
 
+@ldap_connection_scope()
 def run_checks(
     *, csacyber: bool = False, exclude: set[str] | None = None
 ) -> bool:

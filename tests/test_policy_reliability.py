@@ -28,7 +28,8 @@ def _ldap_entry(dn, attributes):
         attribute = row["attributes"].getComponentType().clone()
         attribute["type"] = name
         for value_index, value in enumerate(values if isinstance(values, list) else [values]):
-            attribute["vals"].setComponentByPosition(value_index, str(value).encode("utf-8"))
+            data = value if isinstance(value, bytes) else str(value).encode("utf-8")
+            attribute["vals"].setComponentByPosition(value_index, data)
         row["attributes"].setComponentByPosition(index, attribute)
     return row
 
@@ -124,16 +125,21 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     monkeypatch.setattr(policy, "progress", no_progress)
     monkeypatch.setattr(checks, "progress", no_progress)
     monkeypatch.setattr(checks, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(dns, "get_evidence_dir", checks.get_evidence_dir)
     monkeypatch.setattr(dns.secrets, "token_hex", lambda length: "f" * length)
+    monkeypatch.setattr(
+        dns, "authenticated_ldap_search",
+        lambda *_args, **kwargs: ([
+            _ldap_entry(kwargs["search_base"], {
+                "dnsRecord": b"\x04\x00\x01\x00" + b"\x00" * 20 + b"\xc0\x00\x02\x01",
+                "dNSTombstoned": "FALSE",
+            })
+        ], "dc"),
+    )
 
     def fake_run(command, **_kwargs):
         commands.append(command)
-        if "dnsDump" in command:
-            result = (
-                "recordName: unrelated.example.test\nA: 203.0.113.1\n\n"
-                "recordName: ad-kit-ffff.example.test\nA: 192.0.2.1\n"
-            )
-        elif "add" in command:
+        if "add" in command:
             result = "successfully added"
         else:
             result = "successfully removed" if "admin" in command else "remove denied"
@@ -141,7 +147,7 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
 
     monkeypatch.setattr(checks.subprocess, "run", fake_run)
     policy.run_dns_checks("standard-secret")
-    assert len(commands) == 4
+    assert len(commands) == 3
 
     text = output.getvalue()
     assert text.count("$ ") == len(commands)
@@ -150,13 +156,12 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert "standard-secret" not in text and "admin-secret" not in text
     assert "ffffffffffffffff" not in text
     assert "[REDACTED]" in text
-    assert "recordName: ad-kit-ffff.example.test" in text
-    assert "unrelated.example.test" not in text
-    assert [command[-2:] for command in commands[:3]] == [
-        ["ad-kit-ffff", "192.0.2.1"], ["get", "dnsDump"],
+    assert "Record: ad-kit-ffff.example.test" in text
+    assert "A values: 192.0.2.1" in text
+    assert [command[-2:] for command in commands[:2]] == [
+        ["ad-kit-ffff", "192.0.2.1"],
         ["ad-kit-ffff", "192.0.2.1"],
     ]
-    assert text.count("\n\n$ ") == len(commands) - 1
     assert text.endswith("\n") and not text.endswith("\n\n")
     assert len(recorded) == 1
     sections = format_finding_sections(recorded[0])
@@ -212,12 +217,7 @@ def test_dns_without_finding_does_not_display_evidence(monkeypatch, tmp_path):
     assert "access denied" in (tmp_path / "evidence" / "dns-record-create.txt").read_text()
 
 
-@pytest.mark.parametrize("confirmation", [
-    "recordName: ad-kit-abcd.example.test\nA: 203.0.113.1",
-    "recordName: ad-kit-abcd-other.example.test\nA: 192.0.2.1",
-    "recordName: ad-kit-abcd.example.test",
-    "command failed",
-])
+@pytest.mark.parametrize("confirmation", ["missing", "wrong address", "error", "malformed"])
 def test_unconfirmed_dns_record_still_gets_cleaned_up(monkeypatch, confirmation):
     calls = []
     incomplete = []
@@ -228,13 +228,15 @@ def test_unconfirmed_dns_record_still_gets_cleaned_up(monkeypatch, confirmation)
         calls.append(name)
         if name == "dns-record-create":
             return "Successfully added"
-        if name == "dns-record-confirm":
-            if confirmation == "command failed":
-                raise CheckExecutionError(name, [], returncode=1)
-            return confirmation
         return "Successfully removed"
 
     monkeypatch.setattr(dns, "run_check", run)
+    def confirm(*_args):
+        calls.append("dns-record-confirm")
+        if confirmation in {"error", "malformed"}:
+            raise ValueError(confirmation)
+        return False
+    monkeypatch.setattr(dns, "_confirm_dns_record", confirm)
     result, findings = dns.dns_record_creation_check("dc", "example.test", "user", "secret")
     assert calls == ["dns-record-create", "dns-record-confirm", "dns-record-remove"]
     assert result["record_deleted"] and findings
@@ -243,14 +245,34 @@ def test_unconfirmed_dns_record_still_gets_cleaned_up(monkeypatch, confirmation)
                    for entry in findings[0].evidence)
 
 
-def test_dns_confirmation_requires_exact_name_and_address():
-    excerpt, confirmed = dns.dns_confirmation_excerpt(
-        "recordName: ad-kit-abcd.example.test\nA: 203.0.113.1\n\n"
-        "recordName: other.example.test\nA: 192.0.2.1",
-        "ad-kit-abcd.example.test", "192.0.2.1",
-    )
-    assert not confirmed
-    assert "other.example.test" not in excerpt
+@pytest.mark.parametrize(("dn_matches", "record", "tombstoned", "expected"), [
+    (True, b"\x04\x00\x01\x00" + b"\x00" * 20 + b"\xc0\x00\x02\x01", "FALSE", True),
+    (True, b"\x04\x00\x01\x00" + b"\x00" * 20 + b"\xcb\x00\x71\x01", "FALSE", False),
+    (False, b"\x04\x00\x01\x00" + b"\x00" * 20 + b"\xc0\x00\x02\x01", "FALSE", None),
+    (True, b"\x04\x00\x01\x00", "FALSE", None),
+    (True, b"\x04\x00\x01\x00" + b"\x00" * 20 + b"\xc0\x00\x02\x01", "TRUE", None),
+])
+def test_dns_confirmation_targets_exact_node(monkeypatch, tmp_path, dn_matches, record,
+                                             tombstoned, expected):
+    calls = []
+    def search(*args, **kwargs):
+        calls.append((args, kwargs))
+        dn = kwargs["search_base"] if dn_matches else "DC=other,DC=example,DC=test"
+        return [_ldap_entry(dn, {"dnsRecord": record, "dNSTombstoned": tombstoned})], "dc"
+    monkeypatch.setattr(dns, "authenticated_ldap_search", search)
+    monkeypatch.setattr(dns, "get_evidence_dir", lambda: tmp_path)
+    if expected is None:
+        with pytest.raises(ValueError):
+            dns._confirm_dns_record("dc", "example.test", "user", "pw", "ad-kit-abcd", "192.0.2.1")
+    else:
+        assert dns._confirm_dns_record(
+            "dc", "example.test", "user", "pw", "ad-kit-abcd", "192.0.2.1"
+        ) is expected
+    assert calls[0][1] == {
+        "search_base": "DC=ad-kit-abcd,DC=example.test,CN=MicrosoftDNS,"
+                       "DC=DomainDnsZones,DC=example,DC=test",
+        "scope": 0,
+    }
 
 
 def test_dns_confirmation_interruption_still_attempts_cleanup(monkeypatch):
@@ -261,11 +283,13 @@ def test_dns_confirmation_interruption_still_attempts_cleanup(monkeypatch):
         calls.append(name)
         if name == "dns-record-create":
             return "Successfully added"
-        if name == "dns-record-confirm":
-            raise KeyboardInterrupt
         return "Successfully removed"
 
     monkeypatch.setattr(dns, "run_check", run)
+    def interrupt(*_args):
+        calls.append("dns-record-confirm")
+        raise KeyboardInterrupt
+    monkeypatch.setattr(dns, "_confirm_dns_record", interrupt)
     with pytest.raises(KeyboardInterrupt):
         dns.dns_record_creation_check("dc", "example.test", "user", "secret")
     assert calls == ["dns-record-create", "dns-record-confirm", "dns-record-remove"]
@@ -1167,6 +1191,7 @@ def test_unknown_lockout_threshold_does_not_assume_lockout_is_enabled(monkeypatc
 @pytest.mark.parametrize("remove_output", ["error", "unconfirmed"])
 def test_dns_unconfirmed_cleanup_warns(monkeypatch, remove_output):
     monkeypatch.setattr(dns.secrets, "token_hex", lambda _size: "abcd")
+    monkeypatch.setattr(dns, "_confirm_dns_record", lambda *_args: True)
     monkeypatch.setattr(dns, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
     warnings = []
     monkeypatch.setattr(dns, "warn_test_artifact_remaining", lambda *args: warnings.append(args))

@@ -11,21 +11,16 @@ ad-kit check smb
     Requires the Domain Controller and domain computer inventories from
     `ad-kit enum`. The share-access checks use a Standard User account.
 
-## Commands run
+## Probes
 
-ad-kit runs NetExec against the discovered hosts:
+ad-kit uses Impacket to negotiate SMB, test an empty-credential session, and
+enumerate shares via SRVS RPC. On Domain Controllers, it also enumerates account
+names via SAMR RPC. Share and user enumeration are independent and reuse the
+same anonymous or Guest-mapped session. Names are resolved using the specified
+Domain Controller's DNS service.
 
-```bash
-nxc smb <host> -u '' -p '' --dns-server <dc_ip>
-nxc smb <host> -u '' -p '' --shares --dns-server <dc_ip>
-nxc smb <dc> -u '' -p '' --users --dns-server <dc_ip>
-nxc smb <host> -u <username> -p <password> --shares --dns-server <dc_ip>
-```
-
-The anonymous enumeration commands run when the empty-credential login
-succeeds, including when it is mapped to a Guest session. Share and user
-enumeration are separate commands, so a failed share check does not prevent
-user enumeration. User enumeration is restricted to discovered Domain Controllers.
+SMBv1 is probed separately. A failed negotiation that does not explicitly reject
+the protocol is reported as unknown, rather than as proof that SMBv1 is disabled.
 The share-access checks use the Standard User account and are prompted only
 when needed. SMB configuration is checked on Domain Controllers first, and
 their results are displayed before the remaining hosts are checked. Each batch
@@ -33,7 +28,7 @@ and the subsequent share-access checks use up to four workers by default; use
 `--workers` to choose between one and 16. Share access is checked once per
 host. The console groups shares by host and reported permissions, omitting
 read-only `IPC$` and `print$` entries. Writable entries for these shares remain
-visible. Full command output remains in the evidence directory, and the
+visible. Probe evidence remains in the evidence directory, and the
 omission does not affect findings.
 
 ## What it checks
@@ -47,10 +42,11 @@ ad-kit records:
 - **Anonymous enumeration** - share counts on all hosts and account counts
   on Domain Controllers, when enumeration succeeds.
 - **Share access** - readable and write-related share permissions reported for
-  the Standard User without writing any files. Only write-related permissions
-  generate a finding. Its evidence table groups shares by host and reported
-  permissions; write-related permissions alone do not prove direct file-write
-  access.
+  the Standard User by listing directories and opening existing share roots
+  with write-related access masks, without creating or changing files. Only
+  write-related permissions generate a finding. Its evidence table groups
+  shares by host and reported permissions; write-related permissions alone do
+  not prove direct file-write access.
 
 The signing, SMBv1, and anonymous checks are unauthenticated. The
 share-access checks use the Standard User account and are prompted only when
@@ -73,26 +69,25 @@ observed on at least one DC. This status describes enumeration results, not
 whether a null session was established.
 The SMB signing and SMBv1 findings summarise the number of affected systems,
 including the number of Domain Controllers where applicable, rather than
-listing each host. Raw per-host command output remains in the evidence
+listing each host. Per-host probe evidence remains in the evidence
 directory.
 Incomplete checks are also recorded in the HTML report. Enumeration counts
-reflect objects reported by NetExec, not whether shares are readable.
-Partially returned account counts are marked as incomplete.
+reflect names returned by RPC, not whether shares are readable.
+Partially returned share and account counts are marked as incomplete.
 The anonymous-enumeration finding describes share names, user account
-information, or both according to the objects actually observed across hosts.
+names, or both according to the objects actually observed across hosts.
 It notes that enumeration does not prove access to share contents only when
 share names were observed. Its commentary summarises the number of affected
 systems and distinguishes null and Guest-mapped sessions. Its affected-assets
-and evidence sections are omitted from the report; raw per-host command output
+and evidence sections are omitted from the report; per-host probe evidence
 remains in the evidence directory.
 
 For confirmed anonymous-enumeration findings, the console displays one current-run
-sample. It shows the separate share and user commands when both returned rows,
-or whichever returned rows, limited to ten per table. It prefers a controller
-and falls back to another host with share rows. Captured evidence for other hosts
-remains in the evidence directory.
+sample. It shows the actual probe and observed names, limited to ten per list.
+It prefers a controller and falls back to another host with share names.
+Evidence for other hosts remains in the evidence directory.
 
-If a host or an individual enumeration command fails, ad-kit retains confirmed
+If a host or an individual enumeration probe fails, ad-kit retains confirmed
 results from other checks and hosts. The console summarises affected host
 counts beside the relevant configuration or share-access results; individual
 incomplete checks are listed in the HTML report. Domain
@@ -140,8 +135,7 @@ should be disabled.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check.
-- [Impacket](https://github.com/fortra/impacket): SMB and RPC tooling.
+- [Impacket](https://github.com/fortra/impacket): used for SMB and RPC probes.
 - [smbmap](https://github.com/ShawnDEvans/smbmap): share enumeration and access.
 - [smbclient](https://www.samba.org/): SMB client for share interaction.
 - [enum4linux-ng](https://github.com/cddmp/enum4linux-ng): enumeration.

@@ -2,6 +2,10 @@
 
 import re
 import secrets
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Literal, TypedDict
 
 from impacket.ldap.ldap import LDAPConnection, LDAPSearchError, LDAPSessionError
@@ -31,6 +35,30 @@ from ad_kit.reporting.results import record_incomplete
 _UNKNOWN = "[yellow]⚠ Unknown[/yellow]"
 _ERRORS = (LDAPSessionError, OSError, SSL.Error, EOFError)
 _USER_FILTER = "(sAMAccountType=805306368)"
+_ConnectionKey = tuple[threading.Thread, str, str, str, str, bool]
+_ldap_connections: ContextVar[
+    dict[_ConnectionKey, tuple[LDAPConnection, str]] | None
+] = ContextVar("ldap_connections", default=None)
+
+
+@contextmanager
+def ldap_connection_scope() -> Iterator[None]:
+    """Reuse verified connections within this assessment and close them afterwards."""
+    connections: dict[_ConnectionKey, tuple[LDAPConnection, str]] = {}
+    token = _ldap_connections.set(connections)
+    try:
+        yield
+    finally:
+        _ldap_connections.reset(token)
+        close_error: OSError | None = None
+        for connection, _identity in connections.values():
+            try:
+                connection.close()
+            except OSError as exc:
+                if close_error is None:
+                    close_error = exc
+        if close_error is not None:
+            raise close_error
 
 
 def domain_base_dn(domain: str) -> str:
@@ -189,6 +217,8 @@ def authenticated_ldap_search(
     *,
     deleted_objects: bool = False,
     binary_sid_filter: bool = False,
+    search_base: str | None = None,
+    scope: int | None = None,
 ) -> tuple[list[SearchResultEntry], str]:
     """Run a paged, domain-scoped LDAP search with verified authentication."""
     details = [
@@ -196,19 +226,36 @@ def authenticated_ldap_search(
         "Bind: authenticated NTLM/SASL; password not recorded",
         f"Filter: {search_filter}",
         f"Attributes: {', '.join(attributes)}",
-        "Search scope: domain naming context",
+        "Search scope: base object" if scope == 0 else "Search scope: domain naming context",
     ]
     connection = None
+    connections = _ldap_connections.get()
+    key = (threading.current_thread(), dc_ip, domain, username, password, binary_sid_filter)
+    cached = False
+    succeeded = False
     stage = "bind"
     hostname = dc_ip
     try:
         base_dn = domain_base_dn(domain)
-        search_base = f"CN=Deleted Objects,{base_dn}" if deleted_objects else base_dn
+        if search_base is None:
+            search_base = f"CN=Deleted Objects,{base_dn}" if deleted_objects else base_dn
+        elif deleted_objects:
+            raise ValueError("A custom search base cannot be combined with deleted-object search.")
         details.append(f"Search base: {search_base}")
-        connection_type = _SIDLDAPConnection if binary_sid_filter else LDAPConnection
-        connection = connection_type(f"ldap://{domain.rstrip('.')}", baseDN=base_dn, dstIp=dc_ip)
-        connection.login(user=username, password=password, domain=domain.rstrip("."))
-        identity = verify_ldap_identity(connection, username)
+        if connections is not None and key in connections:
+            connection, identity = connections[key]
+            cached = True
+            details.append("Connection: reused verified authenticated session")
+        else:
+            connection_type = _SIDLDAPConnection if binary_sid_filter else LDAPConnection
+            connection = connection_type(
+                f"ldap://{domain.rstrip('.')}", baseDN=base_dn, dstIp=dc_ip
+            )
+            connection.login(user=username, password=password, domain=domain.rstrip("."))
+            identity = verify_ldap_identity(connection, username)
+            if connections is not None:
+                connections[key] = (connection, identity)
+                cached = True
         details.append(f"Bind response: authenticated as {ascii(identity)}")
         if deleted_objects:
             stage = "RootDSE"
@@ -230,6 +277,7 @@ def authenticated_ldap_search(
         stage = "search"
         rows = connection.search(
             searchBase=search_base,
+            scope=scope,
             searchFilter=search_filter,
             attributes=attributes,
             sizeLimit=0,
@@ -258,6 +306,7 @@ def authenticated_ldap_search(
                     except UnicodeDecodeError:
                         text = repr(data)
                     details.append(f"  {attribute['type']}: {ascii(text)}")
+        succeeded = True
     except (LDAPSessionError, OSError, SSL.Error, EOFError, PyAsn1Error, ValueError) as exc:
         message = str(exc).replace(password, "[REDACTED]") if password else str(exc)
         details.append(f"Error: {type(exc).__name__}: {message}")
@@ -269,7 +318,10 @@ def authenticated_ldap_search(
         code = exc.getErrorCode() if isinstance(exc, LDAPSearchError) else None
         raise LDAPQueryError(name, message, code, stage, hostname) from None
     finally:
-        if connection is not None:
+        if cached and not succeeded and connections is not None:
+            connections.pop(key, None)
+            cached = False
+        if connection is not None and not cached:
             connection.close()
 
     output = "\n".join(details)

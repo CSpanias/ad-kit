@@ -10,31 +10,34 @@ ad-kit check pre2k
 !!! info "Prerequisite"
     Requires a valid Standard User account (authenticated).
 
-## Commands run
+## Probes and evidence
 
-ad-kit runs NetExec's [pre2k](https://www.netexec.wiki/ldap-protocol/pre2k)
-module:
-
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> -M pre2k
-KRB5CCNAME=<ticket-cache> nxc ldap <dc_ip> --use-kcache --kdcHost <dc_ip> --dns-server <dc_ip>
-```
+ad-kit uses Impacket directly to query candidate accounts, request TGTs and
+validate them against LDAP. It does not invoke NetExec for this check.
 
 ## What it checks
 
 The console lists identified pre-created accounts and their individual TGT
-acquisition results when NetExec reports them. An unknown result means the
-account's ticket outcome could not be determined from the command output.
+acquisition results. A failed pre-authentication is reported separately from
+other errors, which are recorded as incomplete.
 
 ad-kit finds pre-created computer accounts and attempts to request a Ticket
 Granting Ticket (TGT) using the default machine-account password.
-For each account with a confirmed TGT, ad-kit verifies that NetExec wrote a
-matching ticket cache during the current run, then uses it to attempt a
-Kerberos LDAP bind to the same Domain Controller. Missing, stale, or mismatched
-caches and LDAP validation failures are recorded as incomplete; they do not
-erase a successful TGT result. The console displays both NetExec commands and
-their results. Full command output is saved in the evidence directory. The
-ticket caches contain credentials and should be protected accordingly.
+For each account with a confirmed TGT, ad-kit verifies its client and server
+principals, then uses the current in-memory ticket to attempt a signed Kerberos
+LDAP bind to the same Domain Controller.
+It verifies the authenticated identity and uses the controller hostname
+associated with the target IP for the service ticket. If the session has no
+matching hostname, it reads the target's LDAP RootDSE. Ticket or LDAP
+validation failures are recorded as incomplete; they do not erase a successful
+TGT result. The console shows probe and validation evidence; full output is
+saved in the evidence directory.
+
+Ticket caches are also saved to the existing NetExec-compatible
+`~/.nxc/modules/pre2k/ccache` location, or under `NXC_PATH` when configured.
+This preserves compatibility without requiring NetExec. Caches contain
+credentials and should be protected accordingly. A cache save failure is
+recorded as incomplete but does not prevent validation of the in-memory ticket.
 
 ## How it works
 
@@ -59,7 +62,7 @@ domain authentication through predictable machine-account credentials.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check (`-M pre2k`).
+- [Impacket](https://github.com/fortra/impacket): LDAP and Kerberos probes.
 
 ## References
 

@@ -1,4 +1,3 @@
-import re
 from collections.abc import Mapping, Sequence
 
 from rich.table import Table
@@ -18,7 +17,6 @@ from ad_kit.checks.tombstone import tombstone_check
 from ad_kit.core.checks import (
     CheckEvidence,
     capture_check_evidence,
-    format_check_evidence,
     load_dc_hostnames,
     load_domain_computers,
 )
@@ -49,52 +47,11 @@ from ad_kit.reporting.results import record_findings, record_incomplete
 from .credentials import authenticate_standard_user
 
 
-def _enumeration_excerpt(output: str, kind: str) -> tuple[str, bool]:
-    """Return a NetExec table with at most ten result rows."""
-    header = None
-    rows = []
-    messages = []
-    for line in output.splitlines():
-        plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", line)
-        match = re.match(r"^\s*(?:SMB|LDAP|LDAPS)\s+\S+\s+\d+\s+\S+\s+(.*)$", plain, re.I)
-        if not match:
-            continue
-        payload = match.group(1).strip()
-        lower = payload.lower()
-        if payload.startswith("[-]") or lower.startswith("enumerated "):
-            messages.append(plain)
-            if header:
-                break
-            continue
-        is_header = (
-            "username" in lower and "last pw set" in lower
-            if kind == "users"
-            else all(word in lower for word in ("share", "permissions", "remark"))
-        )
-        if is_header:
-            header = plain
-            continue
-        if header:
-            if kind == "shares" and "username" in lower and "last pw set" in lower:
-                break
-            if not payload or re.fullmatch(r"[-\s]+", payload):
-                continue
-            if payload.startswith(("[+]", "[*]", "[!]")):
-                break
-            rows.append(plain)
-    if not rows:
-        return "", False
-    lines = messages + [header] + rows[:10]
-    if len(rows) > 10:
-        lines.append(f"... {len(rows) - 10} additional row(s) omitted.")
-    return "\n".join(lines), True
-
-
 def _show_anonymous_evidence(
     records: list[CheckEvidence], results: Sequence[Mapping[str, object]], protocol: str
 ) -> bool:
     if protocol == "smb":
-        smb_sample: tuple[str, list[tuple[CheckEvidence, str]]] | None = None
+        smb_sample: tuple[str, str] | None = None
         best_rank = 3
         for result in results:
             if not (result["null_auth"] is True or result.get("guest_auth", False)):
@@ -102,33 +59,42 @@ def _show_anonymous_evidence(
             host = result["host"]
             if not isinstance(host, str):
                 raise TypeError("SMB evidence host must be a string")
-            excerpts = []
+            record = next(
+                (item for item in records if item.name == f"smb-anonymous-enumeration-{host}"),
+                None,
+            )
+            if record is None:
+                continue
+            lines = record.stdout.splitlines()
+            excerpt = []
             kinds = set()
-            for name, kind in (
-                (f"smb-anonymous-enumeration-{host}", "shares"),
-                (f"smb-anonymous-users-{host}", "users"),
-            ):
-                for record in records:
-                    if record.name == name:
-                        excerpt, found = _enumeration_excerpt(record.stdout, kind)
-                        if found:
-                            excerpts.append((record, excerpt))
-                            kinds.add(kind)
-                        break
+            index = 0
+            while index < len(lines):
+                line = lines[index]
+                excerpt.append(line)
+                index += 1
+                if line not in ("Shares:", "Users:"):
+                    continue
+                rows = []
+                while index < len(lines) and lines[index].startswith("  "):
+                    rows.append(lines[index])
+                    index += 1
+                if rows:
+                    kinds.add(line[:-1].lower())
+                excerpt.extend(rows[:10])
+                if len(rows) > 10:
+                    excerpt.append(f"... {len(rows) - 10} additional row(s) omitted.")
             rank = 0 if len(kinds) == 2 else 1 if "users" in kinds else 2
-            if excerpts and rank < best_rank:
-                smb_sample = (host, excerpts)
+            if kinds and rank < best_rank:
+                smb_sample = (host, "\n".join(excerpt))
                 best_rank = rank
                 if rank == 0:
                     break
         if smb_sample is None:
             return False
-        host, excerpts = smb_sample
+        host, excerpt = smb_sample
         console.print(f"\nAnonymous evidence - {host}\n", markup=False)
-        for index, (record, excerpt) in enumerate(excerpts):
-            if index:
-                console.print()
-            console.print(format_check_evidence(record, excerpt), markup=False, highlight=False)
+        console.print(excerpt, markup=False, highlight=False)
         return True
 
     for result in results:
@@ -349,12 +315,12 @@ def _anonymous_count(
 
 
 def _check_share_access(
-    hosts: list[str], dc_ip: str, username: str, password: str
+    hosts: list[str], dc_ip: str, username: str, password: str, domain: str = "",
 ) -> list[tuple[str, list[ShareAccess], list[str]]]:
     targets = unique_hosts(hosts)
     checked = parallel_items(
         targets, "SMB share-access hosts",
-        lambda host: smb_share_access_check(host, dc_ip, username, password),
+        lambda host: smb_share_access_check(host, dc_ip, username, password, domain),
     )
     return [(host, *result) for host, result in zip(targets, checked)]
 
@@ -407,6 +373,7 @@ def run_smb_checks(
                     host,
                     session_data["dc_ip"],
                     enumerate_users=host.rstrip(".").casefold() in dcs,
+                    domain=session_data.get("domain", ""),
                 )
             except CheckExecutionError as exc:
                 return host, None, str(exc), captured
@@ -431,6 +398,9 @@ def run_smb_checks(
                 continue
             if result is None:
                 raise RuntimeError(f"No SMB configuration result for {host}")
+            for reason in result.get("configuration_incomplete", []):
+                record_incomplete("SMB configuration", host, reason, notify=False)
+                unknown_hosts.append(host)
             for reason in result["anonymous_incomplete"]:
                 record_incomplete("SMB anonymous enumeration", host, reason, notify=False)
 
@@ -501,7 +471,10 @@ def run_smb_checks(
             }[status],
         ]
         if show_shares:
-            row.append(_anonymous_count(result["anonymous_shares"], result["null_auth"]))
+            row.append(_anonymous_count(
+                result["anonymous_shares"], result["null_auth"],
+                complete=result.get("anonymous_shares_complete", True),
+            ))
         if show_users:
             row.append(_anonymous_count(
                 result["anonymous_users"],
@@ -615,6 +588,7 @@ def run_smb_checks(
                         session_data["dc_ip"],
                         standard_user,
                         std_pass,
+                        session_data.get("domain", ""),
                     ):
                         if errors:
                             share_failed_hosts.append(host)
@@ -667,7 +641,7 @@ def run_smb_checks(
             print_info("No reportable SMB shares found for the Standard User.")
         print_info(
             "Read-only IPC$ and print$ shares are omitted; writable entries remain visible. "
-            "Full command output is available in the evidence directory."
+            "Full probe evidence is available in the evidence directory."
         )
 
     if share_failed_hosts:
@@ -762,8 +736,8 @@ def run_smb_checks(
                 )
                 finding.evidence.append(
                     f"{account_access} on '{host}' returned "
-                    f"{count_text(user_count)} {count_form(user_count, 'account', 'accounts')}, "
-                    "as reported by NetExec."
+                    f"{count_text(user_count)} {count_form(user_count, 'account', 'accounts')} "
+                    "via SAMR."
                 )
 
             finding.affected_assets.append(host)

@@ -4,7 +4,7 @@ from contextlib import contextmanager
 import pytest
 from rich.console import Console
 
-from ad_kit.checks import kerberoast, ldap, nopac, smb
+from ad_kit.checks import kerberoast, ldap, nopac
 from ad_kit.commands import check
 from ad_kit.commands.checks import policy, privileged, unauthenticated
 from ad_kit.core.exceptions import CheckExecutionError
@@ -34,7 +34,7 @@ def test_smb_keeps_successes_and_reports_each_incomplete_host(monkeypatch, tmp_p
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
     monkeypatch.setattr(unauthenticated, "progress", no_progress)
 
-    def configuration(host, _dc, *, enumerate_users):
+    def configuration(host, _dc, *, enumerate_users, domain=""):
         if host == "B":
             raise failure("smb-B")
         return {
@@ -81,7 +81,7 @@ def test_smb_summarises_multiple_partial_and_unknown_hosts(monkeypatch, tmp_path
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
     monkeypatch.setattr(unauthenticated, "progress", no_progress)
 
-    def configuration(host, _dc, *, enumerate_users):
+    def configuration(host, _dc, *, enumerate_users, domain=""):
         unknown = "[yellow]⚠ Unknown[/yellow]"
         return {
             "host": host,
@@ -121,7 +121,7 @@ def test_smb_configuration_warnings_precede_share_access(monkeypatch, tmp_path):
     monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: [])
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
 
-    def configuration(host, _dc, *, enumerate_users):
+    def configuration(host, _dc, *, enumerate_users, domain=""):
         if host == "B":
             raise failure("smb-B")
         return {
@@ -148,107 +148,10 @@ def test_smb_configuration_warnings_precede_share_access(monkeypatch, tmp_path):
     results.reset()
 
 
-def test_smb_omits_hosts_without_usable_results_but_retains_coverage(monkeypatch, tmp_path):
-    results.reset()
-    output = io.StringIO()
-    share_hosts = []
-    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=160))
-    monkeypatch.setattr(unauthenticated, "print_section", lambda title: print(title, file=output))
-    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "tester", "domain_computers_exported": True,
-    })
-    hosts = ["OFFLINE", "DC-FAIL", "FILTERED", "PARTIAL", "AVAILABLE"]
-    monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: hosts)
-    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: ["DC-FAIL"])
-    monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(unauthenticated, "progress", no_progress)
-    monkeypatch.setattr(unauthenticated, "track_items", lambda items, _label: items)
-    monkeypatch.setattr(
-        unauthenticated, "smb_share_access_check",
-        lambda host, *_args: (share_hosts.append(host) or [], []),
-    )
-
-    def run(name, _command, **_kwargs):
-        if name == "smb-DC-FAIL":
-            raise failure(name)
-        if name == "smb-FILTERED":
-            return "SMB FILTERED 445 FILTERED [-] Connection failed"
-        if name == "smb-PARTIAL":
-            return "SMB PARTIAL 445 PARTIAL (signing:False)"
-        if name == "smb-AVAILABLE":
-            return (
-                "SMB AVAILABLE 445 AVAILABLE (signing:True) (SMBv1:False)\n"
-                "SMB AVAILABLE 445 AVAILABLE [-] EXAMPLE\\: STATUS_LOGON_FAILURE"
-            )
-        return ""
-
-    monkeypatch.setattr(smb, "run_check", run)
-    unauthenticated.run_smb_checks("secret")
-    tables = output.getvalue().split("SMB Checks - Share Access")[0]
-    assert all(host not in tables for host in ("OFFLINE", "DC-FAIL", "FILTERED"))
-    assert "PARTIAL" not in tables and "AVAILABLE" not in tables
-    assert "SMB Signing" in tables and "Unknown" in tables
-    assert sorted(share_hosts) == sorted(hosts)
-    for host in ("OFFLINE", "DC-FAIL", "FILTERED", "PARTIAL"):
-        assert any(f"SMB configuration - {host}:" in entry for entry in results._incomplete)
-    assert (tmp_path / "findings-smb-unknown-hosts.txt").read_text().splitlines() == [
-        "DC-FAIL", "FILTERED", "OFFLINE", "PARTIAL",
-    ]
-    assert any(finding.id == "SMB-001" for finding in results._findings)
-    results.reset()
 
 
-def test_failed_anonymous_enumeration_keeps_smb_configuration(monkeypatch):
-    results.reset()
-    warnings = []
-    monkeypatch.setattr(results, "print_warning", warnings.append)
-    def run(name, _command, **_kwargs):
-        if name.startswith("smb-anonymous"):
-            raise failure(name)
-        return (
-            "SMB dc 445 HOST (signing:False) (SMBv1:False)\n"
-            "SMB dc 445 HOST [+] EXAMPLE\\:"
-        )
-
-    monkeypatch.setattr(smb, "run_check", run)
-    result = smb.smb_configuration_check("host", "dc")
-    assert result["signing"] == "[red]✗ Disabled[/red]"
-    assert result["anonymous_shares"] is None
-    assert "smb-anonymous-enumeration-host" in result["anonymous_incomplete"][0]
-    assert not warnings
-    results.reset()
 
 
-def test_smb_summarises_anonymous_enumeration_failures(monkeypatch, tmp_path):
-    results.reset()
-    warnings = []
-    monkeypatch.setattr(results, "print_warning", warnings.append)
-    monkeypatch.setattr(unauthenticated, "print_warning", warnings.append)
-    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "tester", "domain_computers_exported": True,
-    })
-    monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: ["A", "B"])
-    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: [])
-    monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(unauthenticated, "progress", no_progress)
-    monkeypatch.setattr(unauthenticated, "smb_share_access_check", lambda *_args: ([], []))
-
-    def run(name, _command, **_kwargs):
-        if name.startswith("smb-anonymous"):
-            raise failure(name)
-        return (
-            "SMB dc 445 HOST (signing:True) (SMBv1:False)\n"
-            "SMB dc 445 HOST [+] EXAMPLE\\:"
-        )
-
-    monkeypatch.setattr(smb, "run_check", run)
-    unauthenticated.run_smb_checks("secret")
-    assert len(warnings) == 1
-    assert "SMB anonymous enumeration could not be completed on 2 hosts" in warnings[0]
-    assert len(results._incomplete) == 2
-    assert "SMB anonymous enumeration - A" in results._incomplete[0]
-    assert "SMB anonymous enumeration - B" in results._incomplete[1]
-    results.reset()
 
 
 def test_ldap_and_nopac_continue_after_failed_controller(monkeypatch):

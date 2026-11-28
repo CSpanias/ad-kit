@@ -205,7 +205,11 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
         append_captured_evidence([
             CheckEvidence("maq", [], "Quota: 10", ""),
             CheckEvidence("maq-computer-containers", [], "Object: container\n" * 120, ""),
-            CheckEvidence("maq-policy", [], "Target: dc\nResult: Unknown", ""),
+            CheckEvidence(
+                "maq-policy", [],
+                "Target: dc\nMethod: authenticated SMB read of linked policy templates\n"
+                "Result: Unknown", "",
+            ),
             CheckEvidence("maq-create-machine", [],
                           "Target: dc\nAccount: ADKIT-TEST$\nDistinguished name: CN=ADKIT-TEST\n"
                           "LDAP result: insufficientAccessRights", ""),
@@ -223,7 +227,7 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     text = output.getvalue()
     assert "ms-DS-MachineAccountQuota: 10" in text
     assert "insufficientAccessRights" in text
-    assert text.count("Target: dc") == 1
+    assert text.count("Target DC: dc") == 1
     assert "Account: ADKIT-TEST$" in text
     assert "Distinguished name:" not in text
     assert "maq-computer-containers.txt" not in text
@@ -231,6 +235,10 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     assert "1. Checking MAQ" in text
     assert "2. Creating a machine account" in text
     assert text.count("1. Checking MAQ") == 1
+    assert (
+        "ms-DS-MachineAccountQuota: 10\n"
+        "Method: authenticated SMB read of linked policy templates"
+    ) in text
     assert "Result: Unknown" in text
     assert len(text.splitlines()) < 30
     assert not any("manual remediation" in item for item in findings[0].evidence)

@@ -376,7 +376,7 @@ def test_maq_admin_retry_uses_direct_ldap_and_captures_evidence(monkeypatch, tmp
     assert "insufficientAccessRights" in output.getvalue()
     assert "LDAP result: success" in output.getvalue()
     text = output.getvalue()
-    assert text.count("Target: dc") == 1
+    assert text.count("Target DC: dc") == 1
     assert "Distinguished name:" not in text
     assert "Account: ADKIT-AAAA$" in text
     headings = [

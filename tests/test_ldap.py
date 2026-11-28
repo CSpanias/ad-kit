@@ -1,4 +1,5 @@
 import threading
+from contextvars import copy_context
 
 import pytest
 from impacket.ldap.ldap import LDAPSearchError, LDAPSessionError
@@ -45,6 +46,97 @@ class Connection:
 
     def close(self):
         self.closed = True
+
+
+def test_authenticated_search_reuses_and_closes_only_compatible_sessions(monkeypatch, tmp_path):
+    connections = []
+    def connect(*_args, **_kwargs):
+        connection = Connection(rows=[entry("alice")])
+        connections.append(connection)
+        return connection
+    monkeypatch.setattr(ldap, "LDAPConnection", connect)
+    monkeypatch.setattr(ldap, "_SIDLDAPConnection", connect)
+    verified = []
+    monkeypatch.setattr(
+        ldap, "verify_ldap_identity",
+        lambda connection, username: verified.append(connection) or f"u:EXAMPLE\\{username}",
+    )
+    monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
+    def search(dc="dc", user="alice", password="pw", **kwargs):
+        return ldap.authenticated_ldap_search(
+            "search", dc, "example.test", user, password, "(objectClass=*)", ["sAMAccountName"],
+            **kwargs,
+        )
+    with ldap.ldap_connection_scope():
+        search()
+        search()
+        assert len(connections) == 1
+        assert not connections[0].closed
+        search(dc="other")
+        search(user="bob")
+        search(password="different")
+        search(binary_sid_filter=True)
+        assert len(connections) == len(verified) == 5
+    assert all(connection.closed for connection in connections)
+    search()
+    assert len(connections) == 6 and connections[-1].closed
+
+
+def test_failed_cached_search_is_invalidated_and_scope_closes_on_exception(monkeypatch, tmp_path):
+    connections = []
+    def connect(*_args, **_kwargs):
+        connection = Connection()
+        connections.append(connection)
+        return connection
+    monkeypatch.setattr(ldap, "LDAPConnection", connect)
+    monkeypatch.setattr(ldap, "verify_ldap_identity", lambda *_args: "u:EXAMPLE\\alice")
+    monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
+    def search():
+        ldap.authenticated_ldap_search(
+            "search", "dc", "example.test", "alice", "pw", "(objectClass=*)", []
+        )
+    with pytest.raises(RuntimeError):
+        with ldap.ldap_connection_scope():
+            search()
+            connections[0].search_error = OSError("disconnected")
+            with pytest.raises(CheckExecutionError):
+                search()
+            assert connections[0].closed
+            search()
+            raise RuntimeError("interrupted workflow")
+    assert len(connections) == 2 and connections[1].closed
+
+
+def test_scoped_connections_are_not_shared_between_threads(monkeypatch, tmp_path):
+    connections = []
+    barrier = threading.Barrier(2)
+    def connect(*_args, **_kwargs):
+        connection = Connection()
+        connections.append(connection)
+        return connection
+    monkeypatch.setattr(ldap, "LDAPConnection", connect)
+    monkeypatch.setattr(ldap, "verify_ldap_identity", lambda *_args: "u:EXAMPLE\\alice")
+    monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
+    def worker(name):
+        ldap.authenticated_ldap_search(
+            name, "dc", "example.test", "alice", "pw", "(objectClass=*)", []
+        )
+        barrier.wait(timeout=5)
+        ldap.authenticated_ldap_search(
+            name, "dc", "example.test", "alice", "pw", "(objectClass=*)", []
+        )
+    with ldap.ldap_connection_scope():
+        threads = [
+            threading.Thread(target=copy_context().run, args=(worker, f"worker-{index}"))
+            for index in range(2)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        assert all(not thread.is_alive() for thread in threads)
+        assert len(connections) == 2
+    assert all(connection.closed for connection in connections)
 
 
 @pytest.mark.parametrize(("error", "identity", "expected"), [
