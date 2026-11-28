@@ -52,14 +52,14 @@ def _print_evidence_banner(message: str) -> None:
     lines = Text(message).wrap(console, max(1, console.width - 4))
     width = max(line.cell_len for line in lines)
     banner = Text()
-    # Half-blocks keep the yellow fill inside the red outline.
-    banner.append("▄" * (width + 4) + "\n", style="#f30d23")
+    # Eighth-blocks keep the yellow fill inside the red outline.
+    banner.append("▁" * (width + 4) + "\n", style="#f30d23")
     for line in lines:
         banner.append(
-            f"▌ {line.plain}{' ' * (width - line.cell_len)} ▐\n",
+            f"▏ {line.plain}{' ' * (width - line.cell_len)} ▕\n",
             style="#f30d23 on #ffffcc",
         )
-    banner.append("▀" * (width + 4), style="#f30d23")
+    banner.append("▔" * (width + 4), style="#f30d23")
     console.print(banner, soft_wrap=True)
     console.print()
 
