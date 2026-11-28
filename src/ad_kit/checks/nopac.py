@@ -97,11 +97,12 @@ def nopac_check(
         errors: list[str] = []
 
         if auth_error is not None:
-            errors.append(auth_error)
-            details.append(f"Error: {auth_error}")
+            errors.append(
+                "Skipped: the KDC rejected the supplied credentials in a prior request."
+            )
             details.append(
-                "Skipping remaining domain controllers: the KDC already rejected "
-                "the supplied credentials."
+                "Skipped: the KDC already rejected the supplied credentials; no "
+                "request was sent to this domain controller."
             )
         else:
             for include_pac, label in ((True, "with PAC"), (False, "without PAC")):

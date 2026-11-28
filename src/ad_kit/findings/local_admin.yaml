@@ -13,7 +13,7 @@
 LA-001:
   id: LA-001
 
-  title: Standard User Has Local Administrator Access
+  title: Indicated Standard User Local Administrator Access
 
   commentary: |
     The Standard User connected to the `ADMIN$` share on {count}
@@ -61,7 +61,7 @@ LA-001:
 LA-002:
   id: LA-002
 
-  title: Standard User Has Administrative Access to Domain Controller
+  title: Indicated Standard User Administrative Access to Domain Controller
 
   commentary: |
     The Standard User connected to the `ADMIN$` share on {count} {subject},

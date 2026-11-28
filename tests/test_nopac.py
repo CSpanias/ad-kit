@@ -80,6 +80,7 @@ def test_nopac_stops_all_requests_after_auth_failure(monkeypatch, tmp_path):
     assert [result["status"] for result in results] == ["Unable to assess"] * 3
     assert findings == []
     assert calls == [("192.0.2.1", True)]
-    assert "Skipping remaining domain controllers" in (
-        tmp_path / "nopac-192.0.2.2.txt"
-    ).read_text(encoding="utf-8")
+    skipped = (tmp_path / "nopac-192.0.2.2.txt").read_text(encoding="utf-8")
+    assert "Skipped" in skipped
+    assert "no request was sent" in skipped
+    assert "request failed" not in skipped

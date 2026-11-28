@@ -86,11 +86,11 @@ _DETAILS = {
     "PRIV-004": ("an enabled built-in Administrator account", "high-impact account compromise"),
     "PRIV-005": ("unexpected directory replication rights", "exposure of directory credentials"),
     "LA-001": (
-        "standard user administrative access to domain-joined systems",
+        "standard user `ADMIN$` share access on domain-joined systems",
         "lateral movement following account compromise",
     ),
     "LA-002": (
-        "standard user administrative access to domain controllers",
+        "standard user `ADMIN$` share access on domain controllers",
         "domain compromise following account compromise",
     ),
 }

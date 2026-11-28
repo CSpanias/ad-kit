@@ -58,8 +58,8 @@ accounts reduces the impact of a compromised Standard User.
 
 | Finding ID | Title |
 |------------|-------|
-| LA-001 | Standard User Has Local Administrator Access |
-| LA-002 | Standard User Has Administrative Access to Domain Controller |
+| LA-001 | Indicated Standard User Local Administrator Access |
+| LA-002 | Indicated Standard User Administrative Access to Domain Controller |
 
 ## Tooling
 
