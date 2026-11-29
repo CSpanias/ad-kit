@@ -89,6 +89,7 @@ Otherwise, only trustees with both core rights are included in the table or find
 Partial rights remain in the raw DACL evidence. Cisco's AD Connector requires
 Replicating Directory Changes but not Replicating Directory Changes All; an
 account such as `Cisco_Connector` is reported if it has both core rights.
+
 This is not an effective-permissions calculation: permissions can also be
 inherited or combined through group membership, and deny entries can restrict
 access. Hiding partial trustees can therefore miss effective access, and a

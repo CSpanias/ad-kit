@@ -28,11 +28,13 @@ for authenticated group membership searches and records the search evidence.
 
 ad-kit enumerates SPN-associated accounts and requests their Kerberos service
 tickets, then cross-references the results against the monitored privileged
-groups, querying the monitored groups together. The results table lists each affected
-account once and adds a Privileged Group column when direct or primary-group membership is
-identified. If membership cannot be assessed, it is shown as unknown and
-recorded as incomplete; the account finding is retained. Nested membership is
-not established by these queries.
+groups, querying the monitored groups together.
+
+The results table lists each affected account once and adds a Privileged
+Group column when direct or primary-group membership is identified. If
+membership cannot be assessed, it is shown as unknown and recorded as
+incomplete; the account finding is retained. Nested membership is not
+established by these queries.
 
 ## How it works
 

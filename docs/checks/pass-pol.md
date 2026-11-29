@@ -19,6 +19,7 @@ If the
 optional fine-grained policy assessment is selected, it also queries password
 settings objects and their assignments. Evidence is saved in
 `ad-kit/evidence/password-policy-fine-grained.txt`.
+
 The check also queries the testing account's
 [`msDS-ResultantPSO`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-msds-resultantpso)
 attribute.
@@ -29,7 +30,9 @@ in the evidence directory.
 
 If the testing account is identified but no resultant policy is returned, the
 default domain policy is presumed to apply. An unsuccessful or ambiguous
-account query is reported as unknown. If a resultant policy is returned but
+account query is reported as unknown.
+
+If a resultant policy is returned but
 its settings cannot be matched, the check reports the policy and records the
 assessment as incomplete. This result applies only to the testing account;
 other accounts may have different effective policies. An omitted attribute may
@@ -95,16 +98,22 @@ individual account may differ from the default domain policy that this check
 reads. When requested, ad-kit assesses the reported policies against the same
 baseline and displays each policy's settings, assessments, reported assignments,
 and precedence in a separate table. Relevant settings and assignments are also
-included in the finding. The fine-grained assessment flags reversible password encryption.
+included in the finding. The fine-grained assessment flags reversible password
+encryption.
+
 An assignment to a broad group does not prove that the policy applies
 to every user: direct assignments, group membership and precedence affect the
-resultant policy. The finding identifies default-policy settings that meet the
+resultant policy.
+
+The finding identifies default-policy settings that meet the
 baseline in an assigned fine-grained policy, without assuming coverage.
 Where no assignments are reported, it does not treat the policy as mitigating
 the default-policy findings or include its settings as findings, unless the
 policy is confirmed as resultant for the testing account. Weak settings
 for reported assignments to other users or groups are included, without
-assuming their membership or effective policy. Verify assignments and the
+assuming their membership or effective policy.
+
+Verify assignments and the
 effective policy for individual accounts.
 
 ## Why it matters

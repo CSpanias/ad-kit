@@ -1,7 +1,7 @@
 # Local Administrator Check
 
 Determines whether the configured Standard User has local administrator access
-on any domain-joined systems, including Domain Controllers.
+on any domain-joined systems, including Domain Controllers (DCs).
 
 ```bash
 ad-kit check local-admin
@@ -27,18 +27,21 @@ Impacket's
 and connects to the `ADMIN$` share. Successful access is treated as an
 indicator of local administrator rights; no files are created. Because share
 ACLs and remote-access restrictions can vary, neither access nor its absence is
-absolute proof. A denied `ADMIN$` connection means the account is not treated
+absolute proof.
+
+A denied `ADMIN$` connection means the account is not treated
 as a local administrator on that host and is not recorded as a coverage gap. A
 login failure, a Guest-mapped session, or another failed connection is
-recorded as incomplete rather than asserted as a definitive result. Host checks
-run in parallel, bounded by ad-kit's `--workers` setting.
-The results table lists affected hosts and Domain Controllers.
+recorded as incomplete rather than asserted as a definitive result.
+
+Host checks run in parallel, bounded by ad-kit's `--workers` setting. The
+results table lists affected hosts and DCs.
 
 ## What it checks
 
 ad-kit authenticates with the Standard User over SMB against each host and
 detects success by connecting to the `ADMIN$` share. Results are split into
-member systems and Domain Controllers.
+member systems and DCs.
 
 ## How it works
 
@@ -46,8 +49,8 @@ Local administrator access grants control of a system: installing software,
 modifying services, reading sensitive local data, and interacting with other
 sessions. An account with local admin on one host can be used to harvest
 credentials and move further through the environment. Administrative access to
-a Domain Controller is far more significant because it provides direct access
-to Active Directory data.
+a DC is far more significant because it provides direct access to Active
+Directory data.
 
 ## Why it matters
 

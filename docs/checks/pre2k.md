@@ -29,11 +29,14 @@ Granting Ticket (TGT) using the default machine-account password.
 For each account with a confirmed TGT, ad-kit verifies its client and server
 principals, then uses the current in-memory ticket to attempt a signed Kerberos
 LDAP bind to the same Domain Controller.
+
 It verifies the authenticated identity and uses the controller hostname
 associated with the target IP for the service ticket. If the session has no
 matching hostname, it reads the target's LDAP RootDSE. Ticket or LDAP
 validation failures are recorded as incomplete; they do not erase a successful
-TGT result. The console labels the probe and LDAP validation evidence; full output is
+TGT result.
+
+The console labels the probe and LDAP validation evidence; full output is
 saved in the evidence directory.
 
 Ticket caches are also saved to the existing NetExec-compatible

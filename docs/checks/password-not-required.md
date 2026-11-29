@@ -30,6 +30,7 @@ ad-kit lists accounts with the
 flag set and reports enabled
 user accounts. Machine accounts (names ending in `$`) are excluded because this
 flag is expected on them and does not indicate a weak or blank password.
+
 When accounts are found, ad-kit queries the monitored privileged groups together
 and shows direct and primary-group memberships in an additional column and the finding evidence.
 Nested membership is not established by these queries. Failed membership

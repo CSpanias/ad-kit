@@ -40,7 +40,9 @@ ad-kit:
 If creation is confirmed, ad-kit attempts cleanup even if authentication fails
 or is interrupted. If creation's response is lost, ad-kit warns that the account
 may remain but does not delete it automatically because ownership is uncertain.
-Check the named account manually. If the Standard User cannot remove a
+Check the named account manually.
+
+If the Standard User cannot remove a
 confirmed test account, ad-kit offers a retry with Domain Administrator
 credentials. If cleanup remains unconfirmed, ad-kit warns at the end with the
 account name and creation evidence path. Declining the retry also requires

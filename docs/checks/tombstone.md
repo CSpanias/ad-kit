@@ -13,8 +13,8 @@ ad-kit check tombstone
 
 AD-KIT uses Impacket's
 [`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
-to authenticate and query deleted objects on each Domain Controller. Evidence
-records the LDAP search and returned attributes; the password used to
+to authenticate and query deleted objects on each Domain Controller (DC).
+Evidence records the LDAP search and returned attributes; the password used to
 authenticate is not recorded.
 
 ## What it checks
@@ -24,7 +24,7 @@ The results table includes returned
 values when available;
 some deleted objects may not have a name. When fewer names than objects are
 returned, a note explains the difference. A note below each table identifies the
-Domain Controller and the total number of deleted objects returned.
+DC and the total number of deleted objects returned.
 
 ad-kit retrieves objects in the Deleted Objects container with a read-only
 query action. The query never restores or deletes anything.

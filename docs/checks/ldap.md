@@ -1,19 +1,20 @@
 # LDAP Check
 
-Evaluates LDAP signing, LDAP channel binding, and anonymous user enumeration
-across every discovered Domain Controller.
+Evaluates Lightweight Directory Access Protocol (LDAP) signing, LDAP channel
+binding, and anonymous user enumeration across every discovered Domain
+Controller (DC).
 
 ```bash
 ad-kit check ldap
 ```
 
 !!! info "Prerequisite"
-    Requires the Domain Controller hostname inventory from `ad-kit enum`. The
+    Requires the DC hostname inventory from `ad-kit enum`. The
     check itself is unauthenticated.
 
 ## Probes and evidence
 
-For each Domain Controller, AD-KIT uses Impacket's
+For each DC, AD-KIT uses Impacket's
 [`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
 directly:
 
@@ -23,22 +24,22 @@ directly:
   these probes may generate failed-logon events.
 - It performs a paged LDAP user search after an empty-credential NTLM/SASL bind.
 
-Anonymous enumeration is marked as permitted only when the search returns user
-entries. A successful zero-result search or an explicit
-search rejection requiring a successful bind is reported as disabled, without
-a coverage gap. An inconclusive bind or search is reported as unknown and
-recorded as incomplete. It does not report SMB shares. TLS failures and
-unrecognized channel-binding responses are also reported as unknown.
-Channel-binding results are inferred from server responses; unusual server
-behavior can make a result inconclusive.
-Controllers are checked concurrently, with four workers by default; use
-`--workers` to choose between one and 16.
-The console shows one current-run confirmed anonymous user search with a
-sample including the target, bind method, search
-filter, and up to ten user entries. Names are unquoted, with control characters
-and backslashes escaped. Full per-controller probe responses and returned
-usernames are saved in the evidence directory. Evidence describes the operations
-actually performed, not a command.
+Anonymous enumeration is marked as `permitted` only when the search returns
+user entries. A successful zero-result search or an explicit search rejection
+requiring a successful bind is reported as `disabled`, without a coverage gap.
+An inconclusive bind or search is reported as `unknown` and recorded as
+`incomplete`. TLS failures and unrecognized channel-binding responses are also
+reported as `unknown`. Channel-binding results are inferred from server
+responses; unusual server behavior can make a result inconclusive.
+
+DCs are checked concurrently, with four workers by default; use `--workers` to
+choose between 1 and 16. The console shows one current-run confirmed anonymous
+user search with a sample including the target, bind method, search filter,
+and up to 10 user entries.
+
+Full per-DC probe responses and returned usernames are saved in the evidence
+directory. Evidence describes the operations actually performed, not a
+command.
 
 ## What it checks
 
@@ -53,7 +54,7 @@ ad-kit records:
 ## How it works
 
 LDAP is the protocol Windows systems use to query Active Directory. It runs on
-the Domain Controllers, normally on:
+the DCs, normally on:
 
 - TCP 389 (plaintext LDAP).
 - TCP 636 (LDAPS, LDAP over TLS).
@@ -83,7 +84,7 @@ over a new one.
 - Without signing, LDAP traffic can be modified in transit and authentication
   requests can be relayed.
 - Without channel binding, authentication intended for a secure LDAPS channel
-  can be relayed to a Domain Controller.
+  can be relayed to a DC.
 - If anonymous directory searches are permitted, unauthenticated clients may
   enumerate objects such as users and groups. Bind acceptance alone does not
   establish that such searches are permitted.

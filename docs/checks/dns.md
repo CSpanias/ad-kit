@@ -33,8 +33,10 @@ authenticated LDAP base search with Impacket's
 [`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
 in the default domain DNS partition, and
 attempting to remove it. This confirms the directory record, not DNS
-resolution. A failed or inconclusive confirmation is marked incomplete
-and does not prevent cleanup or invalidate a confirmed creation. If removal cannot be
+resolution.
+
+A failed or inconclusive confirmation is marked incomplete and does not
+prevent cleanup or invalidate a confirmed creation. If removal cannot be
 confirmed, it warns with the record name and creation evidence path. It may
 prompt for Domain Administrator credentials to retry cleanup; otherwise, check
 whether the record remains and remove it.

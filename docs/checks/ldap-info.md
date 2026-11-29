@@ -1,8 +1,8 @@
 # LDAP Info Exposure Check
 
-Reviews LDAP attributes for sensitive information accessible to authenticated
-users, including account descriptions, informational fields, and password
-attributes.
+Reviews Lightweight Directory Access Protocol (LDAP) attributes for sensitive
+information accessible to authenticated users, including account
+descriptions, informational fields, and password attributes.
 
 ```bash
 ad-kit check ldap-info
@@ -34,6 +34,7 @@ Description and info values are checked for whole credential-related terms,
 such as password, secret, credential, and token. Generic service names such as
 SQL and VPN are not treated as matches. These terms still require review and
 can produce false positives. Returned password attributes are also reported.
+
 The console lists affected settings, accounts and attributes in one table with
 a masked value preview: the first four characters followed by `[REDACTED]`, or
 just `[REDACTED]` for values of four characters or fewer. If a password

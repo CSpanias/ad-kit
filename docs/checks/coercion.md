@@ -1,18 +1,19 @@
 # Authentication Coercion Check
 
-Identifies Domain Controllers that expose authentication-coercion techniques.
+Identifies Domain Controllers (DCs) that expose authentication-coercion
+techniques.
 
 ```bash
 ad-kit check coercion
 ```
 
 !!! info "Prerequisite"
-    Requires a valid Standard User account (authenticated) and the Domain
-    Controller hostname inventory from `ad-kit enum`.
+    Requires a valid Standard User account (authenticated) and the DC
+    hostname inventory from `ad-kit enum`.
 
 ## Commands run
 
-ad-kit runs one NetExec module against the Domain Controller host list
+ad-kit runs one NetExec module against the DC host list
 (`dc-hostnames.txt`):
 
 ```bash
@@ -31,17 +32,17 @@ check is not run. For each technique, `coerce_plus` connects to the relevant
 named pipe and binds to its RPC interface using the Standard User's
 credentials; it does not send a coercion request or trigger outbound
 authentication, so a result confirms reachability, not an observed callback.
-The table lists affected Domain Controllers and the reachable coercion
-interfaces for each host. When a
-finding is present and matching output is available, redacted commands and
-matching result lines are shown for one Domain Controller; full evidence
+
+The table lists affected DCs and the reachable coercion interfaces for each
+host. When a finding is present and matching output is available, redacted
+commands and matching result lines are shown for one DC; full evidence
 remains available on disk. The finding evidence lists detected methods by
 hostname.
 
 ## How it works
 
 Authentication coercion abuses legitimate Windows services and RPC interfaces
-to make a Domain Controller authenticate back to a host controlled by the
+to make a DC authenticate back to a host controlled by the
 attacker. Common techniques include PrinterBug (via the Print Spooler
 service), PetitPotam (via MS-EFSR), DFSCoerce (via MS-DFSNM), and MSEven.
 
@@ -52,12 +53,12 @@ or an Active Directory Certificate Services web enrolment endpoint.
 
 ## Why it matters
 
-A coercible Domain Controller is a source of authentication that can be turned
-into impersonation of its machine account through NTLM relay. When combined
-with a suitable relay target, this can lead to privilege escalation; for
-example, relaying a Domain Controller machine account to an unsecured AD CS
-endpoint can lead to domain compromise. Microsoft recommends disabling the
-Print Spooler service on Domain Controllers.
+A coercible DC is a source of authentication that can be turned into
+impersonation of its machine account through NTLM relay. When combined with a
+suitable relay target, this can lead to privilege escalation; for example,
+relaying a DC machine account to an unsecured AD CS endpoint can lead to
+domain compromise. Microsoft recommends disabling the Print Spooler service
+on DCs.
 
 ## Findings
 

@@ -8,7 +8,7 @@ ad-kit check smb
 ```
 
 !!! info "Prerequisite"
-    Requires the Domain Controller and domain computer inventories from
+    Requires the Domain Controller (DC) and domain computer inventories from
     `ad-kit enum`. The share-access checks use a Standard User account.
 
 ## Probes
@@ -17,27 +17,31 @@ ad-kit uses Impacket's
 [`SMBConnection`](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py)
 to negotiate SMB and test an empty-credential session, and its
 [`SRVS`](https://github.com/fortra/impacket/blob/master/impacket/dcerpc/v5/srvs.py)
-RPC implementation to enumerate shares. On Domain Controllers, it also uses
+RPC implementation to enumerate shares. On DCs, it also uses
 [`SAMR`](https://github.com/fortra/impacket/blob/master/impacket/dcerpc/v5/samr.py)
-RPC to enumerate account names. Share and user enumeration are independent and reuse the
-same empty-credential session, which may be anonymous, Guest-mapped, or of
-unverified identity. Names are resolved using the specified Domain Controller's
-DNS service.
-Computer accounts with confirmed missing A and AAAA records are skipped and
-counted in a console notice. DNS timeouts and other lookup errors are not
-treated as missing records. The account inventory remains unchanged.
+RPC to enumerate account names. Share and user enumeration are independent and
+reuse the same empty-credential session, which may be anonymous, Guest-mapped,
+or of unverified identity.
 
-SMBv1 is probed separately. A failed negotiation that does not explicitly reject
-the protocol is reported as unknown, rather than as proof that SMBv1 is disabled.
+Names are resolved using the specified DC's DNS service. Computer accounts
+with confirmed missing A and AAAA records are skipped and counted in a console
+notice. DNS timeouts and other lookup errors are not treated as missing
+records. The account inventory remains unchanged.
+
+SMBv1 is probed separately. A failed negotiation that does not explicitly
+reject the protocol is reported as unknown, rather than as proof that SMBv1 is
+disabled.
+
 The share-access checks use the Standard User account and are prompted only
-when needed. SMB configuration is checked on Domain Controllers first, and
-their results are displayed before the remaining hosts are checked. Each batch
-and the subsequent share-access checks use up to four workers by default; use
-`--workers` to choose between one and 16. Share access is checked once per
-host. The console groups shares by host and reported permissions, omitting
-read-only `IPC$` and `print$` entries. Writable entries for these shares remain
-visible. Probe evidence remains in the evidence directory, and the
-omission does not affect findings.
+when needed. SMB configuration is checked on DCs first, and their results are
+displayed before the remaining hosts are checked. Each batch and the
+subsequent share-access checks use up to four workers by default; use
+`--workers` to choose between 1 and 16.
+
+Share access is checked once per host. The console groups shares by host and
+reported permissions, omitting read-only `IPC$` and `print$` entries. Writable
+entries for these shares remain visible. Probe evidence remains in the
+evidence directory, and the omission does not affect findings.
 
 ## What it checks
 
@@ -49,7 +53,7 @@ ad-kit records:
   verified after an empty-credential SMB login, including sessions whose
   identity could not be verified.
 - **Anonymous enumeration** - share counts on all hosts and account counts
-  on Domain Controllers, when enumeration succeeds.
+  on DCs, when enumeration succeeds.
 - **Share access** - readable and write-related share permissions reported for
   the Standard User by listing directories and opening existing share roots
   with write-related access masks, without creating or changing files. Only
@@ -74,49 +78,55 @@ share-access checks use the Standard User account and are prompted only when
 needed.
 
 The host configuration table summarises signing, SMBv1, and anonymous
-enumeration counts in one row each. Unknown counts include hosts without usable
-configuration results.
+enumeration counts in one row each. Unknown counts include hosts without
+usable configuration results.
 
-The DC table reports anonymous enumeration as **Permitted** when share names or
-users are observed, including through Guest-mapped sessions. It reports
+The DC table reports anonymous enumeration as **Permitted** when share names
+or users are observed, including through Guest-mapped sessions. It reports
 **Disabled** for confirmed denial or completed empty results, and **Unknown**
-for incomplete results. The host summary uses the same distinction. An explicit share-access
-denial and a successful user check with no returned users do not create
-coverage gaps. Other incomplete checks remain recorded separately. User
-enumeration is attempted only on DCs. The DC table
-includes share and user count columns only when the corresponding objects are
-observed on at least one DC. This status describes enumeration results, not whether a null session was
+for incomplete results. The host summary uses the same distinction.
+
+An explicit share-access denial and a successful user check with no returned
+users do not create coverage gaps. Other incomplete checks remain recorded
+separately. User enumeration is attempted only on DCs. The DC table includes
+share and user count columns only when the corresponding objects are observed
+on at least one DC.
+
+This status describes enumeration results, not whether a null session was
 established. If SMB accepts empty credentials without identifying the session
 as null or Guest, ad-kit tries SMBv1 when available, and otherwise tests the
 accepted session without claiming a particular identity.
+
 The SMB signing and SMBv1 findings summarise the number of affected systems,
-including the number of Domain Controllers where applicable, rather than
-listing each host. Per-host probe evidence remains in the evidence
-directory.
-Incomplete checks are also recorded in the HTML report. Enumeration counts
-reflect names returned by RPC, not whether shares are readable.
-Partially returned share and account counts are marked as incomplete.
-The anonymous-enumeration finding describes share names, user account
-names, or both according to the objects actually observed across hosts.
-It notes that enumeration does not prove access to share contents only when
-share names were observed. Its commentary summarises the number of affected
-systems and distinguishes null and Guest-mapped sessions. Its affected-assets
-and evidence sections are omitted from the report; per-host probe evidence
+including the number of DCs where applicable, rather than listing each host.
+Per-host probe evidence remains in the evidence directory. Incomplete checks
+are also recorded in the HTML report.
+
+Enumeration counts reflect names returned by RPC, not whether shares are
+readable. Partially returned share and account counts are marked as
+incomplete.
+
+The anonymous-enumeration finding describes share names, user account names,
+or both according to the objects actually observed across hosts. It notes
+that enumeration does not prove access to share contents only when share
+names were observed. Its commentary summarises the number of affected systems
+and distinguishes null and Guest-mapped sessions. Its affected-assets and
+evidence sections are omitted from the report; per-host probe evidence
 remains in the evidence directory.
 
-For confirmed anonymous-enumeration findings, the console displays one current-run
-sample showing the actual probe and observed names, limited to ten
-per list. Names are unquoted, with control characters and backslashes escaped.
-It prefers a controller and falls back to another host with share names.
+For confirmed anonymous-enumeration findings, the console displays one
+current-run sample showing the actual probe and observed names, limited to 10
+per list. It prefers a DC and falls back to another host with share names.
 Evidence for other hosts remains in the evidence directory.
 
 If a host or an individual enumeration probe fails, ad-kit retains confirmed
 results from other checks and hosts. The console summarises affected host
 counts beside the relevant configuration or share-access results; individual
-incomplete checks are listed in the HTML report. Domain
-Controllers without usable SMB configuration results are omitted from the DC
-table. Their absence does not establish whether they are offline, filtered,
-or otherwise unreachable. The share-access checks still attempt every eligible
+incomplete checks are listed in the HTML report.
+
+DCs without usable SMB configuration results are omitted from the DC table.
+Their absence does not establish whether they are offline, filtered, or
+otherwise unreachable. The share-access checks still attempt every eligible
 host, excluding computer accounts with confirmed missing DNS address records.
 
 ## How it works

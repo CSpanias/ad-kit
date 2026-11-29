@@ -32,6 +32,7 @@ user accounts. Machine accounts (names ending in `$`) are excluded because their
 secrets rotate independently of this flag. Disabled accounts are excluded.
 Failed or incomplete searches are reported as incomplete rather than as an
 empty result.
+
 When accounts are found, ad-kit queries the monitored privileged groups together
 and shows direct and primary-group memberships in an additional column and the finding evidence.
 Nested membership is not established by these queries. Failed membership

@@ -1,10 +1,11 @@
 # NoPAC Check
 
-Tests each discovered Domain Controller for the NoPAC vulnerability chain
+Tests each discovered Domain Controller (DC) for the NoPAC vulnerability chain
 ([`CVE-2021-42278`](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42278)
 and
 [`CVE-2021-42287`](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42287))
-by comparing PAC and non-PAC TGT responses.
+by comparing Privilege Attribute Certificate (PAC) and non-PAC Ticket
+Granting Ticket (TGT) responses.
 
 ```bash
 ad-kit check nopac
@@ -15,17 +16,17 @@ ad-kit check nopac
 
 ## Commands run
 
-ad-kit requests two Kerberos TGTs for the Standard User against each Domain
-Controller using Impacket's
+ad-kit requests two Kerberos TGTs for the Standard User against each DC using
+Impacket's
 [`getKerberosTGT`](https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py):
-one with a Privilege Attribute Certificate (PAC) requested and one without. It
+one with a PAC requested and one without. It
 then compares the encoded ticket sizes in-process; no separate command is run.
 
 ## What it checks
 
-ad-kit compares the size of a TGT returned with a Privilege Attribute
-Certificate (PAC) against one returned without it. A "without PAC" TGT smaller
-than the "with PAC" TGT indicates the controller is vulnerable.
+ad-kit compares the size of a TGT returned with a PAC against one returned
+without it. A "without PAC" TGT smaller than the "with PAC" TGT indicates the
+controller is vulnerable.
 
 ## How it works
 
@@ -33,8 +34,8 @@ NoPAC chains two issues:
 
 - [`CVE-2021-42278`](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42278)
   is [`sAMAccountName`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-samaccountname)
-  spoofing: an account can be renamed to match a Domain
-  Controller (minus the trailing `$`).
+  spoofing: an account can be renamed to match a
+  DC (minus the trailing `$`).
 - [`CVE-2021-42287`](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42287)
   is a KDC lookup flaw: requesting a service ticket for a nonexistent account
   causes the KDC to append `$` and resolve the matching machine account,

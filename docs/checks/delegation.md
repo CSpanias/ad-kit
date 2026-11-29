@@ -24,17 +24,19 @@ incomplete.
 ## What it checks
 
 ad-kit finds enabled accounts configured with unconstrained delegation and
-accounts with constrained delegation and protocol transition. Disabled accounts
-are not included. It excludes Domain
-Controller machine accounts and the Azure AD Kerberos trust object, then flags
-delegated accounts that are also members of a monitored privileged group.
-AD-KIT uses Impacket to search direct and primary-group memberships together;
-it does not expand nested group membership.
+accounts with constrained delegation and protocol transition. Disabled
+accounts are not included. It excludes Domain Controller machine accounts and
+the Azure AD Kerberos trust object, then flags delegated accounts that are
+also members of a monitored privileged group. AD-KIT uses Impacket to search
+direct and primary-group memberships together; it does not expand nested
+group membership.
+
 The results table lists affected accounts alongside each delegation count.
 For RBCD it lists each reported delegating principal and resource as
 `principal -> resource`. The count is the number of distinct relationships.
-Reported relationships require security descriptor review; they do
-not by themselves prove effective permissions or an exploitable condition.
+
+Reported relationships require security descriptor review; they do not by
+themselves prove effective permissions or an exploitable condition.
 Enumeration excludes disabled accounts; unresolved principals are reported as
 incomplete.
 
