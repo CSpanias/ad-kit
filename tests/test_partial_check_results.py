@@ -33,6 +33,25 @@ def test_final_incomplete_warning_is_separated_from_evidence(monkeypatch, tmp_pa
     results.reset()
 
 
+def test_privileged_variant_replaces_base_finding():
+    from ad_kit.reporting import json as json_report
+
+    results.reset()
+    results.record_findings([
+        Finding("ASREP-001", "AS-REP", "", ""),
+        Finding("KERB-001", "Kerberoast", "", ""),
+        Finding("PASS-001", "Other", "", ""),
+    ])
+    results.record_findings([Finding("ASREP-002", "AS-REP", "", "")])
+    results.record_findings([Finding("KERB-002", "Kerberoast", "", "")])
+
+    assert [f.id for f in results._findings] == ["PASS-001", "ASREP-002", "KERB-002"]
+    assert [f["id"] for f in json_report.get_findings()] == [
+        "ASREP-002", "KERB-002", "PASS-001"
+    ]
+    results.reset()
+
+
 def test_smb_keeps_successes_and_reports_each_incomplete_host(monkeypatch, tmp_path):
     results.reset()
     warnings = []

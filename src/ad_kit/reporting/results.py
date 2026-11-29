@@ -31,10 +31,25 @@ def has_failed_checks() -> bool:
     return _failed_checks
 
 
+_SUPERSEDED_BY = {"ASREP-002": "ASREP-001", "KERB-002": "KERB-001"}
+
+
 def record_findings(findings: list[Finding]) -> None:
-    """Collect all findings for the HTML and JSON exports."""
+    """Collect all findings for the HTML and JSON exports.
+
+    A privileged variant (-002) already implies its base finding (-001), so
+    the base finding is dropped from the report once the variant is raised.
+    """
     _findings.extend(findings)
     json.collect(findings)
+    superseded = {
+        _SUPERSEDED_BY[finding.id]
+        for finding in _findings
+        if finding.id in _SUPERSEDED_BY
+    }
+    if superseded:
+        _findings[:] = [f for f in _findings if f.id not in superseded]
+        json.discard(superseded)
 
 
 def record_incomplete(

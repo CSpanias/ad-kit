@@ -36,6 +36,11 @@ def collect(findings: list[Finding]) -> None:
     _findings.extend(integration_finding(finding) for finding in findings)
 
 
+def discard(finding_ids: set[str]) -> None:
+    """Remove collected findings with the given IDs."""
+    _findings[:] = [item for item in _findings if item["id"] not in finding_ids]
+
+
 def reset() -> None:
     """Clear collected findings before starting a new run."""
     _findings.clear()
