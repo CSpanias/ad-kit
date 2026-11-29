@@ -120,6 +120,7 @@ class ToolRegistry:
                     "No description provided.",
                 ),
                 asset_pattern=config.get("asset_pattern"),
+                check_aliases=list(config.get("check_aliases") or []),
             )
 
 

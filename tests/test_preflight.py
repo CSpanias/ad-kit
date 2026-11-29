@@ -21,7 +21,7 @@ def test_preflight_reports_only_selected_missing_tools_and_inventory(monkeypatch
 
     preflight.check_preflight(["smb", "dns"])
 
-    assert set(seen) == {"bloodyAD"}
+    assert set(seen) == {"bloodyAD", "bloodyad"}
     assert not any("ad-kit tools install netexec" in warning for warning in warnings)
     assert any("ad-kit tools install bloodyad" in warning for warning in warnings)
     assert any("domain-computers.txt" in warning for warning in warnings)
@@ -84,7 +84,7 @@ def test_netexec_checks_warn_when_it_is_missing(monkeypatch, tmp_path, module):
         "domain": "example.test", "dc_ip": "192.0.2.1", "standard_user": "alice",
     }))
     preflight.check_preflight([module])
-    assert seen == ["nxc", "nxc"]
+    assert seen == ["nxc", "netexec", "nxc", "netexec"]
     assert any("ad-kit tools install netexec" in warning for warning in warnings)
 
 

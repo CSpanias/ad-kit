@@ -4,6 +4,7 @@ This is an optional feature built on Playwright, so pentest screenshot evidence
 can be exported as real image files instead of copy/pasted from the HTML report.
 """
 
+import math
 from pathlib import Path
 
 from ad_kit.core.console import print_warning
@@ -22,6 +23,26 @@ _INSTALL_HINT = (
     "Chromium browser. Install both with: "
     "pip install ad-kit[images] && playwright install chromium"
 )
+
+
+def _capture_bounds(page: object) -> dict[str, float]:
+    """Return the union pixel bounding box of every rendered ``.screenshot-card``.
+
+    Computed from the elements' actual rendered boxes rather than the wrapping
+    ``#capture`` container, since that container's own shrink-to-fit width can
+    be computed inconsistently across browser builds when content wraps,
+    leaving stray whitespace around the cropped screenshot.
+    """
+    boxes = [
+        box
+        for box in (locator.bounding_box() for locator in page.locator(".screenshot-card").all())
+        if box is not None
+    ]
+    left = min(box["x"] for box in boxes)
+    top = min(box["y"] for box in boxes)
+    right = max(box["x"] + box["width"] for box in boxes)
+    bottom = max(box["y"] + box["height"] for box in boxes)
+    return {"x": left, "y": top, "width": right - left, "height": bottom - top}
 
 
 def export_screenshot_images(findings: list[Finding], directory: Path) -> int:
@@ -53,8 +74,18 @@ def export_screenshot_images(findings: list[Finding], directory: Path) -> int:
                 page = browser.new_page()
                 for finding_id, content in pending:
                     page.set_content(content)
-                    page.locator("#capture").screenshot(
-                        path=str(images_dir / f"{finding_id}.png")
+                    bounds = _capture_bounds(page)
+                    # Resize the viewport so the full card is painted before the
+                    # clip screenshot; page.screenshot(clip=...) does not grow the
+                    # viewport itself, and content taller than the default 720px
+                    # viewport would otherwise be cut off at the bottom.
+                    page.set_viewport_size({
+                        "width": math.ceil(bounds["x"] + bounds["width"]),
+                        "height": math.ceil(bounds["y"] + bounds["height"]),
+                    })
+                    page.screenshot(
+                        path=str(images_dir / f"{finding_id}.png"),
+                        clip=bounds,
                     )
                     written += 1
             finally:

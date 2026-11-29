@@ -45,7 +45,11 @@ app = typer.Typer(
 )
 
 # Tools module
-tools_app = typer.Typer(help="Manage assessment tools.")
+tools_app = typer.Typer(
+    help="Manage assessment tools.",
+    invoke_without_command=True,
+    no_args_is_help=False,
+)
 app.add_typer(tools_app, name="tools")
 
 # Check module
@@ -104,16 +108,16 @@ def main(
 #-------------------------------------------------------------------------------
 # TOOLS COMMANDS
 #-------------------------------------------------------------------------------
-@tools_app.command(
-    name="status",
-    help=(
-        "Display all tools registered in ad-kit and their installation source."
-    )
-)
-def tools() -> None:
+@tools_app.callback()
+def tools(ctx: typer.Context) -> None:
     """
-    List all tools available in the registry.
+    Display all tools registered in ad-kit and their installation source.
+
+    Runs when ``ad-kit tools`` is invoked without a subcommand.
     """
+    if ctx.invoked_subcommand is not None:
+        return
+
     registry = ToolRegistry()
 
     table = Table()

@@ -10,13 +10,13 @@ import typer
 from ad_kit.core.console import console, print_info, print_section, print_success, print_warning
 from ad_kit.core.util import ARTEFACTS_DIR
 
-CHECK_TOOLS = {
-    "asreproast": (("GetNPUsers.py", "impacket"),),
-    "kerberoast": (("GetUserSPNs.py", "impacket"),),
-    "privileged": (("dacledit.py", "impacket"),),
-    "dns": (("bloodyAD", "bloodyad"),),
-    "adcs": (("certipy", "certipy"),),
-    "coercion": (("nxc", "netexec"),),
+CHECK_TOOLS: dict[str, tuple[tuple[str, ...], str]] = {
+    "asreproast": (("GetNPUsers.py",), "impacket"),
+    "kerberoast": (("GetUserSPNs.py",), "impacket"),
+    "privileged": (("dacledit.py",), "impacket"),
+    "dns": (("bloodyAD", "bloodyad"), "bloodyad"),
+    "adcs": (("certipy",), "certipy"),
+    "coercion": (("nxc", "netexec"), "netexec"),
 }
 
 CHECK_IMPACTS = {
@@ -29,23 +29,35 @@ CHECK_IMPACTS = {
 }
 
 
-def _warn_missing_tools(tools: dict[str, str]) -> bool:
+def _warn_missing_tools(
+    tools: list[tuple[tuple[str, ...], str]],
+) -> bool:
     missing = False
-    for executable, package in tools.items():
-        if which(executable) is None:
+    for executables, package in tools:
+        if not any(which(executable) for executable in executables):
             missing = True
+            label = " or ".join(executables)
             print_warning(
-                f"'{executable}' is not on PATH. Install it with "
+                f"'{label}' is not on PATH. Install it with "
                 f"'ad-kit tools install {package}' and check 'ad-kit tools status'."
             )
     return missing
+
+
+def _nxc_binary() -> str | None:
+    for candidate in ("netexec", "nxc"):
+        if which(candidate):
+            return candidate
+    return None
 
 
 def configure_nxc() -> None:
     """Keep NetExec's credential-redacting audit mode enabled for its checks."""
     config = Path.home() / ".nxc" / "nxc.conf"
     if not config.exists():
-        subprocess.run(["nxc", "--help"], capture_output=True, text=True, check=False)
+        binary = _nxc_binary()
+        if binary is not None:
+            subprocess.run([binary, "--help"], capture_output=True, text=True, check=False)
     if not config.exists():
         print_warning("NetExec configuration not found; audit mode could not be configured.")
         return
@@ -69,11 +81,9 @@ def configure_nxc() -> None:
 def check_preflight(modules: list[str]) -> None:
     """Warn about known prerequisites without preventing partial execution."""
     print_section("Preflight")
-    tools: dict[str, str] = {}
-    for module in modules:
-        tools.update(CHECK_TOOLS.get(module, ()))
-    missing = _warn_missing_tools(tools)
-    if "nxc" in tools and which("nxc"):
+    required = [CHECK_TOOLS[module] for module in modules if module in CHECK_TOOLS]
+    missing = _warn_missing_tools(required)
+    if "coercion" in modules and (which("nxc") or which("netexec")):
         configure_nxc()
 
     session_path = ARTEFACTS_DIR / "session.json"
@@ -139,11 +149,11 @@ def check_preflight(modules: list[str]) -> None:
 def enum_preflight(*, collect: bool, dump_ntds: bool, retrieval: bool) -> None:
     """Warn about tools required by the selected enumeration options."""
     print_section("Preflight")
-    tools: dict[str, str] = {}
+    tools: list[tuple[tuple[str, ...], str]] = []
     if collect:
-        tools["rusthound-ce"] = "rusthound"
+        tools.append((("rusthound-ce",), "rusthound"))
     if dump_ntds:
-        tools["secretsdump.py"] = "impacket"
+        tools.append((("secretsdump.py",), "impacket"))
     missing = _warn_missing_tools(tools)
     if retrieval and which("ip") is None:
         print_warning("'ip' is not on PATH; SCP retrieval address selection may fail.")

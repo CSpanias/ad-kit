@@ -39,6 +39,11 @@ def show_status() -> None:
 
     for tool in registry.get_all_tools():
         executable_path = which(tool.check_command)
+        if executable_path is None:
+            for alias in tool.check_aliases:
+                executable_path = which(alias)
+                if executable_path is not None:
+                    break
 
         if executable_path:
             status = "[green]✓ Installed[/green]"
