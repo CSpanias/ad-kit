@@ -25,7 +25,7 @@ available; otherwise, it keeps the activity spinner.
 
 ## What it checks
 
-ad-kit reports which coercion-related RPC interfaces are reachable
+ad-kit reports which coercion-related Remote Procedure Call (RPC) interfaces are reachable
 (`coerce_plus`: PrinterBug, PetitPotam, DFSCoerce, and MSEven). PrinterBug is
 reported only when `coerce_plus` confirms it, so a separate Print Spooler
 check is not run. For each technique, `coerce_plus` connects to the relevant
@@ -47,8 +47,8 @@ attacker. Common techniques include PrinterBug (via the Print Spooler
 service), PetitPotam (via MS-EFSR), DFSCoerce (via MS-DFSNM), and MSEven.
 
 Coercion by itself does not compromise the controller. Its value is the
-outbound NTLM authentication it produces, which can then be relayed to a
-service that accepts relayed authentication, such as a host without SMB signing
+outbound NT LAN Manager (NTLM) authentication it produces, which can then be relayed to a
+service that accepts relayed authentication, such as a host without Server Message Block (SMB) signing
 or an Active Directory Certificate Services web enrolment endpoint.
 
 ## Why it matters
@@ -56,7 +56,7 @@ or an Active Directory Certificate Services web enrolment endpoint.
 A coercible DC is a source of authentication that can be turned into
 impersonation of its machine account through NTLM relay. When combined with a
 suitable relay target, this can lead to privilege escalation; for example,
-relaying a DC machine account to an unsecured AD CS endpoint can lead to
+relaying a DC machine account to an unsecured Active Directory Certificate Services (AD CS) endpoint can lead to
 domain compromise. Microsoft recommends disabling the Print Spooler service
 on DCs.
 

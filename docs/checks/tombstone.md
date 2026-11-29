@@ -1,6 +1,6 @@
 # Tombstone Check
 
-Checks whether the Standard User can query deleted Active Directory objects.
+Checks whether the Standard User can query deleted Active Directory (AD) objects.
 
 ```bash
 ad-kit check tombstone
@@ -14,7 +14,7 @@ ad-kit check tombstone
 AD-KIT uses Impacket's
 [`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
 to authenticate and query deleted objects on each Domain Controller (DC).
-Evidence records the LDAP search and returned attributes; the password used to
+Evidence records the Lightweight Directory Access Protocol (LDAP) search and returned attributes; the password used to
 authenticate is not recorded.
 
 ## What it checks

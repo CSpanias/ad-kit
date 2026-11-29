@@ -17,7 +17,7 @@ ad-kit check delegation
 AD-KIT uses Impacket's
 [`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
 for authenticated searches of delegation attributes.
-Resource-based delegation security descriptors are read and their trustee SIDs
+Resource-based delegation security descriptors are read and their trustee security identifiers (SIDs)
 are resolved in batches. Failed or unresolved trustee lookups are recorded as
 incomplete.
 
@@ -72,7 +72,7 @@ Delegation, or migrating to Group Managed Service Accounts.
 
 ## Tooling
 
-- [Impacket](https://github.com/fortra/impacket): LDAP and Kerberos tooling.
+- [Impacket](https://github.com/fortra/impacket): Lightweight Directory Access Protocol (LDAP) and Kerberos tooling.
 - [krbrelayx](https://github.com/dirkjanm/krbrelayx): delegation abuse.
 
 ## References

@@ -23,8 +23,8 @@ that the assignment applies to a particular domain controller. Unreadable
 policy data is reported as incomplete.
 
 If the Machine Account Quota is greater than zero, ad-kit uses Impacket to
-create a test machine account under `CN=Computers` over encrypted NTLM/SASL
-LDAP, authenticate as the account over SMB, and delete it over LDAP. The
+create a test machine account under `CN=Computers` over encrypted NT LAN Manager (NTLM)/Simple Authentication and Security Layer (SASL)
+Lightweight Directory Access Protocol (LDAP), authenticate as the account over Server Message Block (SMB), and delete it over LDAP. The
 password is not recorded in the evidence.
 
 ## What it checks

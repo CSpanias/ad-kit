@@ -25,13 +25,13 @@ with one combined report. The former `check run` syntax and comma-separated
 check selection are no longer supported; use `ad-kit check ldap smb` instead.
 Before checks start, ad-kit shows a Credentials panel listing which checks need
 no credentials, the Standard User password, or Domain Administrator
-credentials (with the reason, for example password-policy FGPP assessment or
-MAQ/DNS cleanup). It then asks once for each and reuses them for the whole run,
+credentials (with the reason, for example password-policy Fine-Grained Password Policy (FGPP) assessment or
+Machine Account Quota (MAQ)/Domain Name System (DNS) cleanup). It then asks once for each and reuses them for the whole run,
 so checks never prompt again. Declining the Standard User password skips the
 checks that need it; declining Domain Administrator credentials skips only the
-optional DA steps (MAQ and DNS cleanup then needs manual follow-up).
+optional Domain Administrator (DA) steps (MAQ and DNS cleanup then needs manual follow-up).
 `ldap` needs no credentials; the unauthenticated parts of `smb` (signing,
-SMBv1) and `asreproast` (roasting) also run without them.
+SMB version 1 (SMBv1)) and `asreproast` (roasting) also run without them.
 
 `--exclude` accepts the exact check names listed below, separated by spaces.
 Specify it once, after selected checks and all other options. Without selected
@@ -54,8 +54,8 @@ roastable Kerberos material or create temporary objects, and asks for
 confirmation (default yes). MAQ and DNS attempt cleanup, but manual
 removal may be needed if cleanup fails. Declining cancels the run.
 
-If Pre2k, NoPAC, AS-REP roasting or Kerberoasting reports Kerberos clock skew,
-AD-KIT offers to set the local system clock from that DC's unauthenticated NTP
+If Pre2k, NoPAC, Authentication Service Response (AS-REP) roasting or Kerberoasting reports Kerberos clock skew,
+AD-KIT offers to set the local system clock from that Domain Controller (DC)'s unauthenticated Network Time Protocol (NTP)
 response and retry the command once. This affects other processes, needs
 permission to set the clock and requires UDP port 123 to the DC. Declining,
 an unavailable time source or continued skew leaves the check incomplete.
@@ -67,7 +67,7 @@ for clean, or `!` (yellow) for skipped or incomplete with the reason. A summary
 line follows. Full details are in the HTML report. Counts represent checks
 processed, including incomplete ones.
 
-LDAP configuration, SMB configuration, and SMB share access use up to four
+Lightweight Directory Access Protocol (LDAP) configuration, Server Message Block (SMB) configuration, and SMB share access use up to four
 workers by default. `--workers` accepts one through 16; select a lower value
 for sensitive environments. Dependent operations on each target remain
 ordered, and check modules themselves still run sequentially. The two
@@ -134,9 +134,9 @@ includes them.
 | SMB | `ad-kit check smb` | SMB signing, SMBv1, anonymous shares, DC users, readable and writable shares |
 | AS-REP Roasting | `ad-kit check asreproast` | AS-REP roastable accounts + privileged membership |
 | Kerberoasting | `ad-kit check kerberoast` | Kerberoastable accounts + privileged membership |
-| AD CS | `ad-kit check adcs` | Certificate template/CA misconfigurations (ESC) |
+| AD CS | `ad-kit check adcs` | Certificate template/Certification Authority (CA) misconfigurations (ESC) |
 | NoPAC | `ad-kit check nopac` | NoPAC vulnerability on Domain Controllers |
-| DNS | `ad-kit check dns` | ADIDNS record creation permissions |
+| DNS | `ad-kit check dns` | Active Directory-integrated DNS (ADIDNS) record creation permissions |
 | Pre-Windows 2000 | `ad-kit check pre2k` | Pre-2000 computer account passwords |
 | Script Path | `ad-kit check script-path` | User logon script path write access (`scriptPath` remains supported) |
 | Privileged Groups | `ad-kit check privileged` | Privileged group membership + DCSync rights |
@@ -145,7 +145,7 @@ includes them.
 | Password Not Required | `ad-kit check password-not-required` | PASSWD_NOTREQD accounts |
 | Password Never Expires | `ad-kit check password-never-expires` | Non-expiring password accounts |
 | Machine Account Quota | `ad-kit check maq` | Machine account creation quota |
-| Tombstone | `ad-kit check tombstone` | Deleted AD object access |
+| Tombstone | `ad-kit check tombstone` | Deleted Active Directory (AD) object access |
 | Local Administrator | `ad-kit check local-admin` | Local admin access on domain hosts |
 | LDAP Info Exposure | `ad-kit check ldap-info` | Sensitive LDAP attribute exposure |
 | Authentication Coercion | `ad-kit check coercion` | Coercion attack paths |

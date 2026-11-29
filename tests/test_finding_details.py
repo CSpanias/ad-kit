@@ -1026,19 +1026,16 @@ def _member_entry(name, *, kind="user", primary=None):
     return _ldap_entry(f"CN={name},DC=example,DC=test", attributes)
 
 
-def test_privileged_groups_batch_direct_and_primary_members(monkeypatch, tmp_path):
+def test_privileged_groups_resolve_nested_and_primary_members(monkeypatch, tmp_path):
     monkeypatch.setattr(privileged_helpers, "require_session", lambda: {
         "domain": "example.test", "excluded_users": ["excluded"],
     })
     monkeypatch.setattr(privileged_helpers, "PRIVILEGED_GROUPS", (
         "Domain Admins", "DNSAdmins", "Exchange Windows Permissions",
     ))
-    alice = b"CN=ALICE,DC=example,DC=test"
-    excluded = b"CN=excluded,DC=example,DC=test"
-    nested = b"CN=SQL Service,DC=example,DC=test"
     found = [
-        _group_entry("Domain Admins", 512, {"member": [alice, excluded, nested]}),
-        _group_entry("DNSAdmins", 1101, {"member": [alice]}),
+        _group_entry("Domain Admins", 512, {}),
+        _group_entry("DNSAdmins", 1101, {}),
     ]
 
     class Connection:
@@ -1054,10 +1051,14 @@ def test_privileged_groups_batch_direct_and_primary_members(monkeypatch, tmp_pat
             query = kwargs["searchFilter"]
             if "(objectClass=group)" in query:
                 return found
-            if "(memberOf=" in query:
-                return [_member_entry("ALICE"), _member_entry("excluded"),
-                        _member_entry("primary", primary=512)]
-            return [_member_entry("SQL Service", kind="group")]
+            if query.startswith("(memberOf:1.2.840.113556.1.4.1941:=CN=Domain Admins"):
+                # BOB only belongs via a group nested under Domain Admins; the
+                # matching-rule-in-chain filter resolves that in one pass.
+                return [_member_entry("ALICE"), _member_entry("BOB"), _member_entry("excluded")]
+            if query.startswith("(memberOf:1.2.840.113556.1.4.1941:=CN=DNSAdmins"):
+                return [_member_entry("ALICE")]
+            assert "(primaryGroupID=" in query
+            return [_member_entry("primary", primary=512)]
 
         def close(self):
             self.closed = True
@@ -1076,48 +1077,13 @@ def test_privileged_groups_batch_direct_and_primary_members(monkeypatch, tmp_pat
     monkeypatch.setattr(privileged_helpers, "get_evidence_dir", lambda: tmp_path)
     groups = privileged_helpers.get_privileged_group_members("dc", "user", "pw")
     assert groups == {
-        "Domain Admins": ["ALICE", "SQL Service", "primary"],
+        "Domain Admins": ["ALICE", "BOB", "primary"],
         "DNSAdmins": ["ALICE"], "Exchange Windows Permissions": [],
     }
-    assert connections[-1].closed and len(connections[-1].searches) == 3
+    assert connections[-1].closed
     assert privileged_helpers.get_account_privileged_groups(
-        "dc", "user", "pw", ["alice", "SQL Service", "ordinary"]
-    ) == {"alice": ["Domain Admins", "DNSAdmins"], "sql service": ["Domain Admins"]}
-
-
-def test_privileged_group_ranges_are_completed(monkeypatch, tmp_path):
-    monkeypatch.setattr(privileged_helpers, "require_session", lambda: {"domain": "example.test"})
-    monkeypatch.setattr(privileged_helpers, "PRIVILEGED_GROUPS", ("Domain Admins",))
-    first = b"CN=alice,DC=example,DC=test"
-    second = b"CN=bob,DC=example,DC=test"
-
-    class Connection:
-        def login(self, **kwargs):
-            pass
-
-        def search(self, **kwargs):
-            if kwargs["scope"] == 0:
-                assert kwargs["attributes"] == ["member;range=1-*"]
-                return [_ldap_entry("CN=Domain Admins,DC=example,DC=test", {
-                    "member;range=1-*": [second],
-                })]
-            if "(objectClass=group)" in kwargs["searchFilter"]:
-                return [_group_entry("Domain Admins", 512, {"member;range=0-0": [first]})]
-            return [_member_entry("alice"), _member_entry("bob")]
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(
-        privileged_helpers, "LDAPConnection", lambda *_args, **_kwargs: Connection()
-    )
-    monkeypatch.setattr(
-        privileged_helpers, "verify_ldap_identity", lambda *_args: "u:EXAMPLE\\user"
-    )
-    monkeypatch.setattr(privileged_helpers, "get_evidence_dir", lambda: tmp_path)
-    assert privileged_helpers.get_privileged_group_members("dc", "user", "pw") == {
-        "Domain Admins": ["alice", "bob"],
-    }
+        "dc", "user", "pw", ["alice", "bob", "ordinary"]
+    ) == {"alice": ["Domain Admins", "DNSAdmins"], "bob": ["Domain Admins"]}
 
 
 def test_privileged_group_search_failure_is_incomplete_and_redacted(monkeypatch, tmp_path):
@@ -1146,7 +1112,7 @@ def test_privileged_group_search_failure_is_incomplete_and_redacted(monkeypatch,
     assert connection.closed
 
 
-@pytest.mark.parametrize("failure", ["identity", "range", "unexpected", "duplicate"])
+@pytest.mark.parametrize("failure", ["identity", "badmember", "unexpected", "duplicate"])
 def test_privileged_groups_reject_unverifiable_results(monkeypatch, tmp_path, failure):
     monkeypatch.setattr(privileged_helpers, "require_session", lambda: {"domain": "example.test"})
     monkeypatch.setattr(privileged_helpers, "PRIVILEGED_GROUPS", ("Domain Admins",))
@@ -1158,14 +1124,17 @@ def test_privileged_groups_reject_unverifiable_results(monkeypatch, tmp_path, fa
             pass
 
         def search(self, **kwargs):
-            if failure == "unexpected":
-                return [object()]
-            if failure == "duplicate":
-                group = _group_entry("Domain Admins", 512, {})
-                return [group, group]
-            return [_group_entry("Domain Admins", 512, {
-                "member;range=1-2": [b"CN=alice,DC=example,DC=test"],
-            })]
+            query = kwargs["searchFilter"]
+            if "(objectClass=group)" in query:
+                if failure == "unexpected":
+                    return [object()]
+                if failure == "duplicate":
+                    group = _group_entry("Domain Admins", 512, {})
+                    return [group, group]
+                return [_group_entry("Domain Admins", 512, {})]
+            if failure == "badmember" and query.startswith("(memberOf:"):
+                return [_ldap_entry("CN=alice,DC=example,DC=test", {})]
+            return []
 
         def close(self):
             self.closed = True
@@ -1184,7 +1153,7 @@ def test_privileged_groups_reject_unverifiable_results(monkeypatch, tmp_path, fa
     assert connection.closed
 
 
-def test_privileged_groups_escape_filters_and_preserve_unresolved_dns(monkeypatch, tmp_path):
+def test_privileged_groups_escape_filters_and_fall_back_to_dn(monkeypatch, tmp_path):
     monkeypatch.setattr(privileged_helpers, "require_session", lambda: {"domain": "example.test"})
     group = "Admin (Tier*)"
     monkeypatch.setattr(privileged_helpers, "PRIVILEGED_GROUPS", (group, "Empty"))
@@ -1199,13 +1168,20 @@ def test_privileged_groups_escape_filters_and_preserve_unresolved_dns(monkeypatc
             if "(objectClass=group)" in query:
                 assert r"(cn=Admin \28Tier\2a\29)" in query
                 return [
-                    _group_entry(group, 512, {"member": [member_dn.encode()]}),
+                    _group_entry(group, 512, {}),
                     _group_entry("Empty", 513, {}),
                 ]
-            if "(memberOf=" in query:
-                assert r"(memberOf=CN=Admin \28Tier\2a\29,DC=example,DC=test)" in query
+            if query.startswith("(memberOf:"):
+                if "Admin" in query:
+                    assert (
+                        r"(memberOf:1.2.840.113556.1.4.1941:=CN=Admin \28Tier\2a\29,"
+                        r"DC=example,DC=test)" == query
+                    )
+                    # No cn/sAMAccountName (e.g. a foreign security principal); the
+                    # distinguished name is kept as the reported name.
+                    return [_ldap_entry(member_dn, {"objectClass": [b"foreignSecurityPrincipal"]})]
                 return []
-            assert r"(distinguishedName=CN=Unknown\5c\2aUser,DC=example,DC=test)" in query
+            assert "(primaryGroupID=" in query
             return []
 
         def close(self):

@@ -13,20 +13,20 @@ ad-kit check local-admin
 ## Commands run
 
 ad-kit uses the computer inventory created by `ad-kit enum`. If the inventory
-file is missing, it falls back to an authenticated LDAP search for computer
+file is missing, it falls back to an authenticated Lightweight Directory Access Protocol (LDAP) search for computer
 accounts with Impacket's
 [`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py).
 
 Computer accounts with confirmed missing A and AAAA records are skipped and
-counted in the console. Other DNS failures remain incomplete; they are not
+counted in the console. Other Domain Name System (DNS) failures remain incomplete; they are not
 treated as proof that records are missing. The account inventory is unchanged.
 
-Then, for each host, ad-kit authenticates over SMB with the Standard User using
+Then, for each host, ad-kit authenticates over Server Message Block (SMB) with the Standard User using
 Impacket's
 [`SMBConnection`](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py)
 and connects to the `ADMIN$` share. Successful access is treated as an
 indicator of local administrator rights; no files are created. Because share
-ACLs and remote-access restrictions can vary, neither access nor its absence is
+access control lists (ACLs) and remote-access restrictions can vary, neither access nor its absence is
 absolute proof.
 
 A denied `ADMIN$` connection means the account is not treated

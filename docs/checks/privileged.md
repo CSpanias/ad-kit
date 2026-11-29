@@ -15,11 +15,11 @@ ad-kit check privileged
 AD-KIT uses Impacket's
 [`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
 for authenticated searches to read enabled users,
-privileged groups, the domain SID, built-in account status, and DCSync trustee
-status. It batches SID lookups and records LDAP evidence without credentials.
+privileged groups, the domain security identifier (SID), built-in account status, and DCSync trustee
+status. It batches SID lookups and records Lightweight Directory Access Protocol (LDAP) evidence without credentials.
 It also runs Impacket's
 [`dacledit.py`](https://github.com/fortra/impacket/blob/master/examples/dacledit.py)
-DACL reader:
+discretionary access control list (DACL) reader:
 
 ```bash
 dacledit.py -action read -rights DCSync -ace-type allowed -target-sid <domain_sid> -dc-ip <dc_ip> <domain>/<username>:<password>
@@ -29,8 +29,10 @@ The LDAP query selects enabled normal user accounts and reads their
 [`adminCount`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-admincount)
 attributes.
 
-Privileged group searches cover direct and primary-group membership, not nested
-membership. Large groups use ranged member retrieval.
+Privileged group searches cover direct, nested, and primary-group membership.
+Nested membership is resolved server-side using the LDAP
+`LDAP_MATCHING_RULE_IN_CHAIN` matching rule, so membership through any number
+of intermediate groups is included.
 
 ## What it checks
 
@@ -49,7 +51,7 @@ ad-kit:
   both counts. User-type service accounts remain included unless excluded
   during enumeration; account type does not establish whether an account is
   used by a person.
-- Resolves the built-in Guest and Administrator accounts by domain SID and RID
+- Resolves the built-in Guest and Administrator accounts by domain SID and relative identifier (RID)
   before checking their state, including when they have been renamed. Failed
   lookups are reported as incomplete rather than treated as disabled.
   The Administrator finding notes when its name differs from the English
@@ -72,7 +74,7 @@ retained in the finding with their SIDs, even if they were previously selected.
 An unresolved SID does not necessarily indicate a deleted account.
 
 Trustees named `MSOL_*` are automatically excluded. Microsoft Entra Connect
-express setup creates an `MSOL_`-prefixed AD DS Connector account, and password
+express setup creates an `MSOL_`-prefixed Active Directory Domain Services (AD DS) Connector account, and password
 hash synchronisation requires both core replication rights. A name prefix
 alone does not verify an account's purpose; review the raw DACL evidence when
 that assumption is uncertain.

@@ -1,6 +1,6 @@
 # SMB Check
 
-Evaluates SMB signing, SMBv1, anonymous access, and Standard User read and
+Evaluates Server Message Block (SMB) signing, SMB version 1 (SMBv1), anonymous access, and Standard User read and
 write-related access to shares across discovered systems.
 
 ```bash
@@ -17,13 +17,13 @@ ad-kit uses Impacket's
 [`SMBConnection`](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py)
 to negotiate SMB and test an empty-credential session, and its
 [`SRVS`](https://github.com/fortra/impacket/blob/master/impacket/dcerpc/v5/srvs.py)
-RPC implementation to enumerate shares. On DCs, it also uses
+Remote Procedure Call (RPC) implementation to enumerate shares. On DCs, it also uses
 [`SAMR`](https://github.com/fortra/impacket/blob/master/impacket/dcerpc/v5/samr.py)
 RPC to enumerate account names. Share and user enumeration are independent and
 reuse the same empty-credential session, which may be anonymous, Guest-mapped,
 or of unverified identity.
 
-Names are resolved using the specified DC's DNS service. Computer accounts
+Names are resolved using the specified DC's Domain Name System (DNS) service. Computer accounts
 with confirmed missing A and AAAA records are skipped and counted in a console
 notice. DNS timeouts and other lookup errors are not treated as missing
 records. The account inventory remains unchanged.
@@ -137,14 +137,14 @@ derived from a session key established during authentication. Each side uses
 this hash to confirm that a message came from a peer holding the same key and
 was not modified in transit.
 
-Because NTLM provides no mutual authentication, an attacker positioned between
+Because NT LAN Manager (NTLM) provides no mutual authentication, an attacker positioned between
 a client and a server can forward the authentication exchange (relay). If the
 target does not require SMB signing, the relayed session can be used. If
 signing is required, the attacker cannot produce valid signatures without the
 session key, so the relayed session cannot be used.
 
-SMBv1 is the legacy version of the protocol and lacks the protections of SMBv2
-and SMBv3. It has been tied to several long-standing vulnerabilities and
+SMBv1 is the legacy version of the protocol and lacks the protections of SMB version 2 (SMBv2)
+and SMB version 3 (SMBv3). It has been tied to several long-standing vulnerabilities and
 should be disabled.
 
 ## Why it matters

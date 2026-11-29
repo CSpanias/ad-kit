@@ -1,6 +1,6 @@
 # Enumerate Command
 
-Bootstrap an Active Directory assessment.
+Bootstrap an Active Directory (AD) assessment.
 
 ```bash
 ad-kit enum
@@ -26,10 +26,10 @@ arguments directly rather than invoking a shell.
 
 ad-kit uses Impacket's
 [`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
-to read the selected DC's LDAP RootDSE, perform identity-verified authenticated
+to read the selected DC's Lightweight Directory Access Protocol (LDAP) RootDSE, perform identity-verified authenticated
 LDAP binds, and check privileged group membership.
 It queries LDAP for DC computer accounts and resolves their hostnames using
-the selected DC's DNS service. DNS or LDAP failures are reported rather than
+the selected DC's Domain Name System (DNS) service. DNS or LDAP failures are reported rather than
 silently excluding controllers.
 
 If standard user authentication fails, ad-kit offers to retry the password
@@ -70,7 +70,7 @@ secretsdump.py '<domain>/<admin-username>:<password>@<dc-ip>' -debug -user-statu
 
 ### Retrieval
 
-If SCP retrieval is selected and this run produced eligible files, ad-kit
+If Secure Copy Protocol (SCP) retrieval is selected and this run produced eligible files, ad-kit
 uses `ip -j address show` to list interface addresses. It then displays an
 `scp` command for the user to run locally; ad-kit does not execute it.
 
@@ -105,9 +105,9 @@ DCs if necessary. Each attempt is isolated; failed or incomplete dumps are
 not used for retrieval. Authentication failures stop further attempts to
 reduce account-lockout risk. The successful DC is shown in the console.
 Secretsdump runs with debug logging so that early failures, including its
-preliminary SMB/RPC check, can be reported without retrying the dump on the
+preliminary Server Message Block (SMB)/Remote Procedure Call (RPC) check, can be reported without retrying the dump on the
 same DC. Only failure diagnostics are displayed, with the supplied password
-and NTLM hashes redacted; raw debug output is not displayed.
+and NT LAN Manager (NTLM) hashes redacted; raw debug output is not displayed.
 
 User and computer exports are checked before being accepted. If collection
 fails, existing files are not treated as this session's results; dependent

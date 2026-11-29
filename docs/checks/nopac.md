@@ -37,11 +37,11 @@ NoPAC chains two issues:
   spoofing: an account can be renamed to match a
   DC (minus the trailing `$`).
 - [`CVE-2021-42287`](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42287)
-  is a KDC lookup flaw: requesting a service ticket for a nonexistent account
+  is a Key Distribution Centre (KDC) lookup flaw: requesting a service ticket for a nonexistent account
   causes the KDC to append `$` and resolve the matching machine account,
   mis-associating the ticket.
 
-The PAC carries the user's security information (SID, groups, rights). A
+The PAC carries the user's security information: the security identifier (SID), groups, and rights. A
 controller that returns a TGT without a PAC can be induced to issue tickets
 that bypass normal PAC validation, enabling the `S4U2Self` flow to impersonate
 a privileged user such as Administrator.

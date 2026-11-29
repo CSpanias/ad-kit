@@ -9,7 +9,7 @@ exploitation; the remediation introduction summarises relevant actions.
 Neither introduction is included in JSON or XML integration exports.
 
 Each finding has a collapsed **Screenshot evidence** view. Where available, it
-shows captured probe output, with sensitive LDAP attribute values redacted.
+shows captured probe output, with sensitive Lightweight Directory Access Protocol (LDAP) attribute values redacted.
 Writable logon scripts appear as separate steps within the finding's card. If
 screenshot-ready output is unavailable, the view says so rather than presenting
 report prose as probe output. These views contain assessment data and should be
@@ -21,12 +21,12 @@ files may contain sensitive data and must also be protected.
 | Category | Description |
 |----------|-------------|
 | LDAP | LDAP configuration issues (LDAP-001 to LDAP-003) |
-| SMB | SMB configuration issues (SMB-001 to SMB-004) |
-| ASREP | AS-REP roasting (ASREP-001 to ASREP-002) |
+| SMB | Server Message Block (SMB) configuration issues (SMB-001 to SMB-004) |
+| ASREP | Authentication Service Response (AS-REP) roasting (ASREP-001 to ASREP-002) |
 | KERB | Kerberoasting (KERB-001 to KERB-002) |
-| ADCS | AD CS misconfigurations (ADCS-ESC1, ADCS-ESC8, ADCS-ESC15) |
+| ADCS | Active Directory Certificate Services (AD CS) misconfigurations (ADCS-ESC1, ADCS-ESC8, ADCS-ESC15) |
 | NOPAC | NoPAC vulnerability (NOPAC-001) |
-| DNS | DNS record creation (DNS-001) |
+| DNS | Domain Name System (DNS) record creation (DNS-001) |
 | SCRIPT | Script path write access (SCRIPT-001) |
 | PRIV | Privileged groups/accounts (PRIV-001 to PRIV-005) |
 | DELEG | Delegation (DELEG-001 to DELEG-003) |
@@ -36,7 +36,7 @@ files may contain sensitive data and must also be protected.
 | LA | Local administrator access (LA-001 to LA-002) |
 | MAQ | Machine Account Quota (MAQ-001) |
 | PRE2K | Pre-Windows 2000 computer accounts (PRE2K-001) |
-| TOMB | Deleted AD object access (TOMB-001) |
+| TOMB | Deleted Active Directory (AD) object access (TOMB-001) |
 
 ## Finding Structure
 

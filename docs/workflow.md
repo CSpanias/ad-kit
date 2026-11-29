@@ -59,7 +59,7 @@ SureFormat XML is written instead of JSON.
 
 ## Stage 4: Retrieve Artefacts
 
-`ad-kit enum` can generate an SCP command for artefacts collected in the
+`ad-kit enum` can generate a Secure Copy Protocol (SCP) command for artefacts collected in the
 current run. Select an interface address reachable from your local machine;
 see [Artefacts](artefacts.md#retrieval) for details.
 

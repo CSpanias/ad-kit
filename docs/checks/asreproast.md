@@ -1,7 +1,7 @@
 # AS-REP Roasting Check
 
 Identifies user accounts configured without Kerberos pre-authentication. Such
-accounts are susceptible to AS-REP roasting, which allows an unauthenticated
+accounts are susceptible to Authentication Service Response (AS-REP) roasting, which allows an unauthenticated
 attacker to request encrypted material that can be cracked offline to recover
 the account password.
 
@@ -36,9 +36,9 @@ User password is available, checks whether any affected account belongs to a
 monitored privileged group. The monitored groups are queried together.
 
 The results table lists each affected account once and adds a Privileged Group
-column when direct or primary-group membership is identified. If membership
-cannot be assessed, it is shown as unknown and recorded as incomplete. Nested
-membership is not established by these queries.
+column when direct, nested, or primary-group membership is identified. If
+membership cannot be assessed, it is shown as unknown and recorded as
+incomplete.
 
 ## How it works
 
@@ -74,8 +74,8 @@ There is also a network-level variant that captures AS-REP material for
 accounts that authenticate normally, without any directory modification.
 
 When a user signs in to a domain-joined workstation, the client sends an AS-REQ
-and the DC responds with an AS-REP. On a local network, the Address Resolution
-Protocol (ARP) maps IP addresses to MAC addresses and provides no
+and the Domain Controller (DC) responds with an AS-REP. On a local network, the Address Resolution
+Protocol (ARP) maps IP addresses to Media Access Control (MAC) addresses and provides no
 authentication. An attacker on the same VLAN can send forged ARP responses to
 impersonate the client or the DC, placing themselves between the two and
 intercepting Kerberos traffic (TCP/88).

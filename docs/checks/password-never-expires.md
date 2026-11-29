@@ -16,12 +16,12 @@ AD-KIT uses Impacket's
 [`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
 to authenticate and search the domain naming context for the
 [`DONT_EXPIRE_PASSWD`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)
-flag. It records the LDAP filter and returned account
+flag. It records the Lightweight Directory Access Protocol (LDAP) filter and returned account
 names as evidence without recording the password. If the authenticated identity
 or search cannot be confirmed, the check is reported as incomplete.
 
-When affected accounts are found, AD-KIT uses Impacket to check their direct
-and primary-group membership in monitored privileged groups.
+When affected accounts are found, AD-KIT uses Impacket to check their direct,
+nested, and primary-group membership in monitored privileged groups.
 
 ## What it checks
 
@@ -34,9 +34,9 @@ Failed or incomplete searches are reported as incomplete rather than as an
 empty result.
 
 When accounts are found, ad-kit queries the monitored privileged groups together
-and shows direct and primary-group memberships in an additional column and the finding evidence.
-Nested membership is not established by these queries. Failed membership
-lookups are reported as incomplete without discarding the account finding.
+and shows direct, nested, and primary-group memberships in an additional
+column and the finding evidence. Failed membership lookups are reported as
+incomplete without discarding the account finding.
 
 ## How it works
 

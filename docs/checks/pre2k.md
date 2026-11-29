@@ -14,9 +14,9 @@ ad-kit check pre2k
 
 ad-kit uses Impacket's
 [`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
-to query candidate accounts and validate tickets against LDAP, and
+to query candidate accounts and validate tickets against Lightweight Directory Access Protocol (LDAP), and
 [`getKerberosTGT`](https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py)
-to request TGTs. It does not invoke NetExec for this check.
+to request Ticket Granting Tickets (TGTs). It does not invoke NetExec for this check.
 
 ## What it checks
 

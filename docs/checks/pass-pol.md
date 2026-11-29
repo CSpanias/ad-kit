@@ -63,7 +63,7 @@ Check `ad-kit/evidence/password-policy.txt` for the raw output.
 
 An account lockout threshold of zero disables lockout; the duration and
 observation window are then not applicable.
-AD-KIT reports **Until manually unlocked** for the documented LDAP
+AD-KIT reports **Until manually unlocked** for the documented Lightweight Directory Access Protocol (LDAP)
 manual-unlock value. An invalid or ambiguous duration is **Unknown** and the
 check is incomplete. Maximum password age is not assessed or displayed; its
 LDAP value remains in the evidence file.

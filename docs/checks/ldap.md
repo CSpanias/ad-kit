@@ -18,8 +18,8 @@ For each DC, AD-KIT uses Impacket's
 [`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
 directly:
 
-- It attempts an unsigned NTLM/SASL LDAP bind with an empty username and password.
-- It tests LDAPS channel binding with a randomly generated test identity and
+- It attempts an unsigned NT LAN Manager (NTLM)/Simple Authentication and Security Layer (SASL) LDAP bind with an empty username and password.
+- It tests LDAP over TLS (LDAPS) channel binding with a randomly generated test identity and
   password. It compares responses to missing and invalid channel binding tokens;
   these probes may generate failed-logon events.
 - It performs a paged LDAP user search after an empty-credential NTLM/SASL bind.
@@ -28,7 +28,7 @@ Anonymous enumeration is marked as `permitted` only when the search returns
 user entries. A successful zero-result search or an explicit search rejection
 requiring a successful bind is reported as `disabled`, without a coverage gap.
 An inconclusive bind or search is reported as `unknown` and recorded as
-`incomplete`. TLS failures and unrecognized channel-binding responses are also
+`incomplete`. Transport Layer Security (TLS) failures and unrecognized channel-binding responses are also
 reported as `unknown`. Channel-binding results are inferred from server
 responses; unusual server behavior can make a result inconclusive.
 

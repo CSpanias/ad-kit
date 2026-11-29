@@ -34,7 +34,7 @@ affected hosts, in addition to the domain item.
 
 ## Retrieval
 
-`ad-kit enum` can generate an SCP command for the ZIP and NTDS files collected
+`ad-kit enum` can generate a Secure Copy Protocol (SCP) command for the ZIP and NTDS files collected
 in the current run. Select an interface address reachable from your local
 machine; the command uses the current OS username and the absolute artefact
 directory. Adjust the username if your SSH login differs.

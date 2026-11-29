@@ -11,8 +11,6 @@ other privilege-related security assessments.
 """
 
 
-import re
-
 from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
 from impacket.ldap.ldapasn1 import SearchResultEntry, SimplePagedResultsControl
 from impacket.ldap.ldaptypes import LDAP_SID
@@ -44,7 +42,9 @@ PRIVILEGED_GROUPS = (
 )
 
 _EVIDENCE_NAME = "privileged-groups"
-_MEMBER_RANGE = re.compile(r"member;range=(\d+)-(\d+|\*)", re.IGNORECASE)
+# OID for the LDAP_MATCHING_RULE_IN_CHAIN rule; applied to memberOf so AD walks
+# the full nested-group chain server-side instead of returning only direct members.
+_NESTED_MATCH_RULE = "1.2.840.113556.1.4.1941"
 
 
 def _single_text(attributes: dict[str, list[bytes]], name: str, *, required: bool = True) -> str:
@@ -109,7 +109,8 @@ def get_privileged_group_members(
     evidence = [
         f"Target: {dc_ip}",
         "Bind: authenticated NTLM/SASL; password not recorded",
-        "Membership: direct group members and primary-group members; no nested expansion",
+        "Membership: direct, nested (LDAP_MATCHING_RULE_IN_CHAIN), "
+        "and primary-group members",
     ]
     connection = None
     try:
@@ -147,11 +148,10 @@ def get_privileged_group_members(
         group_filter = "(&(objectClass=group)(|" + "".join(
             f"(cn={escape_ldap_filter(group)})" for group in PRIVILEGED_GROUPS
         ) + "))"
-        found = search(group_filter, ["cn", "objectSid", "member"])
+        found = search(group_filter, ["cn", "objectSid"])
         expected_names = {group.casefold(): group for group in PRIVILEGED_GROUPS}
         group_dns: dict[str, str] = {}
         group_rids: dict[int, list[str]] = {}
-        direct: dict[str, tuple[str, set[str]]] = {}
 
         for row in found:
             attributes = ldap_attributes(row)
@@ -163,87 +163,30 @@ def get_privileged_group_members(
             group_dns[group] = dn
             group_rids.setdefault(_group_rid(attributes), []).append(group)
 
-            next_start = 0
-            while True:
-                member_keys = [
-                    key for key in attributes if key == "member" or key.startswith("member;range=")
-                ]
-                if not member_keys:
-                    if next_start:
-                        raise ValueError("LDAP omitted a requested group member range.")
-                    break
-                if len(member_keys) != 1:
-                    raise ValueError("LDAP returned inconsistent group member ranges.")
-                key = member_keys[0]
-                values = attributes[key]
-                end: int | None = None
-                if key != "member":
-                    match = _MEMBER_RANGE.fullmatch(key)
-                    if not match or int(match.group(1)) != next_start:
-                        raise ValueError("LDAP returned an invalid group member range.")
-                    if match.group(2) != "*":
-                        end = int(match.group(2))
-                        if end < next_start or len(values) != end - next_start + 1:
-                            raise ValueError("LDAP returned an incomplete group member range.")
-                elif next_start:
-                    raise ValueError("LDAP returned an unexpected group member range.")
-                for value in values:
-                    member_dn = value.decode("utf-8")
-                    if not member_dn:
-                        raise ValueError("LDAP returned an empty group member DN.")
-                    direct.setdefault(member_dn.casefold(), (member_dn, set()))[1].add(group)
-                if end is None:
-                    break
-                next_start = end + 1
-                ranges = search(
-                    "(objectClass=*)", [f"member;range={next_start}-*"], base=dn, scope=0
-                )
-                if len(ranges) != 1 or str(ranges[0]["objectName"]).casefold() != dn.casefold():
-                    raise ValueError("LDAP did not return the requested group member range.")
-                attributes = ldap_attributes(ranges[0])
+        # One pass per group: LDAP_MATCHING_RULE_IN_CHAIN makes the directory
+        # server walk the member/memberOf chain itself, so the result already
+        # covers direct members and members nested through any number of groups.
+        for group, dn in group_dns.items():
+            nested_filter = f"(memberOf:{_NESTED_MATCH_RULE}:={escape_ldap_filter(dn)})"
+            members = search(nested_filter, ["sAMAccountName", "cn", "objectClass"])
+            for row in members:
+                _, name, _ = _entry_name(row)
+                if name.casefold() not in excluded_users:
+                    groups[group].append(name)
 
-        resolved: set[str] = set()
-        if group_dns:
-            member_filter = "(|" + "".join(
-                f"(memberOf={escape_ldap_filter(dn)})" for dn in group_dns.values()
-            ) + "".join(f"(primaryGroupID={rid})" for rid in group_rids) + ")"
+        if group_rids:
+            primary_filter = "(|" + "".join(
+                f"(primaryGroupID={rid})" for rid in group_rids
+            ) + ")"
             members = search(
-                member_filter, ["sAMAccountName", "cn", "objectClass", "primaryGroupID"]
+                primary_filter, ["sAMAccountName", "cn", "objectClass", "primaryGroupID"]
             )
             for row in members:
-                dn, name, primary = _entry_name(row)
-                key = dn.casefold()
-                if key in resolved:
-                    raise ValueError("LDAP returned a duplicate group member.")
-                memberships = set(direct[key][1]) if key in direct else set()
-                if primary is not None:
-                    memberships.update(group_rids.get(primary, []))
-                if not memberships:
-                    raise ValueError("LDAP returned a member without a confirmed group.")
-                resolved.add(key)
+                _, name, primary = _entry_name(row)
+                if primary is None:
+                    raise ValueError("LDAP returned a primary-group member without a RID.")
                 if name.casefold() not in excluded_users:
-                    for group in memberships:
-                        groups[group].append(name)
-
-        missing = [item for key, item in direct.items() if key not in resolved]
-        for start in range(0, len(missing), 50):
-            batch = missing[start:start + 50]
-            batch_dns = {dn.casefold() for dn, _ in batch}
-            member_filter = "(|" + "".join(
-                f"(distinguishedName={escape_ldap_filter(dn)})" for dn, _ in batch
-            ) + ")"
-            rows = search(member_filter, ["sAMAccountName", "cn", "objectClass"])
-            found_dns = {}
-            for row in rows:
-                dn, name, _ = _entry_name(row)
-                key = dn.casefold()
-                if key not in batch_dns or key in found_dns:
-                    raise ValueError("LDAP returned an unexpected or duplicate group member.")
-                found_dns[key] = name
-            for dn, memberships in batch:
-                name = found_dns.get(dn.casefold(), dn)
-                if name.casefold() not in excluded_users:
-                    for group in memberships:
+                    for group in group_rids.get(primary, []):
                         groups[group].append(name)
 
         for group in groups:
@@ -298,7 +241,7 @@ def get_privileged_users(
 def get_account_privileged_groups(
     dc_ip: str, username: str, password: str, accounts: list[str]
 ) -> dict[str, list[str]]:
-    """Return direct and primary-group memberships keyed by case-folded account name."""
+    """Return direct, nested, and primary-group memberships keyed by case-folded account name."""
     wanted = {account.casefold() for account in accounts}
     memberships: dict[str, list[str]] = {}
     for group, members in get_privileged_group_members(dc_ip, username, password).items():

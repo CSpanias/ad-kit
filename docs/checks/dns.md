@@ -1,7 +1,7 @@
 # DNS Check
 
 Checks whether authenticated users can create records within Active
-Directory-integrated DNS (ADIDNS) zones.
+Directory (AD)-integrated Domain Name System (DNS) zones (ADIDNS).
 
 ```bash
 ad-kit check dns
@@ -29,7 +29,7 @@ ad-kit verifies whether a standard domain user can modify DNS data by adding a
 temporary
 [`dnsRecord`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-dnsrecord)
 entry, checking the exact node and A value using an
-authenticated LDAP base search with Impacket's
+authenticated Lightweight Directory Access Protocol (LDAP) base search with Impacket's
 [`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
 in the default domain DNS partition, and
 attempting to remove it. This confirms the directory record, not DNS
@@ -59,7 +59,7 @@ impersonate a service, or support further attacks.
 
 DNS names are widely trusted by domain systems, so the ability to create or
 modify records can be leveraged for traffic redirection, spoofed services such
-as WPAD, or availability disruption.
+as Web Proxy Auto-Discovery (WPAD), or availability disruption.
 
 ## Findings
 

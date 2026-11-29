@@ -40,8 +40,8 @@ user obtain a certificate for another identity.
 
 - **ESC1** - a template allows an enrollee to supply the subject and low
   privileged users can enrol for authentication-capable certificates.
-- **ESC8** - HTTP-based certificate enrolment is reachable and vulnerable to
-  NTLM relay.
+- **ESC8** - Hypertext Transfer Protocol (HTTP)-based certificate enrolment is reachable and vulnerable to
+  NT LAN Manager (NTLM) relay.
 - **ESC15** - a legacy Version 1 template permits enrollee-supplied subject
   information and does not validate Application Policies
   ([`CVE-2024-49019`](https://msrc.microsoft.com/update-guide/en-US/advisory/CVE-2024-49019)).

@@ -15,7 +15,7 @@ The toolkit is intended to provide a repeatable methodology for conducting AD se
 - Standard User and Domain Admin credential validation
 - BloodHound data collection via [rusthound-ce](https://github.com/g0h4n/RustHound-CE)
 - NTDS extraction via Impacket [secretsdump](https://github.com/fortra/impacket/blob/master/examples/secretsdump.py)
-- SCP command generation for artefact retrieval
+- Secure Copy Protocol (SCP) command generation for artefact retrieval
 - Automated Active Directory security assessment checks
 - Offline HTML and JSON findings reports with supporting evidence
 
