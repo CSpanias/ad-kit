@@ -23,9 +23,15 @@ ad-kit check smb --workers 8
 Selected modules are separated by spaces and executed in the order provided,
 with one combined report. The former `check run` syntax and comma-separated
 check selection are no longer supported; use `ad-kit check ldap smb` instead.
-Checks requiring a Standard User account will prompt for credentials once and
-reuse them across subsequent checks. Some checks (e.g., MAQ) may prompt for DA
-credentials.
+Before checks start, ad-kit shows a Credentials panel listing which checks need
+no credentials, the Standard User password, or Domain Administrator
+credentials (with the reason, for example password-policy FGPP assessment or
+MAQ/DNS cleanup). It then asks once for each and reuses them for the whole run,
+so checks never prompt again. Declining the Standard User password skips the
+checks that need it; declining Domain Administrator credentials skips only the
+optional DA steps (MAQ and DNS cleanup then needs manual follow-up).
+`ldap` needs no credentials; the unauthenticated parts of `smb` (signing,
+SMBv1) and `asreproast` (roasting) also run without them.
 
 `--exclude` accepts the exact check names listed below, separated by spaces.
 Specify it once, after selected checks and all other options. Without selected
@@ -43,9 +49,9 @@ to run; review the incomplete checks in the HTML report.
 Before checks start, an advisory preflight warns about known missing local tools,
 session data and required inventory files. It does not test connectivity, tool
 versions or credentials, and does not stop the remaining checks.
-The impact summary lists selected checks and asks for confirmation when they may
-create temporary objects, request roastable Kerberos material, or actively probe
-NoPAC or authentication coercion. MAQ and DNS attempt cleanup, but manual
+The impact notice lists only the selected checks that may probe targets, request
+roastable Kerberos material or create temporary objects, and asks for
+confirmation (default yes). MAQ and DNS attempt cleanup, but manual
 removal may be needed if cleanup fails. Declining cancels the run.
 
 If Pre2k, NoPAC, AS-REP roasting or Kerberoasting reports Kerberos clock skew,
@@ -54,17 +60,20 @@ response and retry the command once. This affects other processes, needs
 permission to set the clock and requires UDP port 123 to the DC. Declining,
 an unavailable time source or continued skew leaves the check incomplete.
 
-Checks show progress through known targets, groups, script paths or queries where
-available. Counts represent items processed, including incomplete checks.
-External commands without measurable progress display an activity indicator
-instead; they may continue running between progress updates.
+Checks no longer print their verbose output to the terminal. A live progress
+bar shows the current check and an `n/total` counter, and each completed check
+prints one result line: `●` (red) with the finding count and IDs, `✔` (green)
+for clean, or `!` (yellow) for skipped or incomplete with the reason. A summary
+line follows. Full details are in the HTML report. Counts represent checks
+processed, including incomplete ones.
 
 LDAP configuration, SMB configuration, and SMB share access use up to four
 workers by default. `--workers` accepts one through 16; select a lower value
 for sensitive environments. Dependent operations on each target remain
-ordered, and check modules themselves still run sequentially.
+ordered, and check modules themselves still run sequentially. The two
+coercion NetExec modules also run concurrently within the limit.
 
-MAQ and DNS display current-run command evidence after their tables. LDAP and
+MAQ and DNS display current-run command evidence in the HTML report. LDAP and
 SMB each display one anonymous enumeration sample with up to ten result rows;
 the checks still cover every target. Known passwords are redacted; review
 other potentially sensitive output before sharing screenshots.

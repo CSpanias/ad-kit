@@ -27,10 +27,11 @@ Impacket's
 and connects to the `ADMIN$` share. Successful access is treated as an
 indicator of local administrator rights; no files are created. Because share
 ACLs and remote-access restrictions can vary, neither access nor its absence is
-absolute proof. A denied `ADMIN$` connection, a login failure, a Guest-mapped
-session, or a failed `ADMIN$` connection is recorded as incomplete rather than
-asserted as a definitive result. Host checks run in parallel, bounded by
-ad-kit's `--workers` setting.
+absolute proof. A denied `ADMIN$` connection means the account is not treated
+as a local administrator on that host and is not recorded as a coverage gap. A
+login failure, a Guest-mapped session, or another failed connection is
+recorded as incomplete rather than asserted as a definitive result. Host checks
+run in parallel, bounded by ad-kit's `--workers` setting.
 The results table lists affected hosts and Domain Controllers.
 
 ## What it checks

@@ -2,8 +2,13 @@
 Authentication coercion assessment checks.
 """
 
-from ad_kit.core.checks import load_dc_hostnames, run_check
-from ad_kit.core.util import get_artefacts_dir, track_items
+from ad_kit.core.checks import (
+    append_captured_evidence,
+    capture_check_evidence,
+    load_dc_hostnames,
+    run_check,
+)
+from ad_kit.core.util import get_artefacts_dir, parallel_items
 
 
 def extract_hostname(
@@ -61,16 +66,22 @@ def coercion_check(
     modules = (
         ("coercion-spooler", "spooler"),
         ("coercion-plus", "coerce_plus"),
-        ("coercion-webdav", "webdav"),
     )
-    spooler_output, coercion_output, webdav_output = [
-        run_check(
-            name,
-            ["nxc", "smb", targets, "-u", username, "-p", password, "-M", module],
-            nxc_progress=True,
-        )
-        for name, module in track_items(modules, "Coercion modules")
-    ]
+
+    def run_module(item: tuple[str, str]) -> tuple[str, list]:
+        name, module = item
+        with capture_check_evidence() as records:
+            output = run_check(
+                name,
+                ["nxc", "smb", targets, "-u", username, "-p", password, "-M", module],
+                nxc_progress=True,
+            )
+        return output, records
+
+    outputs = parallel_items(modules, "Coercion modules", run_module)
+    for _, records in outputs:
+        append_captured_evidence(records)
+    spooler_output, coercion_output = (output for output, _ in outputs)
 
     spooler_dcs: set[str] = set()
 
@@ -93,22 +104,6 @@ def coercion_check(
         if hostname in dc_hostnames:
 
             spooler_dcs.add(hostname)
-
-    #---------------------------------------------------------------------------
-    # WEBDAV
-    #---------------------------------------------------------------------------
-
-    for line in webdav_output.splitlines():
-
-        if "WebClient Service enabled" not in line:
-            continue
-
-        hostname = extract_hostname(line)
-
-        if hostname is None:
-            continue
-
-        coercion_dcs.setdefault(hostname, set()).add("WebDAV")
 
     #---------------------------------------------------------------------------
     # COERCION

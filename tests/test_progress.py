@@ -257,8 +257,8 @@ def test_local_admin_filters_targets_and_records_dns_errors(monkeypatch, tmp_pat
     [
         (
             coercion,
-            ["coercion-spooler", "coercion-plus", "coercion-webdav"],
-            ["spooler", "coerce_plus", "webdav"],
+            ["coercion-spooler", "coercion-plus"],
+            ["spooler", "coerce_plus"],
         ),
     ],
 )
@@ -274,8 +274,8 @@ def test_query_batches_track_each_command(monkeypatch, tmp_path, module, names, 
     monkeypatch.setattr(coercion, "get_artefacts_dir", lambda: tmp_path)
     coercion.coercion_check("user", "password")
 
-    assert [name for name, _, _ in calls] == names
-    assert [command[-1] for _, command, _ in calls] == modules
+    assert sorted(name for name, _, _ in calls) == sorted(names)
+    assert sorted(command[-1] for _, command, _ in calls) == sorted(modules)
     assert all(
         kwargs == {"nxc_progress": True}
         for _, _, kwargs in calls

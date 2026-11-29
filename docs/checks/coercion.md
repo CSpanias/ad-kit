@@ -13,25 +13,24 @@ ad-kit check coercion
 
 ## Commands run
 
-ad-kit runs several NetExec modules against the Domain Controller host list
-(`dc-hostnames.txt`):
+ad-kit runs two NetExec modules against the Domain Controller host list
+(`dc-hostnames.txt`), concurrently when `--workers` allows (at least two):
 
 ```bash
 nxc smb <targets> -u <username> -p <password> -M spooler
 nxc smb <targets> -u <username> -p <password> -M coerce_plus
-nxc smb <targets> -u <username> -p <password> -M webdav
 ```
 
 For interactive multi-host scans, ad-kit displays NetExec's progress when
 available; otherwise, it keeps the activity spinner. NetExec controls its own
-thread count; ad-kit's `--workers` does not limit these bulk scans.
+thread count per scan; ad-kit's `--workers` only limits how many of the two
+modules run at once.
 
 ## What it checks
 
-ad-kit reports whether the Print Spooler service is enabled (`spooler`), which
-coercion techniques are exposed (`coerce_plus`, such as PrinterBug, PetitPotam,
-DFSCoerce, and MSEven), and whether the WebClient service is enabled
-(`webdav` - WebDAV coercion).
+ad-kit reports whether the Print Spooler service is enabled (`spooler`) and
+which coercion techniques are exposed (`coerce_plus`, such as PrinterBug,
+PetitPotam, DFSCoerce, and MSEven).
 The table lists affected Domain Controllers and the detected coercion methods
 for each host. Print Spooler status is assessed separately and included in the
 finding when enabled; it is not by itself proof of a coercion method. When a
@@ -45,8 +44,7 @@ hostname.
 Authentication coercion abuses legitimate Windows services and RPC interfaces
 to make a Domain Controller authenticate back to a host controlled by the
 attacker. Common techniques include PrinterBug (via the Print Spooler
-service), PetitPotam (via MS-EFSR), DFSCoerce (via MS-DFSNM), MSEven, and
-WebDAV.
+service), PetitPotam (via MS-EFSR), DFSCoerce (via MS-DFSNM), and MSEven.
 
 Coercion by itself does not compromise the controller. Its value is the
 outbound NTLM authentication it produces, which can then be relayed to a

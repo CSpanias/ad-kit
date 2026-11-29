@@ -7,9 +7,15 @@
 - Migrated NoPAC and Local Administrator checks to direct Impacket calls
   (`getKerberosTGT` and `SMBConnection`); they no longer require NetExec.
   Authentication coercion still requires NetExec.
-- Report Local Administrator results as an `ADMIN$`-based indicator, recording
-  denied or failed probes as incomplete and no longer exporting DC
-  administrator access to SureFormat.
+- Report Local Administrator results as an `ADMIN$`-based indicator; a denied
+  `ADMIN$` connection is a clean negative, while failed probes are recorded as
+  incomplete, and DC administrator access is no longer exported to SureFormat.
+- Reworked the `check` terminal output: a Credentials panel and one-time
+  credential prompts, a live progress bar with an `n/total` counter, one result
+  line per check with finding IDs, and a condensed impact notice. Verbose check
+  output is now in the HTML report only.
+- Removed the WebDAV (`webdav`) coercion probe and run the remaining coercion
+  NetExec modules concurrently.
 - Halt NoPAC Kerberos requests once the KDC rejects the supplied credentials,
   avoiding repeated failed-authentication attempts and account-lockout risk.
 
