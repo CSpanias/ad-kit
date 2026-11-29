@@ -167,8 +167,8 @@ _DA_CHECKS = {
 
 
 _STD_OPTIONAL = {
-    "smb": "share access only",
-    "asreproast": "privileged group lookup only",
+    "smb": ("signing, SMBv1", "share access"),
+    "asreproast": ("roasting", "privileged group lookup"),
 }
 
 
@@ -177,13 +177,17 @@ def _credentials_panel(modules: list[str], std_checks: list[str], da_checks: lis
     table.add_column(style="cyan", no_wrap=True)
     table.add_column(style="bold", no_wrap=True)
     table.add_column(style="dim")
-    if "ldap" in modules:
-        table.add_row("No credentials", "ldap", "")
+    open_rows = [("ldap", "")] if "ldap" in modules else []
+    open_rows += [(m, _STD_OPTIONAL[m][0]) for m in modules if m in _STD_OPTIONAL]
+    for i, (m, note) in enumerate(open_rows):
+        table.add_row("No credentials" if i == 0 else "", m, note)
     required = [m for m in std_checks if m not in _STD_OPTIONAL]
+    std_rows = []
     if required:
-        table.add_row("Standard User", f"{len(required)} checks", ", ".join(required))
-    for i, m in enumerate(m for m in std_checks if m in _STD_OPTIONAL):
-        table.add_row("Standard User" if not required and i == 0 else "", m, _STD_OPTIONAL[m])
+        std_rows.append((f"{len(required)} checks", ", ".join(required)))
+    std_rows += [(m, _STD_OPTIONAL[m][1]) for m in std_checks if m in _STD_OPTIONAL]
+    for i, (name, note) in enumerate(std_rows):
+        table.add_row("Standard User" if i == 0 else "", name, note)
     for i, m in enumerate(da_checks):
         table.add_row("Domain Admin" if i == 0 else "", m, _DA_CHECKS[m])
     return Panel(table, title="Credentials", title_align="left", border_style="cyan", expand=False)
