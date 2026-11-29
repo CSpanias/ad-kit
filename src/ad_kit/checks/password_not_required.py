@@ -46,7 +46,7 @@ def password_not_required_check(
         finding = load_finding("password_policy", "PASS-002")
         format_counted_commentary(finding, len(enabled_accounts), "account", "accounts")
         finding.evidence_table = EvidenceTable(
-            "The following enabled accounts had the PASSWD_NOTREQD flag set:",
+            "The following enabled accounts had the `PASSWD_NOTREQD` flag set:",
             ("Enabled Account",),
             [(account,) for account in enabled_accounts],
         )

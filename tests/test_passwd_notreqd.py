@@ -164,10 +164,10 @@ def test_password_account_table_matches_stdout_account_details(monkeypatch, chec
 
     table = findings[0].evidence_table
     assert table is not None
-    assert table.columns == ("Enabled Account", "Status", "Privileged Group")
+    assert table.columns == ("Enabled Account", "Privileged Group")
     assert table.rows == [
-        ("alice", status, "Domain Admins"),
-        ("bob", status, "-"),
+        ("alice", "Domain Admins"),
+        ("bob", "-"),
     ]
 
 

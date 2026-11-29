@@ -320,14 +320,14 @@ def dcsync_findings(trustees: list[DCSyncTrustee]) -> list[Finding]:
                 finding.remediation.strip() + "\n\n" + definition["generic_all_remediation"].strip()
             )
             finding.evidence_introduction = (
-                f"The following {trustee_form} found to have GenericAll on the domain "
+                f"The following {trustee_form} found to have `GenericAll` on the domain "
                 "naming context or the complete core DCSync right set "
-                "(DS-Replication-Get-Changes, DS-Replication-Get-Changes-All):"
+                "(`DS-Replication-Get-Changes`, `DS-Replication-Get-Changes-All`):"
             )
         else:
             finding.evidence_introduction = (
                 f"The following {trustee_form} found to have the complete core DCSync right set "
-                "(DS-Replication-Get-Changes, DS-Replication-Get-Changes-All):"
+                "(`DS-Replication-Get-Changes`, `DS-Replication-Get-Changes-All`):"
             )
 
         for trustee in complete_trustees:

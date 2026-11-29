@@ -76,9 +76,9 @@ def test_dcsync_detects_domain_generic_all_and_ignores_scoped_or_inapplicable_ac
     assert trustees[1]["rights"] == ["GenericAll", "DS-Replication-Get-Changes"]
 
     finding = dcsync.dcsync_findings(trustees)[0]
-    assert "GenericAll grants full control over the domain object" in finding.commentary
-    assert "Review GenericAll permissions" in finding.remediation
-    assert "GenericAll on the domain naming context" in finding.evidence_introduction
+    assert "`GenericAll` grants full control over the domain object" in finding.commentary
+    assert "Review `GenericAll` permissions" in finding.remediation
+    assert "`GenericAll` on the domain naming context" in finding.evidence_introduction
     assert finding.evidence == [
         f"`generic` ({second}) - GenericAll",
         f"`mapped` ({first}) - GenericAll",
@@ -359,7 +359,7 @@ def test_dcsync_finding_only_reports_complete_rights(count, phrase):
     evidence = format_finding_sections(finding)["Evidence"]
     noun = "principal was" if count == 1 else "principals were"
     assert f"The following {noun} found to have the complete core DCSync right set" in evidence
-    assert "DS-Replication-Get-Changes, DS-Replication-Get-Changes-All" in evidence
+    assert "`DS-Replication-Get-Changes`, `DS-Replication-Get-Changes-All`" in evidence
     assert f"1. `user-0` ({DOMAIN_SID}-0)" in evidence
     if count == 2:
         assert f"2. `user-1` ({DOMAIN_SID}-1)" in evidence

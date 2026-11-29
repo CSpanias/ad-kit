@@ -144,12 +144,8 @@ def run_local_admin_checks(
         )
         finding.evidence_table = EvidenceTable(
             "The following table summarises indicated administrative access to DCs:",
-            ("Setting", "Value", "Object"),
-            [(
-                "Domain Controllers",
-                str(controller_count),
-                ", ".join(local_admin_results["domain_controllers"]),
-            )],
+            ("Domain Controller",),
+            [(controller,) for controller in local_admin_results["domain_controllers"]],
         )
         finding.evidence_in_commentary = True
 
@@ -578,20 +574,16 @@ def _password_account_groups(
         record_incomplete(f"{check} privileged membership", "", str(exc))
         groups = None
 
-    account_status = {
-        "Password not required": "PASSWD_NOTREQD set",
-        "Password never expires": "Password never expires",
-    }[check]
     for finding in findings:
         if finding.evidence_table is None:
             raise RuntimeError(f"Missing account evidence table for {finding.id}")
         show_groups = groups is None or bool(groups)
-        columns = ("Enabled Account", "Status")
+        columns = ("Enabled Account",)
         if show_groups:
             columns += ("Privileged Group",)
         rows = []
         for account in accounts:
-            row = (account, account_status)
+            row = (account,)
             if show_groups:
                 membership = (
                     "Unknown" if groups is None

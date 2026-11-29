@@ -1488,11 +1488,12 @@ def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
     assert findings[0].evidence_table.rows == [("WS01",)]
     assert findings[1].evidence_in_commentary
     assert findings[1].evidence_table is not None
-    assert findings[1].evidence_table.rows == [("Domain Controllers", "1", "DC01")]
+    assert findings[1].evidence_table.rows == [("DC01",)]
     report = render_html(findings)
     assert "<summary>Evidence</summary>" not in report
     assert "<h3>Evidence</h3>" not in report
-    assert "<th>Setting</th><th>Value</th><th>Object</th>" in report
+    assert "<th>Host</th>" in report
+    assert "<th>Domain Controller</th>" in report
 
 
 @pytest.mark.parametrize("kind", ["local_admin", "adcs", "pre2k", "tombstone"])
