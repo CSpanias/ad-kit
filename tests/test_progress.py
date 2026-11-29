@@ -203,7 +203,7 @@ def test_export_computers_raises_on_invalid_account(monkeypatch, tmp_path):
         local_admin._export_computers("dc", "example.test", "user", "pw")
 
 
-def test_local_admin_records_denied_access_as_incomplete(monkeypatch, tmp_path):
+def test_local_admin_treats_denied_access_as_not_admin(monkeypatch, tmp_path):
     (tmp_path / "domain-computers.txt").write_text("host.example.test\n", encoding="utf-8")
     incomplete = []
     monkeypatch.setattr(local_admin, "get_artefacts_dir", lambda: tmp_path)
@@ -221,10 +221,7 @@ def test_local_admin_records_denied_access_as_incomplete(monkeypatch, tmp_path):
     )
     result = local_admin.local_admin_check("dc", "example.test", "user", "pw")
     assert result["hosts"] == [] and result["domain_controllers"] == []
-    assert incomplete == [
-        ("Local administrator access", "host.example.test",
-         "ADMIN$ access denied; administrator status was not confirmed")
-    ]
+    assert incomplete == []
 
 
 @pytest.mark.parametrize("targets", [["host.example.test", "uncertain.example.test"], []])

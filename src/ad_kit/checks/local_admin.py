@@ -169,13 +169,6 @@ def local_admin_check(
                 dc_access.add(host)
             else:
                 workstation_access.add(host)
-        elif status == "not-admin":
-            record_incomplete(
-                "Local administrator access",
-                host,
-                "ADMIN$ access denied; administrator status was not confirmed",
-                notify=False,
-            )
         elif status == "error":
             reason = next(
                 (line[len("Error: "):] for line in lines if line.startswith("Error: ")),
