@@ -16,6 +16,9 @@
   output is now in the HTML report only.
 - Removed the WebDAV (`webdav`) and separate Print Spooler (`spooler`) coercion
   probes; PrinterBug is now reported only via `coerce_plus`.
+- Clarified the coercion finding and docs: a reported technique means its RPC
+  interface was reachable and bindable with Standard User credentials, not
+  that an outbound authentication callback was triggered or observed.
 - Halt NoPAC Kerberos requests once the KDC rejects the supplied credentials,
   avoiding repeated failed-authentication attempts and account-lockout risk.
 

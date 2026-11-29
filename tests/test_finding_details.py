@@ -1387,7 +1387,7 @@ def test_coercion_methods_are_shown_for_each_host(monkeypatch):
     assert "identified two\nsystems exposing" in finding.commentary
     markdown = format_finding_sections(finding)["Commentary"]
     assert "Domain Controller (DC)" in finding.commentary
-    assert "The following DCs exposed" in markdown
+    assert "The following DCs had" in markdown
     assert "| Hostname | Coercion Methods |" in markdown
     assert "| DC1 | PetitPotam, PrinterBug |" in markdown
     assert "| DC2 | DFSCoerce |" in markdown

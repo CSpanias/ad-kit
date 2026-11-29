@@ -697,8 +697,11 @@ def run_coercion_checks(
     """
     Execute authentication coercion assessment checks.
 
-    This check identifies Domain Controllers exposing authentication coercion
-    techniques (PrinterBug, PetitPotam, DFSCoerce, MSEven).
+    This check identifies Domain Controllers where RPC interfaces associated
+    with authentication coercion techniques (PrinterBug, PetitPotam,
+    DFSCoerce, MSEven) are reachable and bindable with Standard User
+    credentials. No coercion request is sent, so this confirms reachability,
+    not a demonstrated outbound authentication callback.
 
     Findings are generated where Domain Controllers expose coercion attack paths.
     """
@@ -753,8 +756,8 @@ def run_coercion_checks(
         hosts = sorted(coercible_dcs)
         finding.evidence_table = EvidenceTable(
             "The following "
-            f"{count_form(len(hosts), 'DC exposed', 'DCs exposed')} "
-            "authentication coercion techniques:",
+            f"{count_form(len(hosts), 'DC had', 'DCs had')} "
+            "a reachable RPC interface for the following coercion techniques:",
             ("Hostname", "Coercion Methods"),
             [(host, ", ".join(coercible_dcs[host])) for host in hosts],
         )
