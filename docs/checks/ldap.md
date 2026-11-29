@@ -24,12 +24,12 @@ directly:
   these probes may generate failed-logon events.
 - It performs a paged LDAP user search after an empty-credential NTLM/SASL bind.
 
-Anonymous enumeration is marked as `permitted` only when the search returns
+Anonymous enumeration is marked as permitted only when the search returns
 user entries. A successful zero-result search or an explicit search rejection
-requiring a successful bind is reported as `disabled`, without a coverage gap.
-An inconclusive bind or search is reported as `unknown` and recorded as
-`incomplete`. Transport Layer Security (TLS) failures and unrecognized channel-binding responses are also
-reported as `unknown`. Channel-binding results are inferred from server
+requiring a successful bind is reported as disabled, without a coverage gap.
+An inconclusive bind or search is reported as unknown and recorded as
+incomplete. Transport Layer Security (TLS) failures and unrecognized channel-binding responses are also
+reported as unknown. Channel-binding results are inferred from server
 responses; unusual server behavior can make a result inconclusive.
 
 DCs are checked concurrently, with four workers by default; use `--workers` to
@@ -57,7 +57,7 @@ LDAP is the protocol Windows systems use to query Active Directory. It runs on
 the DCs, normally on:
 
 - TCP 389 (plaintext LDAP).
-- TCP 636 (LDAPS, LDAP over TLS).
+- TCP 636 (LDAPS).
 - TCP 3268 and 3269 (Global Catalog).
 
 Clients authenticate with a bind operation:

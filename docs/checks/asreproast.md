@@ -55,7 +55,7 @@ derived from the account password. The attacker cracks this offline.
 
 The requested AS-REP contains two parts:
 
-- A Ticket Granting Ticket (TGT), encrypted with the KDC's secret key.
+- A TGT, encrypted with the KDC's secret key.
 - A session key, encrypted with the account's secret. This is the part AS-REP
   roasting targets.
 

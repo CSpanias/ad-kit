@@ -60,7 +60,7 @@ ad-kit:
 - Reads the domain DACL with
   [`dacledit.py`](https://github.com/fortra/impacket/blob/master/examples/dacledit.py)
   to find non-default principals with DCSync-related replication rights or
-  GenericAll on the domain object. Each trustee is looked up by SID, and
+  `GenericAll` on the domain object. Each trustee is looked up by SID, and
   confirmed disabled user and computer accounts are excluded. Group trustees
   remain included because groups do not have an enabled/disabled account
   status. Failed or unreadable status lookups are recorded as incomplete;
@@ -79,13 +79,13 @@ hash synchronisation requires both core replication rights. A name prefix
 alone does not verify an account's purpose; review the raw DACL evidence when
 that assumption is uncertain.
 
-Trustees with GenericAll over the domain object are also included, with
-GenericAll identified separately from explicit replication rights. This
-includes GenericAll represented by the mapped FullControl access mask.
+Trustees with `GenericAll` over the domain object are also included, with
+`GenericAll` identified separately from explicit replication rights. This
+includes `GenericAll` represented by the mapped `FullControl` access mask.
 Previously saved expected DCSync SIDs and the `MSOL_*` name exclusion do not
-hide GenericAll, because it grants broader control than replication rights.
+hide `GenericAll`, because it grants broader control than replication rights.
 Inherit-only entries and object-specific rights restricted to a different
-object type are not treated as domain-wide GenericAll.
+object type are not treated as domain-wide `GenericAll`.
 
 Otherwise, only trustees with both core rights are included in the table or finding.
 Partial rights remain in the raw DACL evidence. Cisco's AD Connector requires

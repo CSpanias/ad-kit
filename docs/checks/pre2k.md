@@ -24,8 +24,7 @@ The console lists identified pre-created accounts and their individual TGT
 acquisition results. A failed pre-authentication is reported separately from
 other errors, which are recorded as incomplete.
 
-ad-kit finds pre-created computer accounts and attempts to request a Ticket
-Granting Ticket (TGT) using the default machine-account password.
+ad-kit finds pre-created computer accounts and attempts to request a TGT using the default machine-account password.
 For each account with a confirmed TGT, ad-kit verifies its client and server
 principals, then uses the current in-memory ticket to attempt a signed Kerberos
 LDAP bind to the same Domain Controller.
