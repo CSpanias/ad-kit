@@ -737,6 +737,7 @@ def run_smb_checks(
         if standard_user:
             if std_pass is None:
                 try:
+                    console.print()
                     std_pass = authenticate_standard_user(trailing_blank=False)
                     console.print()
                 except CheckExecutionError as exc:
