@@ -139,6 +139,7 @@ def run_privileged_group_checks(
                         rf"(?P<hl>\(objectSid=S-[\d-]+-{rid}\))",
                         r"^Object:", r"^  sAMAccountName:",
                     ),
+                    wrap=False,
                 )
                 for record in builtin_evidence if record.name == "builtin-account-status"
             )
@@ -563,6 +564,27 @@ def run_adcs_checks(
             if not line.lstrip().startswith(("[*]", "[!]"))
         ).strip("\n")
 
+    def drop_object_control_permissions(text: str) -> str:
+        # Object-level template ACL (who can modify the template) is a
+        # separate attack path (ESC4) from the ones currently reported
+        # (ESC1/ESC8/ESC15); drop it from the evidence as noise.
+        header = re.compile(r"^(?P<indent>[ \t]*)Object Control Permissions\s*$")
+        lines = text.split("\n")
+        out: list[str] = []
+        skip_indent: int | None = None
+        for line in lines:
+            if skip_indent is not None:
+                indent = len(line) - len(line.lstrip(" \t"))
+                if line.strip() == "" or indent > skip_indent:
+                    continue
+                skip_indent = None
+            match = header.match(line)
+            if match:
+                skip_indent = len(match.group("indent"))
+                continue
+            out.append(line)
+        return "\n".join(out)
+
     for finding in findings:
         assets = _table_names(finding)
         for record in evidence:
@@ -570,7 +592,8 @@ def run_adcs_checks(
                 continue
             quiet = CheckEvidence(
                 record.name, record.command,
-                drop_info_lines(record.stdout), drop_info_lines(record.stderr),
+                drop_object_control_permissions(drop_info_lines(record.stdout)),
+                drop_info_lines(record.stderr),
             )
             finding.screenshot_steps.append(ScreenshotStep(
                 "AD CS configuration",

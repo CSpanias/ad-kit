@@ -319,7 +319,10 @@ def run_tombstone_checks(
                 finding.screenshot_steps.append(ScreenshotStep(
                     "Deleted object access",
                     format_check_evidence(record, sample_ldap_objects(output)),
-                    (r"^Control: show deleted objects", r"^Search response: success"),
+                    (
+                        r"^Control: show deleted objects", r"^Search response: success",
+                        r"^  sAMAccountName:",
+                    ),
                 ))
         findings.append(finding)
 

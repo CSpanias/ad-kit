@@ -153,7 +153,14 @@ def _screenshot_cards(finding: Finding) -> list[str]:
             if any(step.wide for step in group):
                 css_class += " screenshot-card--wide"
             width = next((step.width for step in group if step.width), None)
-            style = f' style="width:{width}px;max-width:none"' if width else ""
+            if width:
+                style = f' style="width:{width}px;max-width:none"'
+            elif any(not step.wrap for step in group):
+                # A one-line (nowrap) step must not be clamped by the card's
+                # max-width, or the overflowing text is cut off the capture.
+                style = ' style="max-width:none"'
+            else:
+                style = ""
             cards.append(f'<section class="{css_class}"{style}>{steps}</section>')
     for evidence in finding.screenshot_evidence if not cards else []:
         field_parts = []

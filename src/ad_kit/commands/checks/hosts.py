@@ -183,7 +183,10 @@ def run_scriptpath_checks(
                 output = output.replace(std_pass, "[REDACTED]")
             screenshot_steps.append(ScreenshotStep(
                 "Writable logon script", output,
-                (r"^User:", r"^ScriptPath:", r"^Standard User Write Access: Yes"),
+                (
+                    r"^User:", r"^ScriptPath:", r"^Standard User Write Access: Yes",
+                    r"^  ALLOW S-1-1-0:", r"^  ALLOW S-1-5-11:", r"^  ALLOW S-1-5-32-545:",
+                ),
             ))
     if len(screenshot_steps) > 1:
         screenshot_steps[0].output += f"\n\n(+{len(screenshot_steps) - 1} more scripts)"
