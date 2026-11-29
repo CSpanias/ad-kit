@@ -296,6 +296,7 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
         ("host-B", "IPC$", "READ, WRITE"),
         ("host-B", "print$", "WRITE (SUBDIR)"),
     ]
+    assert finding.evidence_in_commentary
     assert finding.affected_assets == ["host-A", "host-B"]
     rendered = markdown.format_findings([finding])
     assert "Affected Assets" not in rendered
@@ -308,6 +309,8 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     assert "| host-A | Writable, Shared, Reversed | READ, WRITE |" in rendered
     assert "| host-B | print$ | WRITE (SUBDIR) |" in rendered
     report = html.render_html([finding])
+    assert "<summary>Evidence</summary>" not in report
+    assert "<h3>Evidence</h3>" in report
     assert "<strong>Note:</strong>" in report
     assert "suggesting files may be created there" in report
     assert "may allow the user to grant themselves write access" in report

@@ -1,3 +1,5 @@
+from contextlib import nullcontext
+
 import pytest
 from impacket.ldap.ldap import LDAPConnection, LDAPSearchError, LDAPSessionError
 from impacket.ldap.ldapasn1 import (
@@ -11,6 +13,7 @@ from impacket.ldap.ldapasn1 import (
 from pyasn1.codec.ber import encoder
 
 from ad_kit.checks import ldap, password_never_expires, password_not_required, passwords, tombstone
+from ad_kit.commands.checks import policy
 from ad_kit.core.checks import capture_check_evidence
 from ad_kit.core.exceptions import CheckExecutionError
 
@@ -107,6 +110,10 @@ def test_direct_password_queries_preserve_findings_and_evidence(
 
     assert result == {"accounts": ["alice", "zoe"], "account_count": 2}
     assert [item.id for item in findings] == [finding]
+    assert findings[0].evidence_in_commentary
+    assert findings[0].evidence_table is not None
+    assert findings[0].evidence_table.rows == [("alice",), ("zoe",)]
+    assert findings[0].evidence == []
     assert opened == [("ldap://example.test", {
         "baseDN": "DC=example,DC=test", "dstIp": "192.0.2.1",
     })]
@@ -131,6 +138,37 @@ def test_direct_password_queries_preserve_findings_and_evidence(
     assert "disabled" not in output and "COMPUTER$" not in output
     assert "fake-secret" not in output
     assert len(captured) == 1 and captured[0].command == []
+
+
+@pytest.mark.parametrize(("check", "status"), [
+    ("Password not required", "PASSWD_NOTREQD set"),
+    ("Password never expires", "Password never expires"),
+])
+def test_password_account_table_matches_stdout_account_details(monkeypatch, check, status):
+    module = (
+        password_not_required
+        if check == "Password not required"
+        else password_never_expires
+    )
+    monkeypatch.setattr(module, "query_password_flag_accounts", lambda *_args: ["alice", "bob"])
+    checker = getattr(module, f"{check.lower().replace(' ', '_')}_check")
+    _, findings = checker("dc", "user", "password", "example.test")
+    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(policy, "get_account_privileged_groups", lambda *_args: {
+        "alice": ["Domain Admins"],
+    })
+
+    policy._password_account_groups(
+        check, "dc", "user", "password", ["alice", "bob"], findings
+    )
+
+    table = findings[0].evidence_table
+    assert table is not None
+    assert table.columns == ("Enabled Account", "Status", "Privileged Group")
+    assert table.rows == [
+        ("alice", status, "Domain Admins"),
+        ("bob", status, "-"),
+    ]
 
 
 @pytest.mark.parametrize("flag", [32, 65536])

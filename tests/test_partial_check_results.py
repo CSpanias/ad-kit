@@ -8,7 +8,7 @@ from ad_kit.checks import kerberoast, ldap, nopac
 from ad_kit.commands import check
 from ad_kit.commands.checks import policy, privileged, unauthenticated
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.reporting import results
 
 
@@ -316,6 +316,11 @@ def test_password_checks_preserve_findings_and_show_memberships(
         "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
     })
     finding = Finding(finding_id, "Password", "Comment", "Fix")
+    finding.evidence_table = EvidenceTable(
+        "Affected accounts:",
+        ("Enabled Account", "Status"),
+        [("ordinary", "Status"), ("Admin", "Status")],
+    )
     monkeypatch.setattr(policy, check_name, lambda *_args: (
         {"accounts": ["ordinary", "Admin"], "account_count": 2}, [finding]
     ))
@@ -333,9 +338,13 @@ def test_password_checks_preserve_findings_and_show_memberships(
     assert results._findings == [finding]
     if lookup_result:
         assert "Domain Admins" in text and "DNSAdmins" in text
-        assert any("Domain Admins, DNSAdmins" in entry for entry in finding.evidence)
+        assert any(
+            row[0] == "Admin" and row[-1] == "Domain Admins, DNSAdmins"
+            for row in finding.evidence_table.rows
+        )
     if lookup_result is None:
         assert text.count("Unknown") == 2
+        assert any(row[0] == "Admin" and row[-1] == "Unknown" for row in finding.evidence_table.rows)
         assert any("privileged membership" in entry for entry in results._incomplete)
     else:
         assert not results._incomplete

@@ -36,7 +36,7 @@ from ad_kit.core.console import (
     print_section,
 )
 from ad_kit.core.exceptions import ADKitError, CheckExecutionError
-from ad_kit.core.finding import Finding, ScreenshotStep
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.findings import (
     format_counted_commentary,
     load_finding,
@@ -124,19 +124,16 @@ def run_local_admin_checks(
 
         finding = load_finding("local_admin", "LA-001")
         format_counted_commentary(finding, len(local_admin_results["hosts"]), "system", "systems")
-
-        for host in local_admin_results["hosts"]:
-
-            finding.evidence.append(
-                f"The Standard User `{session_data['standard_user']}` connected to "
-                f"the `ADMIN$` share on `{host}`, indicating local administrator access."
-            )
-
-        finding.evidence.append(
-            f"The Standard User connected to the `ADMIN$` share on "
-            f"{count_text(len(local_admin_results['hosts']))} "
-            f"{count_form(len(local_admin_results['hosts']), 'host', 'hosts')}."
+        finding.evidence_table = EvidenceTable(
+            "The following table summarises indicated local administrator access:",
+            ("Setting", "Value", "Object"),
+            [(
+                "Hosts",
+                str(len(local_admin_results["hosts"])),
+                ", ".join(local_admin_results["hosts"]),
+            )],
         )
+        finding.evidence_in_commentary = True
 
         findings.append(finding)
 
@@ -149,19 +146,16 @@ def run_local_admin_checks(
         format_counted_commentary(
             finding, controller_count, "Domain Controller (DC)", "Domain Controllers (DCs)"
         )
-
-        for host in local_admin_results["domain_controllers"]:
-
-            finding.evidence.append(
-                f"The Standard User `{session_data['standard_user']}` connected to "
-                f"the `ADMIN$` share on DC `{host}`, indicating administrative access."
-            )
-
-        finding.evidence.append(
-            f"The Standard User connected to the `ADMIN$` share on "
-            f"{count_text(controller_count)} "
-            f"{count_form(controller_count, 'DC', 'DCs')}."
+        finding.evidence_table = EvidenceTable(
+            "The following table summarises indicated administrative access to DCs:",
+            ("Setting", "Value", "Object"),
+            [(
+                "Domain Controllers",
+                str(controller_count),
+                ", ".join(local_admin_results["domain_controllers"]),
+            )],
         )
+        finding.evidence_in_commentary = True
 
         findings.append(finding)
 
@@ -586,14 +580,36 @@ def _password_account_groups(
             )
     except CheckExecutionError as exc:
         record_incomplete(f"{check} privileged membership", "", str(exc))
-        return None
+        groups = None
+
+    account_status = {
+        "Password not required": "PASSWD_NOTREQD set",
+        "Password never expires": "Password never expires",
+    }[check]
     for finding in findings:
+        if finding.evidence_table is None:
+            raise RuntimeError(f"Missing account evidence table for {finding.id}")
+        show_groups = groups is None or bool(groups)
+        columns = ("Enabled Account", "Status")
+        if show_groups:
+            columns += ("Privileged Group",)
+        rows = []
         for account in accounts:
-            memberships = groups.get(account.casefold(), [])
-            if memberships:
-                finding.evidence.append(
-                    f"`{account}` is a direct member of: {', '.join(memberships)}."
+            row = (account, account_status)
+            if show_groups:
+                membership = (
+                    "Unknown" if groups is None
+                    else ", ".join(groups.get(account.casefold(), [])) or "-"
                 )
+                row += (membership,)
+            rows.append(row)
+        finding.evidence_table = EvidenceTable(
+            finding.evidence_table.introduction,
+            columns,
+            rows,
+        )
+        finding.evidence.clear()
+        finding.evidence_in_commentary = True
     return groups
 
 
@@ -820,6 +836,11 @@ def run_maq_checks(
 
         finding = load_finding("maq", "MAQ-001")
         finding.evidence_in_commentary = True
+        finding.evidence_introduction = (
+            "The following proof-of-concept evidence records the quota check and any "
+            "machine-account creation, authentication, and cleanup attempts:"
+        )
+        finding.show_evidence_heading = False
 
         finding.evidence.append(
             f"MAQ was configured as `{maq}`."
@@ -1081,6 +1102,14 @@ def run_pre2k_checks(
                 session_data["domain"],
             )
         )
+
+    for finding in findings:
+        finding.evidence_in_commentary = True
+        finding.evidence_introduction = (
+            "The following proof-of-concept evidence records TGT acquisition and LDAP "
+            "authentication validation:"
+        )
+        finding.show_evidence_heading = False
 
     validations = {}
     validation_evidence = []

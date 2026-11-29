@@ -657,13 +657,22 @@ def test_smb_signing_finding_summarises_affected_systems(
     monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: hosts)
     monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: controllers)
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(unauthenticated, "smb_configuration_check", lambda host, *_args, **_kw: {
-        "host": host,
-        "signing": "[red]✗ Disabled[/red]" if host in unsigned else "[yellow]⚠ Unknown[/yellow]",
-        "smbv1": "[green]✓ Disabled[/green]",
-        "null_auth": False, "anonymous_shares": None, "anonymous_users": None,
-        "anonymous_incomplete": [],
-    })
+    def configuration(host, *_args, **_kwargs):
+        append_captured_evidence([
+            unauthenticated.CheckEvidence(f"smb-{host}", [], f"Target: {host}", "")
+        ])
+        return {
+            "host": host,
+            "signing": (
+                "[red]✗ Disabled[/red]" if host in unsigned
+                else "[yellow]⚠ Unknown[/yellow]"
+            ),
+            "smbv1": "[green]✓ Disabled[/green]",
+            "null_auth": False, "anonymous_shares": None, "anonymous_users": None,
+            "anonymous_incomplete": [],
+        }
+
+    monkeypatch.setattr(unauthenticated, "smb_configuration_check", configuration)
     unauthenticated.run_smb_checks()
     finding = next((f for f in results._findings if f.id == "SMB-001"), None)
     if expected is None:
@@ -676,6 +685,26 @@ def test_smb_signing_finding_summarises_affected_systems(
         assert sorted(finding.affected_assets) == sorted(unsigned)
         assert "Affected Assets" not in markdown.format_findings([finding])
         assert "Affected Assets" not in html.render_html([finding])
+        assert finding.evidence_in_commentary
+        assert finding.evidence_table is not None
+        assert finding.evidence_table.introduction == (
+            "The following assets did not require SMB signing:"
+        )
+        assert [row[0] for row in finding.evidence_table.rows] == sorted(unsigned)
+        assert sorted(step.title for step in finding.screenshot_steps) == sorted(
+            f"Check result for {host}" for host in unsigned
+        )
+        normalized_controllers = {dc.rstrip(".").casefold() for dc in controllers}
+        if any(host.rstrip(".").casefold() in normalized_controllers for host in unsigned) and any(
+            host.rstrip(".").casefold() not in normalized_controllers for host in unsigned
+        ):
+            assert finding.title == "SMB Signing Not Enforced on Domain Controllers and Hosts"
+        report = html.render_html([finding])
+        assert "<summary>Evidence</summary>" not in report
+        commentary = report.index("<summary>Commentary</summary>")
+        assert commentary < report.index(
+            "The following assets did not require SMB signing:", commentary
+        )
     results.reset()
 
 
@@ -730,6 +759,11 @@ def test_smbv1_finding_summarises_affected_systems(
         assert expected in commentary
         assert "does not by itself establish" in commentary
         assert sorted(finding.affected_assets) == sorted(enabled)
+        assert finding.evidence_in_commentary
+        assert finding.evidence_table is not None
+        assert finding.evidence_table.introduction == (
+            "The following assets had SMBv1 enabled:"
+        )
         assert "Affected Assets" not in markdown.format_findings([finding])
         assert "Affected Assets" not in html.render_html([finding])
     results.reset()
@@ -791,7 +825,8 @@ def test_smb_password_prompt_is_separated_from_host_summary(
     )
     monkeypatch.setattr(unauthenticated, "smb_share_access_check", lambda *_args: ([], []))
     unauthenticated.run_smb_checks()
-    assert "\n\nEnter the Standard User password:" in output.getvalue()
+    text = output.getvalue()
+    assert text.index("SMB Host Details") < text.index("Enter the Standard User password:")
     results.reset()
 
 
@@ -877,13 +912,20 @@ def test_anonymous_finding_commentary_matches_observed_objects(
     if guest_hosts:
         assert "anonymous and Guest-mapped SMB sessions" in finding.commentary
     assert sorted(finding.affected_assets) == hosts
+    assert finding.evidence_in_commentary
+    assert finding.evidence_table is not None
+    assert finding.evidence_table.introduction == (
+        "The following assets permitted anonymous SMB enumeration:"
+    )
+    assert [row[0] for row in finding.evidence_table.rows] == hosts
     assert all(any(f"'{host}'" in entry for entry in finding.evidence) for host in hosts)
     formatted = markdown.format_findings([finding])
     report = html.render_html([finding])
     assert "Affected Assets" not in formatted
-    assert "### Evidence" not in formatted
+    assert "##### Evidence" in formatted
     assert "Affected Assets" not in report
     assert "<summary>Evidence</summary>" not in report
+    assert "<h3>Evidence</h3>" in report
     assert "Remediation" in report
     results.reset()
 
@@ -1021,7 +1063,8 @@ def test_smb_progress_and_heading_spacing(
             if with_host else "[SMB Checks - Hosts]"
         )
         assert re.search(rf"evidence *\n\n{re.escape(following)}", text)
-    assert "\n\nPROGRESS: Checking SMB share access" in text
+    assert "\n\n[SMB Host Details]" in text
+    assert "PROGRESS: Checking SMB share access" in text
     if needs_auth:
         assert "Authentication succeeded.\n\nPROGRESS: Checking SMB share access" in text
     assert "\n\n\n[SMB Checks - Hosts]" not in text

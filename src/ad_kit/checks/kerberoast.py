@@ -12,10 +12,10 @@ import re
 
 from ad_kit.core.checks import run_check
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
 from ad_kit.core.privileged import get_account_privileged_groups
-from ad_kit.core.util import count_form, count_text, get_artefacts_dir
+from ad_kit.core.util import get_artefacts_dir
 from ad_kit.reporting.results import record_incomplete
 
 
@@ -128,23 +128,12 @@ def kerberoast_check(
         # KERB-001
         finding = load_finding("kerberoast", "KERB-001")
         format_counted_commentary(finding, len(accounts), "account", "accounts")
-
-        for account in accounts:
-
-            finding.evidence.append(
-                f"Account '{account}' was associated with an SPN."
-            )
-
-            finding.evidence.append(
-                "A Kerberos service ticket was requested for "
-                f"'{account}'."
-            )
-
-        finding.evidence.append(
-            f"A total of {count_text(len(accounts))} Kerberoastable "
-            f"{count_form(len(accounts), 'account was', 'accounts were')} "
-            "identified."
+        finding.evidence_table = EvidenceTable(
+            "The following accounts were associated with Service Principal Names (SPNs):",
+            ("Account",),
+            [(account,) for account in accounts],
         )
+        finding.evidence_in_commentary = True
 
         findings.append(finding)
 
@@ -156,6 +145,15 @@ def kerberoast_check(
             results["privileged_groups"] = None
             return results, findings
         results["privileged_groups"] = groups
+        if groups:
+            findings[0].evidence_table = EvidenceTable(
+                "The following accounts were associated with Service Principal Names (SPNs):",
+                ("Account", "Privileged Group"),
+                [
+                    (account, ", ".join(groups.get(account.casefold(), [])) or "-")
+                    for account in accounts
+                ],
+            )
 
         privileged_accounts = [
             account
@@ -167,30 +165,16 @@ def kerberoast_check(
 
             finding = load_finding("kerberoast", "KERB-002")
             format_counted_commentary(finding, len(privileged_accounts), "account", "accounts")
-
-            for account in sorted(privileged_accounts):
-
-                finding.evidence.append(
-                    f"Privileged account '{account}' was associated with one "
-                    "or more SPNs."
-                )
-
-                finding.evidence.append(
-                    "A Kerberos service ticket was requested for "
-                    f"'{account}'."
-                )
-
-                finding.evidence.append(
-                    "The account was identified as holding elevated privileges "
-                    f"within AD: {', '.join(groups[account.casefold()])}."
-                )
-
-            finding.evidence.append(
-                f"A total of {count_text(len(privileged_accounts))} privileged "
-                "Kerberoastable "
-                f"{count_form(len(privileged_accounts), 'account was', 'accounts were')} "
-                "identified."
+            finding.evidence_table = EvidenceTable(
+                "The following privileged accounts were associated with Service Principal "
+                "Names (SPNs):",
+                ("Account", "Privileged Group"),
+                [
+                    (account, ", ".join(groups[account.casefold()]))
+                    for account in sorted(privileged_accounts)
+                ],
             )
+            finding.evidence_in_commentary = True
 
             findings.append(finding)
 

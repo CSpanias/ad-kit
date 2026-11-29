@@ -55,24 +55,29 @@ def format_paragraphs(
     return "\n\n".join(paragraphs)
 
 
+def _format_table(columns: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
+    def cell(value: str) -> str:
+        return (value.replace("\\", "\\\\").replace("|", "\\|")
+                .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\r", " ").replace("\n", " "))
+
+    table_rows = [columns, tuple("---" for _ in columns), *rows]
+    return "\n".join(
+        "| " + " | ".join(cell(value) for value in row) + " |"
+        for row in table_rows
+    )
+
+
 def format_evidence(finding: Finding, heading: str) -> str:
     if finding.show_evidence and (finding.evidence or finding.evidence_table):
-        parts = [f"{heading} Evidence"]
+        parts = [f"{heading} Evidence"] if heading else []
         if finding.evidence_introduction:
             parts.append(finding.evidence_introduction)
         if finding.evidence_table:
             table = finding.evidence_table
-
-            def cell(value: str) -> str:
-                return (value.replace("\\", "\\\\").replace("|", "\\|")
-                        .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                        .replace("\r", " ").replace("\n", " "))
-
-            rows = [table.columns, tuple("---" for _ in table.columns), *table.rows]
             parts.extend([
                 table.introduction,
-                "\n".join("| " + " | ".join(cell(value) for value in row) + " |"
-                          for row in rows),
+                _format_table(table.columns, table.rows),
             ])
         if finding.evidence:
             parts.append("\n".join(
@@ -88,7 +93,10 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
     subheading = "#" * (heading_level + 2)
     sections = {}
 
-    evidence = format_evidence(finding, subheading if finding.evidence_in_commentary else heading)
+    evidence_heading = subheading if finding.evidence_in_commentary else heading
+    evidence = format_evidence(
+        finding, evidence_heading if finding.show_evidence_heading else ""
+    )
     if finding.commentary or finding.commentary_note or (
         finding.show_affected_assets and finding.affected_assets
     ) or (finding.evidence_in_commentary and evidence):
@@ -97,8 +105,8 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
             parts.append(f"**Note:** {format_paragraphs(finding.commentary_note)}")
         if finding.show_affected_assets and finding.affected_assets:
             parts.extend([
-                f"{subheading} Affected Assets",
-                "\n".join(f"- {asset}" for asset in finding.affected_assets),
+                "The following assets were identified:",
+                _format_table(("Asset",), [(asset,) for asset in finding.affected_assets]),
             ])
         if finding.evidence_in_commentary and evidence:
             parts.append(evidence)

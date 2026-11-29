@@ -171,9 +171,12 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert text.endswith("\n") and not text.endswith("\n\n")
     assert len(recorded) == 1
     sections = format_finding_sections(recorded[0])
-    assert "### Evidence\n\n" in sections["Commentary"]
+    assert "The following proof-of-concept evidence records" in sections["Commentary"]
+    assert "Evidence" not in sections["Commentary"]
     assert "Evidence" not in sections
-    assert "<h3>Evidence</h3>" in render_html(recorded)
+    html = render_html(recorded)
+    assert "The following proof-of-concept evidence records" in html
+    assert "<h3>Evidence</h3>" not in html
     preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
     preview = preview.split("</details>")[0]
     assert "1. Creating a DNS record" in preview

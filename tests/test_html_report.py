@@ -156,17 +156,20 @@ def test_html_contains_complete_copyable_findings_and_escapes_data():
     assert parser.copy_texts == [
         markdown.format_findings([finding]),
         "First line continues.\n\nSecond paragraph.\n\n"
-        "### Affected Assets\n\n- host <one>",
+        "The following assets were identified:\n\n"
+        "| Asset |\n| --- |\n| host &lt;one&gt; |",
         "1. Evidence </textarea><script>alert(1)</script>",
         "Fix <issue> & retry.\n\n### References\n\n"
         "- [https://example.com/?a=1&b=2](https://example.com/?a=1&b=2)",
     ]
     assert [(s["title"], s["headings"]) for s in parser.sections] == [
-        ("Commentary", ["Affected Assets"]),
+        ("Commentary", []),
         ("Evidence", []),
         ("Remediation", ["References"]),
     ]
-    assert parser.copy_texts[0].index("Affected Assets") < parser.copy_texts[0].index("Evidence")
+    assert parser.copy_texts[0].index("The following assets were identified") < (
+        parser.copy_texts[0].index("Evidence")
+    )
     assert parser.copy_texts[0].index("Remediation") < parser.copy_texts[0].index("References")
     assert "### Commentary\n\nFirst line continues." in parser.copy_texts[0]
     assert "### Evidence\n\n1. Evidence " in parser.copy_texts[0]
@@ -251,7 +254,8 @@ def test_html_sections_handle_missing_text_and_multiple_findings():
     assert [s["title"] for s in parser.sections] == ["Commentary", "Commentary", "Remediation"]
     assert parser.copy_texts == [
         markdown.format_findings([first]),
-        "### Affected Assets\n\n- asset",
+        "The following assets were identified:\n\n"
+        "| Asset |\n| --- |\n| asset |",
         markdown.format_findings([second]),
         "Other commentary",
         "Other fix",

@@ -25,7 +25,7 @@ from ad_kit.commands.checks import policy, privileged, unauthenticated
 from ad_kit.core import privileged as privileged_helpers
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence, capture_check_evidence
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import format_counted_commentary
 from ad_kit.reporting.html import render_html
 from ad_kit.reporting.json import integration_finding
@@ -94,13 +94,20 @@ def test_kerberoast_parses_names_not_spns_and_ignores_other_output(monkeypatch, 
     assert [finding.id for finding in findings] == ["KERB-001", "KERB-002"]
     assert "identified\ntwo accounts associated" in findings[0].commentary
     assert "identified one\nprivileged account associated" in findings[1].commentary
-    assert "two Kerberoastable accounts were identified." in findings[0].evidence[-1]
-    assert "one privileged Kerberoastable account was identified." in findings[1].evidence[-1]
-    assert any("Domain Admins, DNSAdmins" in entry for entry in findings[1].evidence)
+    assert findings[0].evidence_in_commentary
+    assert findings[0].evidence_table is not None
+    assert findings[0].evidence_table.columns == ("Account", "Privileged Group")
+    assert findings[0].evidence_table.rows == [
+        ("SQL Service", "-"),
+        ("websvc", "Domain Admins, DNSAdmins"),
+    ]
+    assert findings[1].evidence_in_commentary
+    assert findings[1].evidence_table is not None
+    assert findings[1].evidence_table.columns == ("Account", "Privileged Group")
+    assert findings[1].evidence_table.rows == [("websvc", "Domain Admins, DNSAdmins")]
     for finding in findings:
         assert "Service Principal Names (SPNs)" in finding.commentary
-        assert all("Service Principal Name" not in entry for entry in finding.evidence)
-        assert any("SPN" in entry for entry in finding.evidence)
+        assert finding.evidence == []
         assert "Service Principal Names (SPNs)" in finding.remediation
     assert all("successfully requested" not in entry for f in findings for entry in f.evidence)
 
@@ -135,8 +142,8 @@ def test_kerberoast_marks_embedded_credentials_as_sensitive(monkeypatch, tmp_pat
     assert "secret" in options["sensitive_values"]
 
 
-@pytest.mark.parametrize(("count", "phrase"), [(1, "account was"), (2, "accounts were")])
-def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, count, phrase):
+@pytest.mark.parametrize("count", [1, 2])
+def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, count):
     accounts = [f"user{i}" for i in range(count)]
     (tmp_path / "domain-users-filtered.txt").write_text("\n".join(accounts), encoding="utf-8")
     (tmp_path / "asreproastable-users.txt").write_text(
@@ -154,11 +161,28 @@ def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, co
         "dc", result["accounts"], "user", "pw"
     )
     count_word = {1: "one", 2: "two"}[count]
-    assert f"{count_word} AS-REP roastable {phrase} identified." in findings[0].evidence[-1]
-    assert f"{count_word} privileged AS-REP roastable {phrase} identified." in (
-        privileged_findings[0].evidence[-1]
+    account_word = "account" if count == 1 else "accounts"
+    assert f"identified\n{count_word} user {account_word} configured" in findings[0].commentary
+    assert findings[0].evidence_in_commentary
+    assert findings[0].evidence_table is not None
+    assert findings[0].evidence_table.columns == ("Account",)
+    assert findings[0].evidence_table.rows == [(account,) for account in accounts]
+    assert findings[0].evidence == []
+    assert privileged_findings[0].evidence_in_commentary
+    assert privileged_findings[0].evidence_table is not None
+    assert privileged_findings[0].evidence_table.columns == (
+        "Account", "Monitored Privileged Group(s)"
     )
-    assert f"A total of {count_word} {phrase.split()[0]} configured" in (
+    assert privileged_findings[0].evidence_table.rows == [
+        (account, "Domain Admins") for account in accounts
+    ]
+    assert privileged_findings[0].evidence == []
+    report = render_html([findings[0], privileged_findings[0]])
+    assert "<summary>Evidence</summary>" not in report
+    assert report.count("<h3>Evidence</h3>") == 2
+    assert "<td>user0</td>" in report
+    assert "<td>Domain Admins</td>" in report
+    assert f"A total of {count_word} {account_word} configured" in (
         privileged_findings[0].commentary
     )
 
@@ -174,6 +198,47 @@ def test_asreproast_captured_output_redacts_hashes(monkeypatch, tmp_path):
         asreproast.asreproast_check("dc", "example.test")
     assert records[0].stdout == "$krb5asrep$23$alice@example.test:[REDACTED]"
     assert "secret-hash" not in records[0].stdout
+
+
+def test_asrep_privileged_membership_uses_table_not_raw_screenshot(monkeypatch):
+    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+        "domain_users_exported": True,
+    })
+    monkeypatch.setattr(unauthenticated, "require_collected_data", lambda *_args: None)
+    monkeypatch.setattr(unauthenticated, "print_section", lambda *_args: None)
+    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(unauthenticated, "record_findings", lambda *_args: None)
+    asrep_finding = Finding("ASREP-001", "AS-REP", "Comment", "Fix")
+    privileged_finding = Finding(
+        "ASREP-002", "Privileged AS-REP", "Comment", "Fix",
+        evidence_table=EvidenceTable(
+            "The following privileged accounts were identified:",
+            ("Account", "Monitored Privileged Group(s)"),
+            [("alice", "Domain Admins")],
+        ),
+        evidence_in_commentary=True,
+    )
+    monkeypatch.setattr(unauthenticated, "asreproast_check", lambda *_args: (
+        {"accounts": ["alice"], "account_count": 1}, [asrep_finding]
+    ))
+
+    def lookup(*_args):
+        append_captured_evidence([
+            CheckEvidence("privileged-groups", [], "Raw privileged membership dump", "")
+        ])
+        return {"alice": ["Domain Admins"]}, [privileged_finding]
+
+    monkeypatch.setattr(unauthenticated, "asreproast_privileged_check", lookup)
+    unauthenticated.run_asreproast_checks("pw")
+
+    report = render_html([privileged_finding])
+    assert "Domain Admins" in report
+    assert "Raw privileged membership dump" not in report
+    assert all(
+        step.title != "Privileged group membership"
+        for step in privileged_finding.screenshot_steps
+    )
 
 
 @pytest.mark.parametrize("module", [password_not_required, password_never_expires])
@@ -590,8 +655,20 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
     assert "[Full output:" not in text and "env KRB5CCNAME" not in text
     assert incomplete == [("Pre2K LDAP validation", "PC2$", "LDAP failed")]
     assert recorded == [finding] and "`PC1$` authenticated to LDAP" in finding.evidence[0]
+    assert finding.evidence_in_commentary
+    assert finding.evidence_introduction == (
+        "The following proof-of-concept evidence records TGT acquisition and LDAP "
+        "authentication validation:"
+    )
+    assert not finding.show_evidence_heading
+    commentary = format_finding_sections(finding)["Commentary"]
+    assert finding.evidence_introduction in commentary
+    assert "Evidence" not in commentary
     assert "secret" not in text
-    preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
+    html = render_html(recorded)
+    assert finding.evidence_introduction in html
+    assert "<h3>Evidence</h3>" not in html
+    preview = html.split('<details class="screenshot-preview">')[1]
     preview = preview.split("</details>")[0]
     assert preview.count('class="screenshot-card"') == 1
     assert "1. Finding pre-created accounts and requesting TGTs" in preview
@@ -1406,6 +1483,16 @@ def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
     assert [step.output for step in findings[1].screenshot_steps] == [
         "Target: DC01\nResult: succeeded"
     ]
+    assert findings[0].evidence_in_commentary
+    assert findings[0].evidence_table is not None
+    assert findings[0].evidence_table.rows == [("Hosts", "1", "WS01")]
+    assert findings[1].evidence_in_commentary
+    assert findings[1].evidence_table is not None
+    assert findings[1].evidence_table.rows == [("Domain Controllers", "1", "DC01")]
+    report = render_html(findings)
+    assert "<summary>Evidence</summary>" not in report
+    assert report.count("<h3>Evidence</h3>") == 2
+    assert "<th>Setting</th><th>Value</th><th>Object</th>" in report
 
 
 @pytest.mark.parametrize("kind", ["local_admin", "adcs", "pre2k", "tombstone"])
@@ -1465,7 +1552,13 @@ def test_other_checks_show_known_affected_objects(monkeypatch, tmp_path, kind):
     assert expected in output.getvalue()
     if kind == "local_admin":
         assert "one\ndomain-joined system" in recorded_findings[0].commentary
-        assert "`ADMIN$` share on one host" in recorded_findings[0].evidence[-1]
+        assert recorded_findings[0].evidence == []
+        assert recorded_findings[0].evidence_table is not None
+        assert recorded_findings[0].evidence_table.introduction == (
+            "The following table summarises indicated local administrator access:"
+        )
+        assert recorded_findings[0].evidence_table.rows == [("Hosts", "1", "WS01")]
+        assert "<td>Hosts</td><td>1</td><td>WS01</td>" in render_html(recorded_findings)
     if kind == "tombstone":
         assert "on one Domain Controller" in recorded_findings[0].commentary
         assert "one deleted object on 'DC1'" in recorded_findings[0].evidence[0]

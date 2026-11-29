@@ -256,6 +256,11 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     assert "Result: Unknown" in text
     assert len(text.splitlines()) < 30
     assert not any("manual remediation" in item for item in findings[0].evidence)
+    assert findings[0].evidence_in_commentary
+    assert findings[0].evidence_introduction.startswith(
+        "The following proof-of-concept evidence records"
+    )
+    assert not findings[0].show_evidence_heading
     steps = findings[0].screenshot_steps
     assert [step.title for step in steps] == ["1. Checking MAQ", "2. Creating a machine account"]
     assert "Target DC: dc\nms-DS-MachineAccountQuota: 10" in steps[0].output

@@ -61,6 +61,14 @@ def _evidence_table(table: EvidenceTable, *, include_introduction: bool = True) 
     )
 
 
+def _assets_table(assets: list[str]) -> str:
+    return _evidence_table(EvidenceTable(
+        "The following assets were identified:",
+        ("Asset",),
+        [(asset,) for asset in assets],
+    ))
+
+
 def _evidence_body(finding: Finding) -> str:
     body = (
         f"<p>{escape(finding.evidence_introduction)}</p>"
@@ -120,11 +128,12 @@ def _render_finding(finding: Finding) -> str:
                     if finding.commentary_note else ""
                 )
                 + (
-                    _list_section("Affected Assets", finding.affected_assets)
-                    if finding.show_affected_assets else ""
+                    _assets_table(finding.affected_assets)
+                    if finding.show_affected_assets and finding.affected_assets else ""
                 )
                 + (
-                    "<h3>Evidence</h3>" + _evidence_body(finding)
+                    ("<h3>Evidence</h3>" if finding.show_evidence_heading else "")
+                    + _evidence_body(finding)
                     if finding.evidence_in_commentary and finding.show_evidence
                     and (finding.evidence or finding.evidence_table) else ""
                 )

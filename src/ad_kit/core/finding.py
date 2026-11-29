@@ -61,6 +61,9 @@ class Finding:
         evidence_in_commentary:
             Whether evidence is displayed within commentary instead of separately.
 
+        show_evidence_heading:
+            Whether an Evidence heading is displayed before evidence content.
+
         commentary_note:
             Optional note displayed after the commentary.
 
@@ -98,3 +101,4 @@ class Finding:
     evidence_in_commentary: bool = False
     screenshot_evidence: list[ScreenshotEvidence] = field(default_factory=list)
     screenshot_steps: list[ScreenshotStep] = field(default_factory=list)
+    show_evidence_heading: bool = True

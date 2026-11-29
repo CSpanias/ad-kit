@@ -9,10 +9,10 @@ susceptible to AS-REP roasting attacks.
 """
 
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence, run_check
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
 from ad_kit.core.privileged import get_account_privileged_groups
-from ad_kit.core.util import count_form, count_text, get_artefacts_dir
+from ad_kit.core.util import get_artefacts_dir
 
 
 def _parse_asrep_account(
@@ -132,18 +132,12 @@ def asreproast_check(
 
         finding = load_finding("asreproast", "ASREP-001")
         format_counted_commentary(finding, results["account_count"], "account", "accounts")
-
-        for account in results["accounts"]:
-
-            finding.evidence.append(
-                f"Account '{account}' was configured without Kerberos "
-                "pre-authentication."
-            )
-
-        finding.evidence.append(
-            f"A total of {count_text(results['account_count'])} AS-REP roastable "
-            f"{count_form(results['account_count'], 'account was', 'accounts were')} identified."
+        finding.evidence_table = EvidenceTable(
+            "The following accounts were configured without Kerberos pre-authentication:",
+            ("Account",),
+            [(account,) for account in results["accounts"]],
         )
+        finding.evidence_in_commentary = True
 
         findings.append(finding)
 
@@ -177,19 +171,16 @@ def asreproast_privileged_check(
     if privileged_accounts:
         finding = load_finding("asreproast", "ASREP-002")
         format_counted_commentary(finding, len(privileged_accounts), "account", "accounts")
-
-        for account in privileged_accounts:
-            finding.evidence.append(
-                f"Account '{account}' was configured without Kerberos "
-                "pre-authentication and is a member of a monitored privileged "
-                f"group: {', '.join(groups[account.casefold()])}."
-            )
-
-        finding.evidence.append(
-            f"A total of {count_text(len(privileged_accounts))} privileged AS-REP "
-            f"roastable {count_form(len(privileged_accounts), 'account was', 'accounts were')} "
-            "identified."
+        finding.evidence_table = EvidenceTable(
+            "The following privileged accounts were configured without Kerberos "
+            "pre-authentication:",
+            ("Account", "Monitored Privileged Group(s)"),
+            [
+                (account, ", ".join(groups[account.casefold()]))
+                for account in privileged_accounts
+            ],
         )
+        finding.evidence_in_commentary = True
         findings.append(finding)
 
     return groups, findings
