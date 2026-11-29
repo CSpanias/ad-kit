@@ -150,7 +150,8 @@ def _report_step(module: str, findings: int, incomplete: int) -> None:
     elif raised > 0:
         noun = "finding" if raised == 1 else "findings"
         ids = ", ".join(results.finding_ids_since(findings))
-        line = f"[red]●[/red] {module:<24}[red]{raised} {noun}[/red]  [dim]{ids}[/dim]"
+        count = f"{raised} {noun}"
+        line = f"[red]●[/red] {module:<24}[red]{count:<12}[/red][dim]{ids}[/dim]"
     else:
         line = f"[green]✔[/green] {module:<24}[green]clean[/green]"
     ui.print(line)
