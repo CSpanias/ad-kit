@@ -36,7 +36,7 @@ from ad_kit.core.console import (
     print_section,
 )
 from ad_kit.core.exceptions import ADKitError, CheckExecutionError
-from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep, row_patterns
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.findings import (
     format_counted_commentary,
     load_finding,
@@ -161,7 +161,8 @@ def run_local_admin_checks(
         names = {f"local-admin-{host}" for host in affected}
         finding.screenshot_steps.extend(
             ScreenshotStep(
-                "Local administrator access", format_check_evidence(record), (r"Pwn3d!",)
+                "Local administrator access", format_check_evidence(record),
+                (r"^Result: ADMIN\$ share connection succeeded",),
             )
             for record in evidence if record.name in names
         )
@@ -548,11 +549,45 @@ def run_password_policy_checks(
         + "\n\n" + validation
     )
     finding.references = list(dict.fromkeys(references))
+    default_attributes = {
+        "minimum_length": "minPwdLength", "password_history": "pwdHistoryLength",
+        "minimum_age": "minPwdAge", "complexity": "pwdProperties",
+        "observation_window": "lockoutObservationWindow",
+        "lockout_duration": "lockoutDuration", "lockout_threshold": "lockoutThreshold",
+    }
+    pso_attributes = {
+        "minimum_length": "msDS-MinimumPasswordLength",
+        "password_history": "msDS-PasswordHistoryLength",
+        "minimum_age": "msDS-MinimumPasswordAge",
+        "complexity": "msDS-PasswordComplexityEnabled",
+        "reversible_encryption": "msDS-PasswordReversibleEncryptionEnabled",
+        "observation_window": "msDS-LockoutObservationWindow",
+        "lockout_duration": "msDS-LockoutDuration",
+        "lockout_threshold": "msDS-LockoutThreshold",
+    }
+    pso_weak_settings = {
+        setting
+        for pso in fine_grained
+        if pso.applies_to or pso is resultant_pso
+        for setting, status in password_policy_assessment(pso.settings).items()
+        if status.startswith("[red]")
+    }
+    policy_proof = {
+        "password-policy": tuple(
+            rf"^  {default_attributes[setting]}:" for setting in weak_settings
+            if setting in default_attributes
+        ),
+        "password-policy-fine-grained": tuple(
+            rf"^  {pso_attributes[setting]}:" for setting in sorted(pso_weak_settings)
+            if setting in pso_attributes
+        ),
+    }
     finding.screenshot_steps.extend(
         ScreenshotStep(
             "Default password policy" if record.name == "password-policy"
             else "Fine-grained password policies",
             format_check_evidence(record),
+            policy_proof[record.name],
         )
         for record in policy_evidence
         if record.name in {"password-policy", "password-policy-fine-grained"}
@@ -642,8 +677,7 @@ def run_password_not_required_checks(
     for finding in findings:
         finding.screenshot_steps.extend(
             ScreenshotStep(
-                "Accounts with PASSWD_NOTREQD", format_check_evidence(record),
-                tuple(rf"^\s+'{name}'$" for name in row_patterns(finding)),
+                "Accounts with PASSWD_NOTREQD", format_check_evidence(record), (r"^Filter:",),
             )
             for record in evidence if record.name == "password-not-required"
         )
@@ -686,7 +720,7 @@ def run_password_never_expires_checks(
         finding.screenshot_steps.extend(
             ScreenshotStep(
                 "Accounts with non-expiring passwords", format_check_evidence(record),
-                tuple(rf"^\s+'{name}'$" for name in row_patterns(finding)),
+                (r"^Filter:",),
             )
             for record in evidence if record.name == "password-never-expires"
         )
@@ -921,7 +955,7 @@ def run_maq_checks(
                     output = f"Target DC: {session_data['dc_ip']}\n{output}"
                 screenshot_steps.append(ScreenshotStep(
                     title, output,
-                    (r"ms-DS-MachineAccountQuota", r"^Result: authenticated"),
+                    (r"^(?:LDAP )?Result:",),
                 ))
             previous_title = title
         for finding in generated_findings:
@@ -1062,9 +1096,10 @@ def run_dns_checks(
             if title == previous_title:
                 screenshot_steps[-1].output += f"\n{output}"
             else:
-                screenshot_steps.append(ScreenshotStep(
-                    title, output, (r"successfully added", r"^Result: confirmed"),
-                ))
+                proof = (r"successfully added", r"^Result: confirmed")
+                if title.startswith("3."):
+                    proof = (r"successfully removed",)
+                screenshot_steps.append(ScreenshotStep(title, output, proof))
             previous_title = title
         for finding in findings:
             finding.screenshot_steps.extend(screenshot_steps)

@@ -101,6 +101,14 @@ def test_screenshot_step_marks_only_proof_lines_and_escapes_them():
     assert preview.count("<mark") == 1
 
 
+def test_screenshot_highlight_can_depend_on_previous_line():
+    finding = Finding("T-001", "T", "", "")
+    finding.screenshot_steps.append(ScreenshotStep(
+        "", "a\nResponse: ok\nb\nResponse: ok", (r"(?<=a\n)Response: ok",),
+    ))
+
+    assert html._screenshot_preview(finding).count("<mark") == 1
+
 def test_screenshot_cards_do_not_substitute_report_prose_for_missing_output():
     finding = Finding(
         "TEST-001", "Example <finding>", "", "",

@@ -86,11 +86,23 @@ def _evidence_body(finding: Finding) -> str:
 
 def _highlight_output(step: ScreenshotStep) -> str:
     """Escape the output and mark the lines matching the step's proof patterns."""
-    patterns = [re.compile(pattern, re.IGNORECASE) for pattern in step.highlights]
+    # Patterns run over the whole output so they can use look-arounds across lines.
+    raw_lines = step.output.split("\n")
+    starts = [0]
+    for line in raw_lines:
+        starts.append(starts[-1] + len(line) + 1)
+    marked: set[int] = set()
+    for pattern in step.highlights:
+        for match in re.finditer(pattern, step.output, re.IGNORECASE | re.MULTILINE):
+            if match.end() == match.start():
+                continue
+            for index in range(len(raw_lines)):
+                if starts[index] < match.end() and starts[index + 1] > match.start():
+                    marked.add(index)
     lines = []
-    for line in step.output.split("\n"):
+    for index, line in enumerate(raw_lines):
         text = escape(line)
-        if any(pattern.search(line) for pattern in patterns):
+        if index in marked:
             text = f'<mark class="screenshot-proof">{text}</mark>'
         lines.append(text)
     return "\n".join(lines)

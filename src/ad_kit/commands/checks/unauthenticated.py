@@ -31,6 +31,7 @@ from ad_kit.core.console import (
     print_section,
     print_warning,
 )
+from ad_kit.core.evidence_view import cap_listing, sample_ldap_objects
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.findings import format_counted_commentary, load_finding
@@ -178,7 +179,9 @@ def run_ldap_checks() -> None:
         prefix = "ldap-anonymous-users-" if finding.id == "LDAP-003" else "ldap-"
         names = {f"{prefix}{host}" for host in finding.affected_assets}
         proof = {
-            "LDAP-001": (r"^Response: bind succeeded",),
+            "LDAP-001": (
+                r"(?<=empty username and password\n)Response: bind succeeded",
+            ),
             "LDAP-002": (r"^Channel binding result: Never",),
             "LDAP-003": (r"^Bind response: success", r"^Search response: success"),
         }.get(finding.id, ())
@@ -313,9 +316,11 @@ def run_tombstone_checks(
                     if line.lstrip().lower().startswith("description:") else line
                     for line in record.stdout.splitlines()
                 )
-                finding.screenshot_steps.append(
-                    ScreenshotStep("Deleted object access", format_check_evidence(record, output))
-                )
+                finding.screenshot_steps.append(ScreenshotStep(
+                    "Deleted object access",
+                    format_check_evidence(record, sample_ldap_objects(output)),
+                    (r"^Control: show deleted objects", r"^Search response: success"),
+                ))
         findings.append(finding)
 
     record_findings(findings)
@@ -1016,10 +1021,13 @@ def run_smb_checks(
             proof = {
                 "SMB-001": (r"^SMB signing required: no",),
                 "SMB-002": (r"^SMBv1 negotiation: accepted",),
+                "SMB-003": (r"^Method:",),
+                "SMB-004": (r"^Share: .*permissions:.*\bWRITE\b",),
             }.get(finding.id, ())
-            finding.screenshot_steps.append(
-                ScreenshotStep("", format_check_evidence(record), proof)
-            )
+            output = format_check_evidence(record)
+            if finding.id == "SMB-003":
+                output = cap_listing(output)
+            finding.screenshot_steps.append(ScreenshotStep("", output, proof))
         if finding.screenshot_steps:
             affected_dcs = any(
                 host.rstrip(".").casefold() in dcs for host in finding.affected_assets
@@ -1064,7 +1072,7 @@ def run_asreproast_checks(
 
     for finding in findings:
         finding.screenshot_steps.extend(
-            ScreenshotStep("AS-REP responses", format_check_evidence(record), (r"\[REDACTED\]",))
+            ScreenshotStep("AS-REP responses", format_check_evidence(record))
             for record in asrep_evidence if record.name == "asreproast-hashes"
         )
     record_findings(findings)
@@ -1089,7 +1097,7 @@ def run_asreproast_checks(
                 )
             for finding in privileged_findings:
                 finding.screenshot_steps.extend(
-                    ScreenshotStep("AS-REP responses", format_check_evidence(record), (r"\[REDACTED\]",))
+                    ScreenshotStep("AS-REP responses", format_check_evidence(record))
                     for record in asrep_evidence if record.name == "asreproast-hashes"
                 )
             record_findings(privileged_findings)

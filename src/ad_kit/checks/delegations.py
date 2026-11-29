@@ -360,8 +360,18 @@ def delegation_check(
             "The following privileged "
             f"{count_form(len(privileged_delegated_accounts), 'account was', 'accounts were')} "
             "configured with a Kerberos delegation mechanism:",
-            ("Account",),
-            [(account,) for account in privileged_delegated_accounts],
+            ("Account", "Delegation Type"),
+            [
+                (
+                    account,
+                    "Unconstrained and Constrained with Protocol Transition"
+                    if account in privileged_unconstrained
+                    and account in privileged_protocol_transition
+                    else "Unconstrained" if account in privileged_unconstrained
+                    else "Constrained with Protocol Transition",
+                )
+                for account in privileged_delegated_accounts
+            ],
         )
         finding.evidence_in_commentary = True
         findings.append(finding)
