@@ -1,9 +1,10 @@
 """Collect findings from checks and write the requested reports."""
 
+from dataclasses import replace
 from pathlib import Path
 
 from ad_kit.core.console import console, print_warning
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.util import count_form
 from ad_kit.reporting import html, json, sureformat
 
@@ -35,21 +36,51 @@ _SUPERSEDED_BY = {"ASREP-002": "ASREP-001", "KERB-002": "KERB-001"}
 
 
 def record_findings(findings: list[Finding]) -> None:
-    """Collect all findings for the HTML and JSON exports.
-
-    A privileged variant (-002) already implies its base finding (-001), so
-    the base finding is dropped from the report once the variant is raised.
-    """
+    """Collect all findings for the HTML and JSON exports."""
     _findings.extend(findings)
     json.collect(findings)
-    superseded = {
-        _SUPERSEDED_BY[finding.id]
-        for finding in _findings
-        if finding.id in _SUPERSEDED_BY
-    }
-    if superseded:
-        _findings[:] = [f for f in _findings if f.id not in superseded]
-        json.discard(superseded)
+
+
+def _fold_base_findings(findings: list[Finding]) -> list[Finding]:
+    """Merge each base finding (-001) into its privileged variant (-002).
+
+    The privileged variant already implies the base finding, so the HTML
+    report shows one finding listing every account, with privileged group
+    membership where it applies.
+    """
+    by_id = {finding.id: finding for finding in findings}
+    folded: dict[str, Finding] = {}
+    for variant_id, base_id in _SUPERSEDED_BY.items():
+        variant, base = by_id.get(variant_id), by_id.get(base_id)
+        if variant is None or base is None:
+            continue
+        merged = replace(variant)
+        if base.evidence_table and variant.evidence_table:
+            groups = {
+                row[0].casefold(): row[1] for row in variant.evidence_table.rows
+            }
+            merged.evidence_table = EvidenceTable(
+                base.evidence_table.introduction,
+                ("Account", "Privileged Group"),
+                [
+                    (row[0], groups.get(row[0].casefold(), "-"))
+                    for row in base.evidence_table.rows
+                ],
+            )
+        merged.affected_assets = sorted(
+            set(variant.affected_assets) | set(base.affected_assets)
+        )
+        known = {(step.title, step.output) for step in merged.screenshot_steps}
+        merged.screenshot_steps = merged.screenshot_steps + [
+            step for step in base.screenshot_steps
+            if (step.title, step.output) not in known
+        ]
+        folded[variant_id] = merged
+    return [
+        folded.get(finding.id, finding)
+        for finding in findings
+        if finding.id not in {_SUPERSEDED_BY[v] for v in folded}
+    ]
 
 
 def record_incomplete(
@@ -68,7 +99,7 @@ def write_reports(
 ) -> None:
     """Write the full HTML report and the selected integration export."""
     basename = f"ad-kit_findings_{run_name}"
-    html.write_report(_findings, directory / f"{basename}.html", _incomplete)
+    html.write_report(_fold_base_findings(_findings), directory / f"{basename}.html", _incomplete)
     if _incomplete:
         console.print()
         print_warning(

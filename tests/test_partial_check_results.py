@@ -33,22 +33,31 @@ def test_final_incomplete_warning_is_separated_from_evidence(monkeypatch, tmp_pa
     results.reset()
 
 
-def test_privileged_variant_replaces_base_finding():
+def test_html_folds_base_finding_into_privileged_variant(tmp_path):
     from ad_kit.reporting import json as json_report
 
-    results.reset()
-    results.record_findings([
-        Finding("ASREP-001", "AS-REP", "", ""),
-        Finding("KERB-001", "Kerberoast", "", ""),
-        Finding("PASS-001", "Other", "", ""),
+    base = Finding("KERB-001", "Kerberoast", "", "")
+    base.evidence_table = EvidenceTable("All:", ("Account", "Privileged Group"), [
+        ("svc", "-"), ("adm", "Domain Admins"),
     ])
-    results.record_findings([Finding("ASREP-002", "AS-REP", "", "")])
-    results.record_findings([Finding("KERB-002", "Kerberoast", "", "")])
+    variant = Finding("KERB-002", "Kerberoast", "", "")
+    variant.evidence_table = EvidenceTable("Priv:", ("Account", "Privileged Group"), [
+        ("adm", "Domain Admins"),
+    ])
+    other = Finding("PASS-001", "Other", "", "")
 
-    assert [f.id for f in results._findings] == ["PASS-001", "ASREP-002", "KERB-002"]
-    assert [f["id"] for f in json_report.get_findings()] == [
-        "ASREP-002", "KERB-002", "PASS-001"
+    folded = results._fold_base_findings([base, variant, other])
+
+    assert [f.id for f in folded] == ["KERB-002", "PASS-001"]
+    assert folded[0].evidence_table.rows == [("svc", "-"), ("adm", "Domain Admins")]
+    assert variant.evidence_table.rows == [("adm", "Domain Admins")]
+    assert [f.id for f in results._fold_base_findings([base, other])] == [
+        "KERB-001", "PASS-001"
     ]
+
+    results.reset()
+    results.record_findings([base, variant])
+    assert [f["id"] for f in json_report.get_findings()] == ["KERB-001", "KERB-002"]
     results.reset()
 
 
