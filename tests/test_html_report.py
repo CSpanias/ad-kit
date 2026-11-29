@@ -88,6 +88,19 @@ def test_screenshot_cards_render_structured_evidence_and_escape_values():
     assert "background: #ffffcc; border: 1px solid #a52b26" in report
 
 
+def test_screenshot_step_marks_only_proof_lines_and_escapes_them():
+    finding = Finding("T-001", "T", "", "")
+    finding.screenshot_steps.append(ScreenshotStep(
+        "", "Target: dc\nResponse: <bind> succeeded\nChannel binding result: Never",
+        (r"^Response: .* succeeded",),
+    ))
+
+    preview = html._screenshot_preview(finding)
+
+    assert '<mark class="screenshot-proof">Response: &lt;bind&gt; succeeded</mark>' in preview
+    assert preview.count("<mark") == 1
+
+
 def test_screenshot_cards_do_not_substitute_report_prose_for_missing_output():
     finding = Finding(
         "TEST-001", "Example <finding>", "", "",

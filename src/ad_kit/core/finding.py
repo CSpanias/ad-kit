@@ -27,6 +27,7 @@ class ScreenshotEvidence:
 class ScreenshotStep:
     title: str
     output: str = ""
+    highlights: tuple[str, ...] = ()
 
 
 @dataclass

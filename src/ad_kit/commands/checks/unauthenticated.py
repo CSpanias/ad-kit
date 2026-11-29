@@ -177,8 +177,13 @@ def run_ldap_checks() -> None:
     for finding in ldap_findings:
         prefix = "ldap-anonymous-users-" if finding.id == "LDAP-003" else "ldap-"
         names = {f"{prefix}{host}" for host in finding.affected_assets}
+        proof = {
+            "LDAP-001": (r"^Response: bind succeeded",),
+            "LDAP-002": (r"^Channel binding result: Never",),
+            "LDAP-003": (r"^Bind response: success", r"^Search response: success"),
+        }.get(finding.id, ())
         finding.screenshot_steps.extend(
-            ScreenshotStep(finding.title, format_check_evidence(record))
+            ScreenshotStep(finding.title, format_check_evidence(record), proof)
             for record in evidence if record.name in names
         )
     record_findings(ldap_findings)
@@ -1008,8 +1013,12 @@ def run_smb_checks(
         for record in records:
             if record.name not in record_names:
                 continue
+            proof = {
+                "SMB-001": (r"^SMB signing required: no",),
+                "SMB-002": (r"^SMBv1 negotiation: accepted",),
+            }.get(finding.id, ())
             finding.screenshot_steps.append(
-                ScreenshotStep("", format_check_evidence(record))
+                ScreenshotStep("", format_check_evidence(record), proof)
             )
         if finding.screenshot_steps:
             affected_dcs = any(

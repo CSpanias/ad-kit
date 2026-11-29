@@ -4,7 +4,7 @@ import re
 from html import escape
 from pathlib import Path
 
-from ad_kit.core.finding import EvidenceTable, Finding
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.util import count_form
 from ad_kit.reporting.introductions import (
     group_findings,
@@ -84,13 +84,25 @@ def _evidence_body(finding: Finding) -> str:
     return body + _list_section("", finding.evidence, ordered=True)
 
 
+def _highlight_output(step: ScreenshotStep) -> str:
+    """Escape the output and mark the lines matching the step's proof patterns."""
+    patterns = [re.compile(pattern, re.IGNORECASE) for pattern in step.highlights]
+    lines = []
+    for line in step.output.split("\n"):
+        text = escape(line)
+        if any(pattern.search(line) for pattern in patterns):
+            text = f'<mark class="screenshot-proof">{text}</mark>'
+        lines.append(text)
+    return "\n".join(lines)
+
+
 def _screenshot_preview(finding: Finding) -> str:
     cards = []
     if finding.screenshot_steps:
         steps = "".join(
             '<div class="screenshot-step">'
             + (f'<p class="screenshot-summary">{escape(step.title)}</p>' if step.title else "")
-            + f'<pre class="screenshot-output">{escape(step.output)}</pre></div>'
+            + f'<pre class="screenshot-output">{_highlight_output(step)}</pre></div>'
             for step in finding.screenshot_steps
         )
         cards.append(f'<section class="screenshot-card">{steps}</section>')
@@ -257,6 +269,9 @@ def render_html(findings: list[Finding], incomplete: list[str] | None = None) ->
     .screenshot-output {{
       margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
       font: 14px/1.5 ui-monospace, monospace;
+    }}
+    .screenshot-proof {{
+      background: #fff2a8; color: inherit; box-shadow: 0 0 0 2px #fff2a8;
     }}
     .copy-controls {{ margin: .75rem 0; }}
     .text {{ white-space: pre-wrap; line-height: 1.55; }}
