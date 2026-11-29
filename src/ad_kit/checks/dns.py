@@ -143,8 +143,8 @@ def dns_record_creation_check(
         finding.show_evidence_heading = False
 
         finding.evidence.append(
-            f"Authenticated user '`{username}`' successfully created DNS "
-            f"record '`{record_name}.{domain}`'."
+            f"Authenticated             user `{username}` successfully created DNS "
+                        f"record `{record_name}.{domain}`."
         )
 
         findings.append(finding)
