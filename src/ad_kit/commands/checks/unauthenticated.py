@@ -281,7 +281,7 @@ def run_tombstone_checks(
             names = result["sam_account_names"]
             shown = ", ".join(names[:4])
             if len(names) > 4:
-                shown += f", [REDACTED] ({len(names) - 4} more)"
+                shown += f" (+{len(names) - 4} more)"
             rows.append((
                 dc_hostname,
                 str(deleted_objects),
