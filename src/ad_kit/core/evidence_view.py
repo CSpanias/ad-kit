@@ -81,13 +81,13 @@ def select_ldap_objects(
 
 
 def select_ldap_flag_objects(
-    text: str, attribute: str, value: str, *, limit: int = LIST_LIMIT
+    text: str, attribute: str, value: str, *, limit: int = LIST_LIMIT, noun: str = "objects"
 ) -> str:
     """Keep only LDAP objects that carry an attribute with exactly the given value."""
     line_text = f"  {attribute}: {ascii(value)}".casefold()
     header, blocks, footer = _ldap_blocks(text)
     selected = [block for block in blocks if any(line.casefold() == line_text for line in block)]
-    return _render_objects(header, selected, footer, limit)
+    return _render_objects(header, selected, footer, limit, noun)
 
 
 def sample_ldap_objects(text: str, shown: int = 3) -> str:
@@ -109,7 +109,8 @@ def ldap_header(text: str) -> str:
 
 
 def _render_objects(
-    header: list[str], selected: list[list[str]], footer: list[str], limit: int
+    header: list[str], selected: list[list[str]], footer: list[str], limit: int,
+    noun: str = "objects",
 ) -> str:
     shown = selected
     omitted = 0
@@ -120,13 +121,14 @@ def _render_objects(
     for block in shown:
         lines.extend(block)
     if omitted:
-        lines.append(f"(+{omitted} more objects)")
+        lines.append(f"(+{omitted} more {noun})")
     lines.extend(footer)
     return "\n".join(lines)
 
 
 def condense_groups(
-    text: str, groups: list[str], members: list[str] | None = None, *, limit: int = LIST_LIMIT
+    text: str, groups: list[str], members: list[str] | None = None, *,
+    limit: int = LIST_LIMIT, only_with_members: bool = False,
 ) -> str:
     """Keep the requested ``Group:`` lines and, optionally, only the listed members."""
     wanted_groups = {group.casefold() for group in groups}
@@ -143,12 +145,12 @@ def condense_groups(
         end = index + 1
         while end < len(lines) and lines[end].startswith("  "):
             end += 1
-        if match.group(1).casefold() in wanted_groups:
+        kept = [item for item in lines[index + 1:end] if item.strip().casefold() in wanted_members]
+        if match.group(1).casefold() in wanted_groups and (kept or not only_with_members):
             result.append(line)
-            kept = [item for item in lines[index + 1:end] if item.strip().casefold() in wanted_members]
             result.extend(kept[:limit])
-            hidden = (end - index - 1) - len(kept[:limit])
-            if hidden > 0 and kept:
+            hidden = len(kept) - len(kept[:limit])
+            if hidden > 0:
                 result.append(_more(hidden))
         index = end
     return "\n".join(result)

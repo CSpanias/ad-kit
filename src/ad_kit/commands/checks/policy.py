@@ -577,9 +577,12 @@ def run_password_policy_checks(
             rf"^  {default_attributes[setting]}:" for setting in weak_settings
             if setting in default_attributes
         ),
-        "password-policy-fine-grained": tuple(
-            rf"^  {pso_attributes[setting]}:" for setting in sorted(pso_weak_settings)
-            if setting in pso_attributes
+        "password-policy-fine-grained": (
+            r"^Object:", r"^  name:", r"^  msDS-PSOAppliesTo:",
+            *(
+                rf"^  {pso_attributes[setting]}:" for setting in sorted(pso_weak_settings)
+                if setting in pso_attributes
+            ),
         ),
     }
     finding.screenshot_steps.extend(
@@ -677,7 +680,8 @@ def run_password_not_required_checks(
     for finding in findings:
         finding.screenshot_steps.extend(
             ScreenshotStep(
-                "Accounts with PASSWD_NOTREQD", format_check_evidence(record), (r"^Filter:",),
+                "Accounts with PASSWD_NOTREQD", format_check_evidence(record),
+                (r"^Filter:", r"^Search response:"),
             )
             for record in evidence if record.name == "password-not-required"
         )
@@ -720,7 +724,7 @@ def run_password_never_expires_checks(
         finding.screenshot_steps.extend(
             ScreenshotStep(
                 "Accounts with non-expiring passwords", format_check_evidence(record),
-                (r"^Filter:",),
+                (r"^Filter:", r"^Search response:"),
             )
             for record in evidence if record.name == "password-never-expires"
         )

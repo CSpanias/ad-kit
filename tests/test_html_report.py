@@ -101,6 +101,18 @@ def test_screenshot_step_marks_only_proof_lines_and_escapes_them():
     assert preview.count("<mark") == 1
 
 
+def test_screenshot_highlight_marks_only_named_part_of_line():
+    finding = Finding("T-001", "T", "", "")
+    finding.screenshot_steps.append(ScreenshotStep(
+        "", "Filter: (a=1)(b=<2>)", (r"(?P<hl>\(b=<2>\))",),
+    ))
+
+    assert (
+        'Filter: (a=1)<mark class="screenshot-proof">(b=&lt;2&gt;)</mark>'
+        in html._screenshot_preview(finding)
+    )
+
+
 def test_screenshot_highlight_can_depend_on_previous_line():
     finding = Finding("T-001", "T", "", "")
     finding.screenshot_steps.append(ScreenshotStep(

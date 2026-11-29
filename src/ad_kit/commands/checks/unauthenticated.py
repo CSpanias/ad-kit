@@ -1015,9 +1015,8 @@ def run_smb_checks(
             record_names = {f"smb-share-access-{host}" for host in finding.affected_assets}
         else:
             continue
-        for record in records:
-            if record.name not in record_names:
-                continue
+        matching = [record for record in records if record.name in record_names]
+        for record in matching[:1]:
             proof = {
                 "SMB-001": (r"^SMB signing required: no",),
                 "SMB-002": (r"^SMBv1 negotiation: accepted",),
@@ -1027,6 +1026,8 @@ def run_smb_checks(
             output = format_check_evidence(record)
             if finding.id == "SMB-003":
                 output = cap_listing(output)
+            if len(matching) > 1:
+                output += f"\n\n(+{len(matching) - 1} more hosts)"
             finding.screenshot_steps.append(ScreenshotStep("", output, proof))
         if finding.screenshot_steps:
             affected_dcs = any(

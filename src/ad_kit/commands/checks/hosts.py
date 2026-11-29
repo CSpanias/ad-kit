@@ -165,15 +165,29 @@ def run_scriptpath_checks(
             f"ScriptPath: {result['script_path']}",
             f"Resolved Path: {result['resolved_path']}",
             f"Standard User Write Access: {result['standard_user_writable']}",
+        ]
+        if result["acl_entries"]:
+            lines.append("ACL Entries:")
+            lines.extend(f"  {entry}" for entry in result["acl_entries"])
+        if result["error"]:
+            lines.append(f"Notes: {result['error']}")
+        evidence_lines.extend([
+            *lines[:4],
             f"ACL Entries: {'; '.join(result['acl_entries']) or 'Unavailable'}",
             f"Notes: {result['error'] or 'None'}",
-        ]
-        evidence_lines.extend([*lines, ""])
+            "",
+        ])
         if result["standard_user_writable"] == "Yes":
             output = "\n".join(lines)
             if std_pass:
                 output = output.replace(std_pass, "[REDACTED]")
-            screenshot_steps.append(ScreenshotStep("Writable logon script", output, (r"^Standard User Write Access: Yes",)))
+            screenshot_steps.append(ScreenshotStep(
+                "Writable logon script", output,
+                (r"^User:", r"^ScriptPath:", r"^Standard User Write Access: Yes"),
+            ))
+    if len(screenshot_steps) > 1:
+        screenshot_steps[0].output += f"\n\n(+{len(screenshot_steps) - 1} more scripts)"
+        del screenshot_steps[1:]
     (get_evidence_dir() / "scriptpath-permissions.txt").write_text(
         "\n".join(evidence_lines),
         encoding="utf-8",

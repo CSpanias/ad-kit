@@ -92,18 +92,38 @@ def _highlight_output(step: ScreenshotStep) -> str:
     for line in raw_lines:
         starts.append(starts[-1] + len(line) + 1)
     marked: set[int] = set()
+    partial: dict[int, list[tuple[int, int]]] = {}
     for pattern in step.highlights:
         for match in re.finditer(pattern, step.output, re.IGNORECASE | re.MULTILINE):
             if match.end() == match.start():
+                continue
+            if "hl" in match.re.groupindex and match.group("hl"):
+                # A named "hl" group marks only that part of its line.
+                index = next(
+                    i for i in range(len(raw_lines)) if starts[i + 1] > match.start("hl")
+                )
+                partial.setdefault(index, []).append(
+                    (match.start("hl") - starts[index], match.end("hl") - starts[index])
+                )
                 continue
             for index in range(len(raw_lines)):
                 if starts[index] < match.end() and starts[index + 1] > match.start():
                     marked.add(index)
     lines = []
     for index, line in enumerate(raw_lines):
-        text = escape(line)
         if index in marked:
-            text = f'<mark class="screenshot-proof">{text}</mark>'
+            text = f'<mark class="screenshot-proof">{escape(line)}</mark>'
+        elif index in partial:
+            text, position = "", 0
+            for begin, end in sorted(partial[index]):
+                if begin < position:
+                    continue
+                text += escape(line[position:begin])
+                text += f'<mark class="screenshot-proof">{escape(line[begin:end])}</mark>'
+                position = end
+            text += escape(line[position:])
+        else:
+            text = escape(line)
         lines.append(text)
     return "\n".join(lines)
 

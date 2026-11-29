@@ -698,7 +698,7 @@ def test_smb_signing_finding_summarises_affected_systems(
                 host.rstrip(".").casefold() not in normalized_controllers for host in unsigned
             ) else "")
         ]
-        assert len(finding.screenshot_steps) == len(unsigned)
+        assert len(finding.screenshot_steps) == 1
         assert finding.title == "SMB Signing Not Enforced"
         assert finding.evidence_table.columns == ("Host", "SMB Signing")
         report = html.render_html([finding])

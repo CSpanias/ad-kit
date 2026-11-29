@@ -96,8 +96,10 @@ def run_privileged_group_checks(
                 if record.name == "privileged-enabled-users":
                     title = "Enabled user accounts"
                     if finding.id == "PRIV-002":
-                        view = select_ldap_flag_objects(record.stdout, "adminCount", "1")
-                        proof = (r"^Search response:", r"^  adminCount: '1'$")
+                        view = select_ldap_flag_objects(
+                            record.stdout, "adminCount", "1", noun="accounts"
+                        )
+                        proof = (r"^Filter:", r"^Search response:", r"^Object:")
                     else:
                         view = ldap_header(record.stdout)
                         proof = (r"^Search response:",)
@@ -122,13 +124,17 @@ def run_privileged_group_checks(
             )
         for finding in builtin_account_findings:
             account = finding.evidence_table.rows[0][1]
+            rid = "501" if "501" in finding.evidence_table.introduction else "500"
             finding.screenshot_steps.extend(
                 ScreenshotStep(
                     "Built-in account status",
                     format_check_evidence(
                         record, select_ldap_objects(record.stdout, "sAMAccountName", [account])
                     ),
-                    (r"^Object:", r"^  sAMAccountName:"),
+                    (
+                        rf"(?P<hl>\(objectSid=S-[\d-]+-{rid}\))",
+                        r"^Object:", r"^  sAMAccountName:",
+                    ),
                 )
                 for record in builtin_evidence if record.name == "builtin-account-status"
             )
@@ -339,11 +345,23 @@ def run_delegation_checks(
             str(row[-1] if finding.id == "DELEG-004" else row[0]).rsplit("\\", 1)[-1]
             for row in (finding.evidence_table.rows if finding.evidence_table else [])
         })
+        uac = r"\(userAccountControl:1\.2\.840\.113556\.1\.4\.803:={}\)"
+        unconstrained_filter = rf"(?P<hl>{uac.format(524288)})"
+        transition_filter = rf"(?P<hl>{uac.format(16777216)})"
         proof = {
-            "DELEG-001": (r"^  sAMAccountName:", r"^  userAccountControl:"),
-            "DELEG-002": (r"^  sAMAccountName:", r"^  msDS-AllowedToDelegateTo:", r"^  userAccountControl:"),
-            "DELEG-003": (r"^  sAMAccountName:", r"^  userAccountControl:", r"^  msDS-AllowedToDelegateTo:"),
-            "DELEG-004": (r"^  sAMAccountName:", r"^  msDS-AllowedToActOnBehalfOfOtherIdentity:"),
+            "DELEG-001": (unconstrained_filter, r"^  sAMAccountName:", r"^  userAccountControl:"),
+            "DELEG-002": (
+                transition_filter, r"^  sAMAccountName:", r"^  msDS-AllowedToDelegateTo:",
+                r"^  userAccountControl:",
+            ),
+            "DELEG-003": (
+                unconstrained_filter, transition_filter, r"^  sAMAccountName:",
+                r"^  userAccountControl:", r"^  msDS-AllowedToDelegateTo:",
+            ),
+            "DELEG-004": (
+                r"(?P<hl>\(msDS-AllowedToActOnBehalfOfOtherIdentity=\*\))",
+                r"^  sAMAccountName:", r"^  msDS-AllowedToActOnBehalfOfOtherIdentity:",
+            ),
         }.get(finding.id, ())
         for record in evidence:
             if record.name != "delegation-find":
@@ -426,9 +444,9 @@ def run_kerberoast_checks(
                     format_check_evidence(record, condense_groups(
                         record.stdout,
                         re.findall(r"^Group: (.+?); members: \d+$", record.stdout, re.MULTILINE),
-                        names,
+                        names, only_with_members=True,
                     )),
-                    tuple(rf"^  '{re.escape(name)}'$" for name in names),
+                    tuple(rf"^  '{re.escape(name)}'$" for name in names) + (r"^Group:",),
                 ))
     record_findings(findings)
 
@@ -499,16 +517,25 @@ def run_adcs_checks(
             r"ESC15\s*:",
         ),
     }
+    def drop_info_lines(text: str) -> str:
+        return "\n".join(
+            line for line in text.split("\n") if not line.lstrip().startswith("[*]")
+        ).strip("\n")
+
     for finding in findings:
         assets = _table_names(finding)
-        finding.screenshot_steps.extend(
-            ScreenshotStep(
-                "AD CS configuration",
-                format_check_evidence(record, select_certipy_blocks(record.stdout, assets)),
-                esc_proof.get(finding.id, ()),
+        for record in evidence:
+            if record.name != "adcs-find":
+                continue
+            quiet = CheckEvidence(
+                record.name, record.command,
+                drop_info_lines(record.stdout), drop_info_lines(record.stderr),
             )
-            for record in evidence if record.name == "adcs-find"
-        )
+            finding.screenshot_steps.append(ScreenshotStep(
+                "AD CS configuration",
+                format_check_evidence(quiet, select_certipy_blocks(quiet.stdout, assets)),
+                esc_proof.get(finding.id, ()),
+            ))
     record_findings(findings)
 
 def run_ldap_info_checks(
@@ -651,8 +678,10 @@ def run_ldap_info_checks(
             if record.name != "ldap-info":
                 continue
             output = re.sub(
-                r"(?im)^(  (?:description|info|userPassword|unixUserPassword): ).*$",
-                r"\1[REDACTED]",
+                r"(?im)^(  (?:description|info|userPassword|unixUserPassword): )(?P<value>.*)$",
+                lambda m: (
+                    m.group(1) + m.group("value").lstrip("'\"")[:3] + "[REDACTED]"
+                ),
                 record.stdout,
             )
             finding.screenshot_steps.append(
