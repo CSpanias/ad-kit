@@ -572,11 +572,11 @@ def test_direct_multiple_checks_write_one_combined_report(monkeypatch, tmp_path)
 )
 def test_cli_dispatches_checks(monkeypatch, args, expected):
     calls = []
-    monkeypatch.setattr(check, "run_checks", lambda: calls.append("all") or True)
+    monkeypatch.setattr(check, "run_checks", lambda **_kwargs: calls.append("all") or True)
     monkeypatch.setattr(
         check,
         "run_selected_checks",
-        lambda modules: calls.append(modules) or True,
+        lambda modules, **_kwargs: calls.append(modules) or True,
     )
 
     result = CliRunner().invoke(app, args, input="y\n")

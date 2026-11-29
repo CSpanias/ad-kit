@@ -228,6 +228,10 @@ def check_callback(
     exclude: list[str] | None = typer.Option(
         None, "--exclude", help="Exclude space-separated checks; place this option last.",
     ),
+    screenshot_images: bool = typer.Option(
+        False, "--screenshot-images",
+        help="Also export each finding's screenshot evidence as a PNG (requires Playwright).",
+    ),
 ) -> None:
     """
     Execute assessment checks.
@@ -235,14 +239,14 @@ def check_callback(
     If no specific check module is supplied, all assessment checks are executed.
     """
 
-    ctx.obj = (csacyber, workers, exclude or [])
+    ctx.obj = (csacyber, workers, exclude or [], screenshot_images)
     if ctx.invoked_subcommand is None:
-        _run_check_command(None, csacyber, workers or 4, exclude or [])
+        _run_check_command(None, csacyber, workers or 4, exclude or [], screenshot_images)
 
 
 def _run_check_command(
     modules: list[str] | None, csacyber: bool, workers: int,
-    exclude: list[str],
+    exclude: list[str], export_images: bool = False,
 ) -> None:
     if len(exclude) > 1:
         raise typer.BadParameter(
@@ -289,18 +293,22 @@ def _run_check_command(
             if csacyber:
                 if modules is None:
                     if excluded:
-                        success = check.run_checks(csacyber=True, exclude=excluded)
+                        success = check.run_checks(
+                            csacyber=True, exclude=excluded, export_images=export_images
+                        )
                     else:
-                        success = check.run_checks(csacyber=True)
+                        success = check.run_checks(csacyber=True, export_images=export_images)
                 else:
-                    success = check.run_selected_checks(modules, csacyber=True)
+                    success = check.run_selected_checks(
+                        modules, csacyber=True, export_images=export_images
+                    )
             elif modules is None:
                 if excluded:
-                    success = check.run_checks(exclude=excluded)
+                    success = check.run_checks(exclude=excluded, export_images=export_images)
                 else:
-                    success = check.run_checks()
+                    success = check.run_checks(export_images=export_images)
             else:
-                success = check.run_selected_checks(modules)
+                success = check.run_selected_checks(modules, export_images=export_images)
     except typer.Exit:
         raise
     except (ADKitError, ValueError, RuntimeError) as exc:
@@ -312,15 +320,16 @@ def _run_check_command(
 
 def _check_options(
     ctx: typer.Context, csacyber: bool, workers: int | None,
-    exclude: list[str] | None,
-) -> tuple[bool, int, list[str]]:
-    parent_csacyber, parent_workers, parent_exclude = ctx.parent.obj
+    exclude: list[str] | None, screenshot_images: bool = False,
+) -> tuple[bool, int, list[str], bool]:
+    parent_csacyber, parent_workers, parent_exclude, parent_screenshot_images = ctx.parent.obj
     if workers is not None and parent_workers is not None:
         raise typer.BadParameter("Specify --workers only once.")
     return (
         csacyber or parent_csacyber,
         workers if workers is not None else parent_workers or 4,
         parent_exclude + (exclude or []),
+        screenshot_images or parent_screenshot_images,
     )
 
 #-------------------------------------------------------------------------------
@@ -342,12 +351,16 @@ def check_all(
     exclude: list[str] | None = typer.Option(
         None, "--exclude", help="Exclude space-separated checks; place this option last.",
     ),
+    screenshot_images: bool = typer.Option(
+        False, "--screenshot-images",
+        help="Also export each finding's screenshot evidence as a PNG (requires Playwright).",
+    ),
 ) -> None:
     """
     Execute all assessment checks.
     """
 
-    _run_check_command(None, *_check_options(ctx, csacyber, workers, exclude))
+    _run_check_command(None, *_check_options(ctx, csacyber, workers, exclude, screenshot_images))
 
 #-------------------------------------------------------------------------------
 # CHECK COMMANDS (generated dynamically from AVAILABLE_CHECKS)
@@ -372,10 +385,14 @@ def _make_check_command(module_name: str):
         exclude: list[str] | None = typer.Option(
             None, "--exclude", help="Exclude space-separated checks; place this option last.",
         ),
+        screenshot_images: bool = typer.Option(
+            False, "--screenshot-images",
+            help="Also export each finding's screenshot evidence as a PNG (requires Playwright).",
+        ),
     ) -> None:
         _run_check_command(
             [module_name, *(modules or [])],
-            *_check_options(ctx, csacyber, workers, exclude),
+            *_check_options(ctx, csacyber, workers, exclude, screenshot_images),
         )
 
     run_check.__name__ = (

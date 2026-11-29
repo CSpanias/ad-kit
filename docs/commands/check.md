@@ -93,6 +93,19 @@ LDAP, NoPAC, coercion, and SMB findings. Only confirmed
 affected hosts receive each finding. Domain-wide findings remain on the domain
 item. Findings without a SureFormat mapping are omitted with a warning.
 
+With `--screenshot-images`, each finding's screenshot evidence (the "ss evidence"
+cards in the HTML report) is also rasterized to a PNG under `ad-kit/images/`,
+one file per finding ID, instead of manually screenshotting the HTML. This
+needs the optional `playwright` dependency and its Chromium browser:
+
+```bash
+pip install ad-kit[images]
+playwright install chromium
+```
+
+If either is missing, ad-kit warns and continues without writing images; the
+HTML and JSON/XML reports are unaffected.
+
 Host items group SMB findings under TCP port 445, LDAP signing and anonymous
 bind findings under TCP port 389, and LDAP channel binding findings under TCP
 port 636. These are standard service ports, not independently verified open

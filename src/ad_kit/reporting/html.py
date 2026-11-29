@@ -128,7 +128,11 @@ def _highlight_output(step: ScreenshotStep) -> str:
     return "\n".join(lines)
 
 
-def _screenshot_preview(finding: Finding) -> str:
+def _screenshot_cards(finding: Finding) -> list[str]:
+    """Build the raw screenshot-card HTML fragments actually captured for a finding.
+
+    Returns an empty list when nothing was captured, without any placeholder text.
+    """
     cards = []
     if finding.screenshot_steps:
         steps = "".join(
@@ -149,7 +153,11 @@ def _screenshot_preview(finding: Finding) -> str:
             f'<p class="screenshot-summary">{escape(evidence.summary)}</p>'
             f'<dl class="screenshot-fields">{fields}</dl></section>'
         )
+    return cards
 
+
+def _screenshot_preview(finding: Finding) -> str:
+    cards = _screenshot_cards(finding)
     if not cards:
         content = "<p>No screenshot-ready check output was captured for this finding.</p>"
         cards.append(
@@ -161,6 +169,24 @@ def _screenshot_preview(finding: Finding) -> str:
         '<details class="screenshot-preview"><summary>Screenshot evidence</summary>'
         + "".join(cards)
         + "</details>"
+    )
+
+
+def screenshot_card_image_html(finding: Finding) -> str | None:
+    """Return a standalone HTML document with only this finding's captured cards.
+
+    Used to rasterize the "ss evidence" cards to PNG (see ``reporting.screenshots``).
+    Returns None when no screenshot evidence was captured for the finding.
+    """
+    cards = _screenshot_cards(finding)
+    if not cards:
+        return None
+    return (
+        '<!doctype html><html><head><meta charset="utf-8"><style>'
+        "body { margin: 0; background: #fff; } "
+        "#capture { display: inline-block; } "
+        f"{_SCREENSHOT_CSS}"
+        f'</style></head><body><div id="capture">{"".join(cards)}</div></body></html>'
     )
 
 
@@ -211,6 +237,37 @@ def _render_finding(finding: Finding) -> str:
         + "".join(details)
         + "</article>"
     )
+
+
+_SCREENSHOT_CSS = """
+    .screenshot-card {
+      background: #fff; color: #242424; border: 1px solid #000; padding: 28px 32px;
+      box-sizing: border-box; width: fit-content; max-width: min(100%, 786px);
+      margin: 1rem 0; font: 15px/1.5 system-ui, sans-serif;
+    }
+    .screenshot-summary {
+      display: inline-block; margin: 0 0 24px; padding: 5px 9px;
+      background: #ffffcc; border: 1px solid #a52b26; color: #a52b26;
+      font-weight: 650;
+    }
+    .screenshot-fields {
+      display: grid; grid-template-columns: 90px minmax(0, 1fr);
+      gap: 10px 16px; margin: 0;
+    }
+    .screenshot-fields dt { color: #666; }
+    .screenshot-fields dd { margin: 0; overflow-wrap: anywhere; }
+    .screenshot-emphasis { color: #a52b26; font-weight: 650; }
+    .screenshot-card ul { margin-bottom: 0; }
+    .screenshot-card li { white-space: pre-wrap; }
+    .screenshot-step + .screenshot-step { margin-top: 24px; }
+    .screenshot-output {
+      margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+      font: 14px/1.5 ui-monospace, monospace;
+    }
+    .screenshot-proof {
+      background: #fff2a8; color: inherit; box-shadow: 0 0 0 2px #fff2a8;
+    }
+"""
 
 
 def render_html(findings: list[Finding], incomplete: list[str] | None = None) -> str:
@@ -278,33 +335,7 @@ def render_html(findings: list[Finding], incomplete: list[str] | None = None) ->
       margin: .75rem 0; padding: 1rem; border: 1px solid #dce3ed; border-radius: .6rem;
     }}
     .finding summary {{ cursor: pointer; font-weight: 650; }}
-    .screenshot-card {{
-      background: #fff; color: #242424; border: 1px solid #000; padding: 28px 32px;
-      box-sizing: border-box; width: fit-content; max-width: min(100%, 786px);
-      margin: 1rem 0; font: 15px/1.5 system-ui, sans-serif;
-    }}
-    .screenshot-summary {{
-      display: inline-block; margin: 0 0 24px; padding: 5px 9px;
-      background: #ffffcc; border: 1px solid #a52b26; color: #a52b26;
-      font-weight: 650;
-    }}
-    .screenshot-fields {{
-      display: grid; grid-template-columns: 90px minmax(0, 1fr);
-      gap: 10px 16px; margin: 0;
-    }}
-    .screenshot-fields dt {{ color: #666; }}
-    .screenshot-fields dd {{ margin: 0; overflow-wrap: anywhere; }}
-    .screenshot-emphasis {{ color: #a52b26; font-weight: 650; }}
-    .screenshot-card ul {{ margin-bottom: 0; }}
-    .screenshot-card li {{ white-space: pre-wrap; }}
-    .screenshot-step + .screenshot-step {{ margin-top: 24px; }}
-    .screenshot-output {{
-      margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
-      font: 14px/1.5 ui-monospace, monospace;
-    }}
-    .screenshot-proof {{
-      background: #fff2a8; color: inherit; box-shadow: 0 0 0 2px #fff2a8;
-    }}
+    {_SCREENSHOT_CSS}
     .copy-controls {{ margin: .75rem 0; }}
     .text {{ white-space: pre-wrap; line-height: 1.55; }}
     .table-container {{ overflow-x: auto; margin-top: 1rem; }}

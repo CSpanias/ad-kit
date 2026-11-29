@@ -421,7 +421,7 @@ def test_cli_dispatches_sureformat_options(monkeypatch, args, expected):
 
     result = CliRunner().invoke(app, args, input="y\n")
     assert result.exit_code == 0, result.output
-    assert calls == [(expected, {"csacyber": True})]
+    assert calls == [(expected, {"csacyber": True, "export_images": False})]
 
 
 @pytest.mark.parametrize(
@@ -487,7 +487,9 @@ def test_cli_rejects_unknown_checks_before_execution_or_report(monkeypatch, tmp_
 ])
 def test_script_path_alias_preserves_existing_check_name(monkeypatch, args, expected):
     seen = []
-    monkeypatch.setattr(check, "run_selected_checks", lambda modules: seen.append(modules) or True)
+    monkeypatch.setattr(
+        check, "run_selected_checks", lambda modules, **_kwargs: seen.append(modules) or True
+    )
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 0, result.output
     assert seen == [expected]
@@ -539,7 +541,7 @@ def test_cli_exclusions_combine_with_export_and_worker_options(monkeypatch, args
     result = CliRunner().invoke(app, args, input="y\n")
     assert result.exit_code == 0, result.output
     assert calls == [(8, {
-        "csacyber": True, "exclude": {"ldap", "smb"},
+        "csacyber": True, "exclude": {"ldap", "smb"}, "export_images": False,
     })]
 
 

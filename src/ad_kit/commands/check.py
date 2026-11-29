@@ -342,21 +342,27 @@ def _export_domain(csacyber: bool) -> str | None:
 
 
 @ldap_connection_scope()
-def run_selected_checks(modules: list[str], *, csacyber: bool = False) -> bool:
+def run_selected_checks(
+    modules: list[str], *, csacyber: bool = False, export_images: bool = False
+) -> bool:
     """Execute selected checks, asking once for the credentials they need."""
     unknown = set(modules).difference(AVAILABLE_CHECKS)
     if unknown:
         raise ValueError("Unknown check(s): " + ", ".join(sorted(unknown)))
     with _credential_batch(modules):
         with _tracking(len(modules)):
-            outcome = _run_selected_checks(modules, csacyber=csacyber)
+            outcome = _run_selected_checks(
+                modules, csacyber=csacyber, export_images=export_images
+            )
         _print_summary(
             results.finding_count(), results.incomplete_count(), len(modules)
         )
         return outcome
 
 
-def _run_selected_checks(modules: list[str], *, csacyber: bool) -> bool:
+def _run_selected_checks(
+    modules: list[str], *, csacyber: bool, export_images: bool = False
+) -> bool:
     unknown = set(modules).difference(AVAILABLE_CHECKS)
     if unknown:
         raise ValueError("Unknown check(s): " + ", ".join(sorted(unknown)))
@@ -389,13 +395,14 @@ def _run_selected_checks(modules: list[str], *, csacyber: bool) -> bool:
     results.write_reports(
         get_artefacts_dir(), run_name=run_name, domain=domain,
         session=require_session() if csacyber else None,
+        export_images=export_images,
     )
     return not results.has_failed_checks()
 
 
 @ldap_connection_scope()
 def run_checks(
-    *, csacyber: bool = False, exclude: set[str] | None = None
+    *, csacyber: bool = False, exclude: set[str] | None = None, export_images: bool = False
 ) -> bool:
     """Execute all assessment checks, asking once for the credentials needed."""
     excluded = exclude or set()
@@ -407,14 +414,16 @@ def run_checks(
     selected = [m for m in AVAILABLE_CHECKS if m not in excluded]
     with _credential_batch(selected):
         with _tracking(len(selected)):
-            outcome = _run_all_checks(csacyber=csacyber, excluded=excluded)
+            outcome = _run_all_checks(
+                csacyber=csacyber, excluded=excluded, export_images=export_images
+            )
         _print_summary(
             results.finding_count(), results.incomplete_count(), len(selected)
         )
         return outcome
 
 
-def _run_all_checks(*, csacyber: bool, excluded: set[str]) -> bool:
+def _run_all_checks(*, csacyber: bool, excluded: set[str], export_images: bool = False) -> bool:
     domain = _export_domain(csacyber)
     results.reset()
 
@@ -461,5 +470,6 @@ def _run_all_checks(*, csacyber: bool, excluded: set[str]) -> bool:
     results.write_reports(
         get_artefacts_dir(), domain=domain,
         session=require_session() if csacyber else None,
+        export_images=export_images,
     )
     return not results.has_failed_checks()

@@ -27,6 +27,9 @@ ad-kit = "ad_kit.cli:app"
 docs = [
     "mkdocs-material",
 ]
+images = [
+    "playwright>=1.47.0",
+]
 
 [build-system]
 requires = ["hatchling"]
