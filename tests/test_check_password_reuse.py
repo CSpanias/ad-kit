@@ -1,4 +1,5 @@
 import io
+import types
 from contextlib import nullcontext
 
 import pytest
@@ -312,8 +313,12 @@ def test_check_summary_marks_findings(monkeypatch):
     output = io.StringIO()
     monkeypatch.setattr(check, "ui", Console(file=output, force_terminal=False))
     check.results.reset()
-    check._run_step("raised", lambda: check.results._findings.append(object()), None)
+    check._run_step(
+        "raised",
+        lambda: check.results._findings.append(types.SimpleNamespace(id="X-001")),
+        None,
+    )
     check._run_step("clean", lambda: None, None)
     text = output.getvalue()
-    assert "● raised" in text and "1 finding" in text
+    assert "● raised" in text and "1 finding" in text and "X-001" in text
     assert "✔ clean" in text

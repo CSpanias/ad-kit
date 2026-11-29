@@ -26,6 +26,10 @@ def finding_count() -> int:
     return len(_findings)
 
 
+def finding_ids_since(start: int) -> list[str]:
+    return [f.id for f in _findings[start:]]
+
+
 def incomplete_count() -> int:
     return len(_incomplete)
 
