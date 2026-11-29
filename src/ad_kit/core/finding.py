@@ -6,7 +6,21 @@ Finding definitions are loaded from YAML files, populated during assessment
 checks, and consumed by reporting modules.
 """
 
+import re
 from dataclasses import dataclass, field
+
+
+def row_patterns(finding: "Finding", column: int = 0) -> tuple[str, ...]:
+    """Highlight patterns for the evidence-table values of one column."""
+    table = finding.evidence_table
+    if table is None:
+        return ()
+    values = {
+        str(row[column]).rsplit("\\", 1)[-1]
+        for row in table.rows
+        if len(row) > column and str(row[column]).strip() not in ("", "-")
+    }
+    return tuple(re.escape(value) for value in sorted(values))
 
 
 @dataclass

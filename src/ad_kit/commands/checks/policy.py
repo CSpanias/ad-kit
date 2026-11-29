@@ -36,7 +36,7 @@ from ad_kit.core.console import (
     print_section,
 )
 from ad_kit.core.exceptions import ADKitError, CheckExecutionError
-from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep, row_patterns
 from ad_kit.core.findings import (
     format_counted_commentary,
     load_finding,
@@ -53,6 +53,8 @@ from ad_kit.core.util import (
 from ad_kit.reporting.results import record_findings, record_incomplete
 
 from .credentials import authenticate_domain_admin, authenticate_standard_user
+
+_PRE2K_PROOF = (r"TGT successfully obtained", r"^Bind response: authenticated")
 
 
 def run_local_admin_checks(
@@ -158,7 +160,9 @@ def run_local_admin_checks(
         )
         names = {f"local-admin-{host}" for host in affected}
         finding.screenshot_steps.extend(
-            ScreenshotStep("Local administrator access", format_check_evidence(record))
+            ScreenshotStep(
+                "Local administrator access", format_check_evidence(record), (r"Pwn3d!",)
+            )
             for record in evidence if record.name in names
         )
     record_findings(findings)
@@ -637,7 +641,10 @@ def run_password_not_required_checks(
 
     for finding in findings:
         finding.screenshot_steps.extend(
-            ScreenshotStep("Accounts with PASSWD_NOTREQD", format_check_evidence(record))
+            ScreenshotStep(
+                "Accounts with PASSWD_NOTREQD", format_check_evidence(record),
+                tuple(rf"^\s+'{name}'$" for name in row_patterns(finding)),
+            )
             for record in evidence if record.name == "password-not-required"
         )
     record_findings(findings)
@@ -677,7 +684,10 @@ def run_password_never_expires_checks(
 
     for finding in findings:
         finding.screenshot_steps.extend(
-            ScreenshotStep("Accounts with non-expiring passwords", format_check_evidence(record))
+            ScreenshotStep(
+                "Accounts with non-expiring passwords", format_check_evidence(record),
+                tuple(rf"^\s+'{name}'$" for name in row_patterns(finding)),
+            )
             for record in evidence if record.name == "password-never-expires"
         )
     record_findings(findings)
@@ -909,7 +919,10 @@ def run_maq_checks(
             else:
                 if not screenshot_steps:
                     output = f"Target DC: {session_data['dc_ip']}\n{output}"
-                screenshot_steps.append(ScreenshotStep(title, output))
+                screenshot_steps.append(ScreenshotStep(
+                    title, output,
+                    (r"ms-DS-MachineAccountQuota", r"^Result: authenticated"),
+                ))
             previous_title = title
         for finding in generated_findings:
             finding.screenshot_steps.extend(screenshot_steps)
@@ -1049,7 +1062,9 @@ def run_dns_checks(
             if title == previous_title:
                 screenshot_steps[-1].output += f"\n{output}"
             else:
-                screenshot_steps.append(ScreenshotStep(title, output))
+                screenshot_steps.append(ScreenshotStep(
+                    title, output, (r"successfully added", r"^Result: confirmed"),
+                ))
             previous_title = title
         for finding in findings:
             finding.screenshot_steps.extend(screenshot_steps)
@@ -1195,7 +1210,7 @@ def run_pre2k_checks(
                 output = format_check_evidence(record)
                 console.print(Text(title, style="bold cyan"))
                 console.print(output, markup=False, highlight=False)
-                screenshot_steps.append(ScreenshotStep(title, output))
+                screenshot_steps.append(ScreenshotStep(title, output, _PRE2K_PROOF))
         for index, record in enumerate(validation_evidence):
             console.print()
             if index == 0:
@@ -1203,7 +1218,9 @@ def run_pre2k_checks(
             output = format_check_evidence(record)
             console.print(output, markup=False, highlight=False)
             if index == 0:
-                screenshot_steps.append(ScreenshotStep("2. Validating TGTs against LDAP", output))
+                screenshot_steps.append(
+                    ScreenshotStep("2. Validating TGTs against LDAP", output, _PRE2K_PROOF)
+                )
             else:
                 screenshot_steps[-1].output += f"\n\n{output}"
         for finding in findings:

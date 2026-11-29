@@ -354,7 +354,7 @@ def run_kerberoast_checks(
                     redact_hashes(record.stdout), redact_hashes(record.stderr),
                 )
                 finding.screenshot_steps.append(
-                    ScreenshotStep("Kerberoastable accounts", format_check_evidence(safe_record))
+                    ScreenshotStep("Kerberoastable accounts", format_check_evidence(safe_record), (r"\[REDACTED\]",))
                 )
             elif finding.id == "KERB-002" and record.name == "privileged-groups":
                 finding.screenshot_steps.append(
@@ -565,7 +565,7 @@ def run_ldap_info_checks(
                 record.stdout,
             )
             finding.screenshot_steps.append(
-                ScreenshotStep("LDAP information exposure", format_check_evidence(record, output))
+                ScreenshotStep("LDAP information exposure", format_check_evidence(record, output), (r"\[REDACTED\]",))
             )
         findings.append(finding)
 

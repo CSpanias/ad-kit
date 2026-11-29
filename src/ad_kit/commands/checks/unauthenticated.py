@@ -1064,7 +1064,7 @@ def run_asreproast_checks(
 
     for finding in findings:
         finding.screenshot_steps.extend(
-            ScreenshotStep("AS-REP responses", format_check_evidence(record))
+            ScreenshotStep("AS-REP responses", format_check_evidence(record), (r"\[REDACTED\]",))
             for record in asrep_evidence if record.name == "asreproast-hashes"
         )
     record_findings(findings)
@@ -1089,7 +1089,7 @@ def run_asreproast_checks(
                 )
             for finding in privileged_findings:
                 finding.screenshot_steps.extend(
-                    ScreenshotStep("AS-REP responses", format_check_evidence(record))
+                    ScreenshotStep("AS-REP responses", format_check_evidence(record), (r"\[REDACTED\]",))
                     for record in asrep_evidence if record.name == "asreproast-hashes"
                 )
             record_findings(privileged_findings)

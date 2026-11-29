@@ -78,7 +78,7 @@ def run_nopac_checks(
     for finding in findings:
         names = {f"nopac-{host.replace(':', '-')}" for host in finding.affected_assets}
         finding.screenshot_steps.extend(
-            ScreenshotStep("NoPAC ticket comparison", format_check_evidence(record))
+            ScreenshotStep("NoPAC ticket comparison", format_check_evidence(record), (r"^TGT (with|without) PAC size", r"^Result: Vulnerable"))
             for record in evidence if record.name in names
         )
     record_findings(findings)
@@ -173,7 +173,7 @@ def run_scriptpath_checks(
             output = "\n".join(lines)
             if std_pass:
                 output = output.replace(std_pass, "[REDACTED]")
-            screenshot_steps.append(ScreenshotStep("Writable logon script", output))
+            screenshot_steps.append(ScreenshotStep("Writable logon script", output, (r"^Standard User Write Access: Yes",)))
     (get_evidence_dir() / "scriptpath-permissions.txt").write_text(
         "\n".join(evidence_lines),
         encoding="utf-8",
