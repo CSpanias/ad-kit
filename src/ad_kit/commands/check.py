@@ -155,7 +155,11 @@ def _report_step(module: str, findings: int, incomplete: int) -> None:
     _advance()
 
 
-_DA_CHECKS = ("pass-pol", "maq", "dns")
+_DA_CHECKS = {
+    "pass-pol": "fine-grained password policy assessment",
+    "maq": "clean-up of the test machine account",
+    "dns": "clean-up of the test DNS record",
+}
 
 
 @contextmanager
@@ -181,7 +185,7 @@ def _credential_batch(modules: list[str]) -> Iterator[None]:
             ui.print()
             ui.print("Domain Administrator credentials may be needed for:")
             for m in da_checks:
-                ui.print(f"  - {m}", markup=False)
+                ui.print(f"  - {m} ({_DA_CHECKS[m]})", markup=False)
             ui.print()
         if da_checks and typer.confirm(
             "Provide the Domain Administrator credentials?", default=True
