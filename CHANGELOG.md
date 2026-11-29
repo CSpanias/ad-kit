@@ -21,6 +21,11 @@
   that an outbound authentication callback was triggered or observed.
 - Halt NoPAC Kerberos requests once the KDC rejects the supplied credentials,
   avoiding repeated failed-authentication attempts and account-lockout risk.
+- SMB-004 screenshot evidence now shows one sample domain controller and one
+  sample host (each with write-related lines highlighted) when both are
+  affected, with correctly labelled `(+N more DCs)` / `(+N more hosts)`
+  counts instead of a single sample always suffixed "more hosts".
+- Added a full stop to the first sentence of the preflight impact notice.
 
 ## 0.2.0 - 2026-11-28
 

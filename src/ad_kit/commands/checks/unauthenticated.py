@@ -1016,19 +1016,36 @@ def run_smb_checks(
         else:
             continue
         matching = [record for record in records if record.name in record_names]
-        for record in matching[:1]:
-            proof = {
-                "SMB-001": (r"^SMB signing required: no",),
-                "SMB-002": (r"^SMBv1 negotiation: accepted",),
-                "SMB-003": (r"^Method:",),
-                "SMB-004": (r"^Share: .*permissions:.*\bWRITE\b",),
-            }.get(finding.id, ())
-            output = format_check_evidence(record)
-            if finding.id == "SMB-003":
-                output = cap_listing(output)
-            if len(matching) > 1:
-                output += f"\n\n(+{len(matching) - 1} more hosts)"
-            finding.screenshot_steps.append(ScreenshotStep("", output, proof))
+        proof = {
+            "SMB-001": (r"^SMB signing required: no",),
+            "SMB-002": (r"^SMBv1 negotiation: accepted",),
+            "SMB-003": (r"^Method:",),
+            "SMB-004": (r"^Share: .*permissions:.*\bWRITE\b",),
+        }.get(finding.id, ())
+        if finding.id == "SMB-004":
+            dc_matches = [
+                record for record in matching
+                if record.name.removeprefix("smb-share-access-").rstrip(".").casefold() in dcs
+            ]
+            host_matches = [
+                record for record in matching
+                if record.name.removeprefix("smb-share-access-").rstrip(".").casefold() not in dcs
+            ]
+            for group, noun in ((dc_matches, "DCs"), (host_matches, "hosts")):
+                if not group:
+                    continue
+                output = format_check_evidence(group[0])
+                if len(group) > 1:
+                    output += f"\n\n(+{len(group) - 1} more {noun})"
+                finding.screenshot_steps.append(ScreenshotStep("", output, proof))
+        else:
+            for record in matching[:1]:
+                output = format_check_evidence(record)
+                if finding.id == "SMB-003":
+                    output = cap_listing(output)
+                if len(matching) > 1:
+                    output += f"\n\n(+{len(matching) - 1} more hosts)"
+                finding.screenshot_steps.append(ScreenshotStep("", output, proof))
         if finding.screenshot_steps:
             affected_dcs = any(
                 host.rstrip(".").casefold() in dcs for host in finding.affected_assets

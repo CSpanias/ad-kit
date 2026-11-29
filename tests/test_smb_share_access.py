@@ -327,6 +327,61 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     results.reset()
 
 
+def test_share_access_screenshot_shows_one_dc_and_one_host_sample(monkeypatch, tmp_path):
+    results.reset()
+    output = io.StringIO()
+    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
+    monkeypatch.setattr(unauthenticated, "print_info", lambda message: None)
+    monkeypatch.setattr(unauthenticated, "print_section", lambda title: None)
+    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(unauthenticated, "track_items", lambda items, _label: items)
+    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user", "domain_computers_exported": True,
+    })
+    monkeypatch.setattr(
+        unauthenticated, "load_domain_computers",
+        lambda: ["dc-A", "dc-B", "host-A", "host-B"],
+    )
+    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: ["dc-A", "dc-B"])
+    monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        unauthenticated, "smb_configuration_check", lambda host, *_args, **_kwargs: {
+            "host": host, "signing": "[green]✓ Enabled[/green]",
+            "smbv1": "[green]✓ Disabled[/green]", "null_auth": False,
+            "anonymous_shares": None, "anonymous_users": None, "anonymous_incomplete": [],
+        },
+    )
+    shares = {host: [{"name": "Writable", "permissions": ("READ", "WRITE")}]
+              for host in ("dc-A", "dc-B", "host-A", "host-B")}
+
+    def check(host, *_args):
+        append_captured_evidence([
+            CheckEvidence(
+                f"smb-share-access-{host}", [],
+                f"Target: {host}\nShare: Writable; permissions: READ, WRITE", "",
+            )
+        ])
+        return shares[host], []
+
+    monkeypatch.setattr(unauthenticated, "smb_share_access_check", check)
+
+    unauthenticated.run_smb_checks("secret")
+
+    finding = next(finding for finding in results._findings if finding.id == "SMB-004")
+    assert len(finding.screenshot_steps) == 2
+    dc_step, host_step = finding.screenshot_steps
+    assert dc_step.title == "SMB shares were writable by the Standard User " \
+        "on both domain controllers and hosts"
+    assert host_step.title == ""
+    assert "Target: dc-A" in dc_step.output or "Target: dc-B" in dc_step.output
+    assert "(+1 more DCs)" in dc_step.output
+    assert "Target: host-A" in host_step.output or "Target: host-B" in host_step.output
+    assert "(+1 more hosts)" in host_step.output
+    assert dc_step.highlights == (r"^Share: .*permissions:.*\bWRITE\b",)
+    assert host_step.highlights == (r"^Share: .*permissions:.*\bWRITE\b",)
+    results.reset()
+
+
 @pytest.mark.parametrize(("permissions", "expected"), [
     (("WRITE (ACL)",), True),
     (("READ",), False),
