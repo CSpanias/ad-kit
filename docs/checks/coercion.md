@@ -1,7 +1,6 @@
 # Authentication Coercion Check
 
-Identifies Domain Controllers that expose authentication-coercion techniques
-and those with the Print Spooler service enabled.
+Identifies Domain Controllers that expose authentication-coercion techniques.
 
 ```bash
 ad-kit check coercion
@@ -13,27 +12,23 @@ ad-kit check coercion
 
 ## Commands run
 
-ad-kit runs two NetExec modules against the Domain Controller host list
-(`dc-hostnames.txt`), concurrently when `--workers` allows (at least two):
+ad-kit runs one NetExec module against the Domain Controller host list
+(`dc-hostnames.txt`):
 
 ```bash
-nxc smb <targets> -u <username> -p <password> -M spooler
 nxc smb <targets> -u <username> -p <password> -M coerce_plus
 ```
 
 For interactive multi-host scans, ad-kit displays NetExec's progress when
-available; otherwise, it keeps the activity spinner. NetExec controls its own
-thread count per scan; ad-kit's `--workers` only limits how many of the two
-modules run at once.
+available; otherwise, it keeps the activity spinner.
 
 ## What it checks
 
-ad-kit reports whether the Print Spooler service is enabled (`spooler`) and
-which coercion techniques are exposed (`coerce_plus`, such as PrinterBug,
-PetitPotam, DFSCoerce, and MSEven).
+ad-kit reports which coercion techniques are exposed (`coerce_plus`: PrinterBug,
+PetitPotam, DFSCoerce, and MSEven). PrinterBug is reported only when
+`coerce_plus` confirms it, so a separate Print Spooler check is not run.
 The table lists affected Domain Controllers and the detected coercion methods
-for each host. Print Spooler status is assessed separately and included in the
-finding when enabled; it is not by itself proof of a coercion method. When a
+for each host. When a
 finding is present and matching output is available, redacted commands and
 matching result lines are shown for one Domain Controller; full evidence
 remains available on disk. The finding evidence lists detected methods by
@@ -57,9 +52,8 @@ A coercible Domain Controller is a source of authentication that can be turned
 into impersonation of its machine account through NTLM relay. When combined
 with a suitable relay target, this can lead to privilege escalation; for
 example, relaying a Domain Controller machine account to an unsecured AD CS
-endpoint can lead to domain compromise. Where the Print Spooler service is
-enabled, the PrinterBug technique is reported and Microsoft recommends
-disabling it on Domain Controllers.
+endpoint can lead to domain compromise. Microsoft recommends disabling the
+Print Spooler service on Domain Controllers.
 
 ## Findings
 

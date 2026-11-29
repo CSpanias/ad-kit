@@ -148,4 +148,4 @@ includes them.
 | Tombstone | `ad-kit check tombstone` | Deleted AD object access |
 | Local Administrator | `ad-kit check local-admin` | Local admin access on domain hosts |
 | LDAP Info Exposure | `ad-kit check ldap-info` | Sensitive LDAP attribute exposure |
-| Authentication Coercion | `ad-kit check coercion` | Coercion attack paths + Print Spooler |
+| Authentication Coercion | `ad-kit check coercion` | Coercion attack paths |

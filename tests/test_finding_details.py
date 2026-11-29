@@ -1330,7 +1330,6 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, has_finding)
         "coercion_dcs": {
             "DC1": ["DFSCoerce", "MSEven", "PetitPotam"], "DC2": ["other"],
         } if has_finding else {},
-        "spooler_dcs": [],
     })
 
     @contextmanager
@@ -1373,36 +1372,30 @@ def test_coercion_methods_are_shown_for_each_host(monkeypatch):
     monkeypatch.setattr(privileged, "record_findings", recorded_findings.extend)
     monkeypatch.setattr(privileged, "require_session", lambda: {"standard_user": "user"})
     monkeypatch.setattr(privileged, "coercion_check", lambda *_args: {
-        "coercion_dcs": {"DC1": ["PetitPotam", "WebDAV"], "DC2": ["DFSCoerce"]},
-        "spooler_dcs": ["DC3"],
+        "coercion_dcs": {"DC1": ["PetitPotam", "PrinterBug"], "DC2": ["DFSCoerce"]},
     })
 
     privileged.run_coercion_checks("pw")
 
     lines = output.getvalue().splitlines()
-    assert any("DC1" in line and "PetitPotam, WebDAV" in line for line in lines)
+    assert any("DC1" in line and "PetitPotam, PrinterBug" in line for line in lines)
     assert any("DC2" in line and "DFSCoerce" in line for line in lines)
-    assert "DCs with Print Spooler" not in output.getvalue()
     table = recorded_findings[0].evidence_table
     assert table.columns == ("Hostname", "Coercion Methods")
-    assert ("DC3", "PrinterBug") in table.rows
     finding = recorded_findings[0]
-    assert finding.affected_assets == ["dc1", "dc2", "dc3"]
-    assert "identified three\nsystems exposing" in finding.commentary
+    assert finding.affected_assets == ["dc1", "dc2"]
+    assert "identified two\nsystems exposing" in finding.commentary
     markdown = format_finding_sections(finding)["Commentary"]
     assert "Domain Controller (DC)" in finding.commentary
     assert "The following DCs exposed" in markdown
     assert "| Hostname | Coercion Methods |" in markdown
-    assert "| DC1 | PetitPotam, WebDAV |" in markdown
+    assert "| DC1 | PetitPotam, PrinterBug |" in markdown
     assert "| DC2 | DFSCoerce |" in markdown
-    assert "| DC3 | PrinterBug |" in markdown
     assert "1. Domain Controller" not in markdown
     html = render_html([finding])
     assert "<th>Hostname</th><th>Coercion Methods</th>" in html
-    assert "<th>Print Spooler</th>" not in html
-    assert "<td>DC1</td><td>PetitPotam, WebDAV</td>" in html
+    assert "<td>DC1</td><td>PetitPotam, PrinterBug</td>" in html
     assert "<td>DC2</td><td>DFSCoerce</td>" in html
-    assert "<td>DC3</td><td>PrinterBug</td>" in html
 
 
 def test_coercion_evidence_table_escapes_cells():
@@ -1414,40 +1407,6 @@ def test_coercion_evidence_table_escapes_cells():
     assert r"| DC\|1 | &lt;method&gt; |" in markdown
     html = render_html([finding])
     assert "<td>DC|1</td><td>&lt;method&gt;</td>" in html
-
-
-def test_spooler_only_coercion_shows_matching_service_evidence(monkeypatch):
-    output = io.StringIO()
-    findings = []
-    monkeypatch.setattr(
-        privileged, "console",
-        Console(file=output, width=160, force_terminal=True, color_system="truecolor"),
-    )
-    monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
-    monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(privileged, "record_findings", findings.extend)
-    monkeypatch.setattr(privileged, "require_session", lambda: {"standard_user": "user"})
-    monkeypatch.setattr(privileged, "coercion_check", lambda *_args: {
-        "coercion_dcs": {}, "spooler_dcs": ["DC1"],
-    })
-
-    @contextmanager
-    def evidence():
-        yield [CheckEvidence(
-            "coercion-spooler", ["nxc", "-M", "spooler"],
-            "SMB 192.0.2.1 445 DC1 Spooler service enabled\n"
-            "SMB 192.0.2.2 445 DC2 Spooler service enabled", "",
-        )]
-
-    monkeypatch.setattr(privileged, "capture_check_evidence", evidence)
-    privileged.run_coercion_checks("pw")
-    assert "DC1 Spooler service enabled" in output.getvalue()
-    assert "Print Spooler service enabled" not in output.getvalue()
-    assert "DC2 Spooler service enabled" not in output.getvalue()
-    assert findings[0].evidence_table.columns == ("Hostname", "Coercion Methods")
-    assert findings[0].evidence_table.rows == [("DC1", "PrinterBug")]
-    assert findings[0].evidence == []
-    assert "identified one\nsystem exposing" in findings[0].commentary
 
 
 def test_coercion_commentary_combines_explanation_and_examples():

@@ -2,13 +2,8 @@
 Authentication coercion assessment checks.
 """
 
-from ad_kit.core.checks import (
-    append_captured_evidence,
-    capture_check_evidence,
-    load_dc_hostnames,
-    run_check,
-)
-from ad_kit.core.util import get_artefacts_dir, parallel_items
+from ad_kit.core.checks import run_check
+from ad_kit.core.util import get_artefacts_dir
 
 
 def extract_hostname(
@@ -38,8 +33,10 @@ def coercion_check(
     password: str,
 ) -> dict:
     """
-    Identify systems exposing authentication coercion techniques and Domain 
-    Controllers (DCs) with the Print Spooler service enabled.
+    Identify Domain Controllers exposing authentication coercion techniques.
+
+    PrinterBug is reported by NetExec's `coerce_plus` module alongside
+    PetitPotam, DFSCoerce, and MSEven, so no separate Print Spooler probe runs.
 
     Args:
         username:
@@ -49,8 +46,7 @@ def coercion_check(
             LDAP password.
 
     Returns:
-        Dictionary containing identified coercion techniques and DCs running 
-        the Print Spooler service.
+        Dictionary containing identified coercion techniques per DC.
     """
 
     targets = str(
@@ -58,56 +54,13 @@ def coercion_check(
         / "dc-hostnames.txt"
     )
 
-    dc_hostnames = {
-        hostname.split(".")[0].upper()
-        for hostname in load_dc_hostnames()
-    }
-
-    modules = (
-        ("coercion-spooler", "spooler"),
-        ("coercion-plus", "coerce_plus"),
+    coercion_output = run_check(
+        "coercion-plus",
+        ["nxc", "smb", targets, "-u", username, "-p", password, "-M", "coerce_plus"],
+        nxc_progress=True,
     )
 
-    def run_module(item: tuple[str, str]) -> tuple[str, list]:
-        name, module = item
-        with capture_check_evidence() as records:
-            output = run_check(
-                name,
-                ["nxc", "smb", targets, "-u", username, "-p", password, "-M", module],
-                nxc_progress=True,
-            )
-        return output, records
-
-    outputs = parallel_items(modules, "Coercion modules", run_module)
-    for _, records in outputs:
-        append_captured_evidence(records)
-    spooler_output, coercion_output = (output for output, _ in outputs)
-
-    spooler_dcs: set[str] = set()
-
     coercion_dcs: dict[str, set[str]] = {}
-
-    #---------------------------------------------------------------------------
-    # SPOOLER
-    #---------------------------------------------------------------------------
-
-    for line in spooler_output.splitlines():
-
-        if "Spooler service enabled" not in line:
-            continue
-
-        hostname = extract_hostname(line)
-        
-        if hostname is None:
-            continue
-
-        if hostname in dc_hostnames:
-
-            spooler_dcs.add(hostname)
-
-    #---------------------------------------------------------------------------
-    # COERCION
-    #---------------------------------------------------------------------------
 
     for line in coercion_output.splitlines():
 
@@ -124,7 +77,6 @@ def coercion_check(
         coercion_dcs.setdefault(hostname, set()).add(technique)
 
     return {
-        "spooler_dcs": sorted(spooler_dcs),
         "coercion_dcs": {
             host: sorted(techniques)
             for host, techniques

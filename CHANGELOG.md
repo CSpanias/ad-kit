@@ -14,8 +14,8 @@
   credential prompts, a live progress bar with an `n/total` counter, one result
   line per check with finding IDs, and a condensed impact notice. Verbose check
   output is now in the HTML report only.
-- Removed the WebDAV (`webdav`) coercion probe and run the remaining coercion
-  NetExec modules concurrently.
+- Removed the WebDAV (`webdav`) and separate Print Spooler (`spooler`) coercion
+  probes; PrinterBug is now reported only via `coerce_plus`.
 - Halt NoPAC Kerberos requests once the KDC rejects the supplied credentials,
   avoiding repeated failed-authentication attempts and account-lockout risk.
 

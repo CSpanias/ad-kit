@@ -28,9 +28,7 @@ COERCE-001:
     attacker-controlled systems.
     Techniques such as PrinterBug, PetitPotam, DFSCoerce, and MSEven
     may be used to coerce DCs into performing outbound authentication to 
-    attacker-controlled endpoints. PrinterBug depends on the Print Spooler
-    service, so DCs with that service enabled are reported as
-    part of this finding.
+    attacker-controlled endpoints. 
 
     Whilst authentication coercion does not itself provide direct access to the 
     affected host, coerced authentication may facilitate NT LAN Manager (NTLM) relay attacks,

@@ -252,33 +252,15 @@ def test_local_admin_filters_targets_and_records_dns_errors(monkeypatch, tmp_pat
     assert inventory.read_text(encoding="utf-8") == "host.example.test\nmissing.example.test\n"
 
 
-@pytest.mark.parametrize(
-    ("module", "names", "modules"),
-    [
-        (
-            coercion,
-            ["coercion-spooler", "coercion-plus"],
-            ["spooler", "coerce_plus"],
-        ),
-    ],
-)
-def test_query_batches_track_each_command(monkeypatch, tmp_path, module, names, modules):
-    FakeProgress.instances.clear()
-    monkeypatch.setattr(util, "Progress", FakeProgress)
+def test_coercion_runs_only_coerce_plus(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(
-        module, "run_check",
-        lambda name, command, **kwargs: calls.append((name, command, kwargs)) or "",
+        coercion, "run_check",
+        lambda name, command, **kwargs: calls.append((name, command[-1], kwargs))
+        or "SMB 192.0.2.1 445 DC1 VULNERABLE, PrinterBug",
     )
-    monkeypatch.setattr(coercion, "load_dc_hostnames", lambda: [])
     monkeypatch.setattr(coercion, "get_artefacts_dir", lambda: tmp_path)
-    coercion.coercion_check("user", "password")
+    result = coercion.coercion_check("user", "password")
 
-    assert sorted(name for name, _, _ in calls) == sorted(names)
-    assert sorted(command[-1] for _, command, _ in calls) == sorted(modules)
-    assert all(
-        kwargs == {"nxc_progress": True}
-        for _, _, kwargs in calls
-    )
-    tracker = FakeProgress.instances[-1]
-    assert (tracker.completed, tracker.total) == (len(names), len(names))
+    assert calls == [("coercion-plus", "coerce_plus", {"nxc_progress": True})]
+    assert result == {"coercion_dcs": {"DC1": ["PrinterBug"]}}

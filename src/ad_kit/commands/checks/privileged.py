@@ -697,11 +697,10 @@ def run_coercion_checks(
     """
     Execute authentication coercion assessment checks.
 
-    This check identifies hosts exposing authentication coercion techniques and 
-    Domain Controllers with the Print Spooler service enabled.
+    This check identifies Domain Controllers exposing authentication coercion
+    techniques (PrinterBug, PetitPotam, DFSCoerce, MSEven).
 
-    Findings are generated where systems expose coercion attack paths or
-    unnecessary Print Spooler functionality on Domain Controllers.
+    Findings are generated where Domain Controllers expose coercion attack paths.
     """
 
     session_data = require_session()
@@ -743,80 +742,45 @@ def run_coercion_checks(
 
     console.print(table)
 
-    if coercion_results["coercion_dcs"] or coercion_results["spooler_dcs"]:
+    if coercible_dcs:
 
         finding = load_finding("coercion", "COERCE-001")
-        affected = {
-            host.rstrip(".").casefold()
-            for host in (*coercible_dcs, *coercion_results["spooler_dcs"])
-        }
+        affected = {host.rstrip(".").casefold() for host in coercible_dcs}
         finding.affected_assets.extend(sorted(affected))
         finding.show_affected_assets = False
         format_counted_commentary(finding, len(affected), "system", "systems")
 
-        spooler_dcs = set(coercion_results["spooler_dcs"])
-        hosts = sorted({*coercible_dcs, *spooler_dcs})
+        hosts = sorted(coercible_dcs)
         finding.evidence_table = EvidenceTable(
             "The following "
             f"{count_form(len(hosts), 'DC exposed', 'DCs exposed')} "
             "authentication coercion techniques:",
             ("Hostname", "Coercion Methods"),
-            [
-                (
-                    host,
-                    ", ".join(dict.fromkeys(
-                        [*coercible_dcs.get(host, []), *(["PrinterBug"] if host in spooler_dcs else [])]
-                    )),
-                )
-                for host in hosts
-            ],
+            [(host, ", ".join(coercible_dcs[host])) for host in hosts],
         )
         finding.evidence_in_commentary = True
 
         findings.append(finding)
 
     if findings:
-        matches: list[tuple[CheckEvidence, list[tuple[str, str]]]] = []
-        for name, marker in (
-            ("coercion-plus", "VULNERABLE,"),
-            ("coercion-spooler", "Spooler service enabled"),
-        ):
-            record = next((item for item in evidence if item.name == name), None)
-            if record is None:
-                continue
-            lines = []
+        record = next((item for item in evidence if item.name == "coercion-plus"), None)
+        lines = []
+        if record is not None:
             for line in record.stdout.splitlines():
-                if marker not in line or (host := extract_hostname(line)) is None:
+                if "VULNERABLE," not in line or (host := extract_hostname(line)) is None:
                     continue
-                if name == "coercion-plus":
-                    method = line.split(marker, 1)[1].strip()
-                    confirmed = method in coercible_dcs.get(host, [])
-                else:
-                    confirmed = host in coercion_results["spooler_dcs"]
-                if confirmed:
+                method = line.split("VULNERABLE,", 1)[1].strip()
+                if method in coercible_dcs.get(host, []):
                     lines.append((host, line))
-            if lines:
-                matches.append((record, lines))
 
-        if matches:
-            sample_host = matches[0][1][0][0]
+        if record is not None and lines:
+            sample_host = lines[0][0]
             print_section("Authentication Coercion - Command Evidence")
-            titles = {
-                "coercion-plus": "Authentication coercion methods",
-                "coercion-spooler": "Print Spooler service enabled",
-            }
-            for index, (record, lines) in enumerate(matches):
-                sample = "\n".join(line for host, line in lines if host == sample_host)
-                if sample:
-                    if index:
-                        console.print()
-                    output = format_check_evidence(record, sample)
-                    console.print(output, markup=False, highlight=False)
-                    spooler = record.name == "coercion-spooler"
-                    if not spooler:
-                        findings[0].screenshot_steps.append(ScreenshotStep(
-                            titles[record.name], output,
-                            (r"VULNERABLE",),
-                        ))
+            sample = "\n".join(line for host, line in lines if host == sample_host)
+            output = format_check_evidence(record, sample)
+            console.print(output, markup=False, highlight=False)
+            findings[0].screenshot_steps.append(ScreenshotStep(
+                "Authentication coercion methods", output, (r"VULNERABLE",),
+            ))
 
     record_findings(findings)
