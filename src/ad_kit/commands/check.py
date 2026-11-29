@@ -105,6 +105,7 @@ def _tracking(total: int) -> Iterator[None]:
         console=ui,
         transient=True,
     )
+    ui.print()
     with bar:
         _tracker, _task = bar, bar.add_task("Starting...", total=total)
         try:
