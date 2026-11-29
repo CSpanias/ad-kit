@@ -1485,7 +1485,7 @@ def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
     ]
     assert findings[0].evidence_in_commentary
     assert findings[0].evidence_table is not None
-    assert findings[0].evidence_table.rows == [("Hosts", "1", "WS01")]
+    assert findings[0].evidence_table.rows == [("WS01",)]
     assert findings[1].evidence_in_commentary
     assert findings[1].evidence_table is not None
     assert findings[1].evidence_table.rows == [("Domain Controllers", "1", "DC01")]
@@ -1557,8 +1557,8 @@ def test_other_checks_show_known_affected_objects(monkeypatch, tmp_path, kind):
         assert recorded_findings[0].evidence_table.introduction == (
             "The following table summarises indicated local administrator access:"
         )
-        assert recorded_findings[0].evidence_table.rows == [("Hosts", "1", "WS01")]
-        assert "<td>Hosts</td><td>1</td><td>WS01</td>" in render_html(recorded_findings)
+        assert recorded_findings[0].evidence_table.rows == [("WS01",)]
+        assert "<td>WS01</td>" in render_html(recorded_findings)
     if kind == "tombstone":
         assert "on one Domain Controller" in recorded_findings[0].commentary
         assert "one deleted object on 'DC1'" in recorded_findings[0].evidence[0]

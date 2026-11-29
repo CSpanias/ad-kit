@@ -126,12 +126,8 @@ def run_local_admin_checks(
         format_counted_commentary(finding, len(local_admin_results["hosts"]), "system", "systems")
         finding.evidence_table = EvidenceTable(
             "The following table summarises indicated local administrator access:",
-            ("Setting", "Value", "Object"),
-            [(
-                "Hosts",
-                str(len(local_admin_results["hosts"])),
-                ", ".join(local_admin_results["hosts"]),
-            )],
+            ("Host",),
+            [(host,) for host in local_admin_results["hosts"]],
         )
         finding.evidence_in_commentary = True
 
