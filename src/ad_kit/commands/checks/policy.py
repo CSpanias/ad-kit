@@ -825,8 +825,8 @@ def run_maq_checks(
         finding = load_finding("maq", "MAQ-001")
         finding.evidence_in_commentary = True
         finding.evidence_introduction = (
-            "The following proof-of-concept evidence records the quota check and any "
-            "machine-account creation, authentication, and cleanup attempts:"
+            "The following steps were performed to validate the quota and confirm that "
+            "machine accounts could be created and used:"
         )
         finding.show_evidence_heading = False
 
