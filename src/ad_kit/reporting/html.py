@@ -195,22 +195,21 @@ def _screenshot_preview(finding: Finding) -> str:
     )
 
 
-def screenshot_card_image_html(finding: Finding) -> str | None:
-    """Return a standalone HTML document with only this finding's captured cards.
+def screenshot_card_image_pages(finding: Finding) -> list[str]:
+    """Return one standalone HTML document per captured screenshot card.
 
-    Used to rasterize the "ss evidence" cards to PNG (see ``reporting.screenshots``).
-    Returns None when no screenshot evidence was captured for the finding.
+    Used to rasterize each "ss evidence" card to its own PNG (see
+    ``reporting.screenshots``) rather than stacking every card for a finding
+    into a single tall image. Returns an empty list when nothing was captured.
     """
-    cards = _screenshot_cards(finding)
-    if not cards:
-        return None
-    return (
+    return [
         '<!doctype html><html><head><meta charset="utf-8"><style>'
         "body { margin: 0; background: #fff; } "
         "#capture { display: inline-block; } "
         f"{_SCREENSHOT_CSS}"
-        f'</style></head><body><div id="capture">{"".join(cards)}</div></body></html>'
-    )
+        f'</style></head><body><div id="capture">{card}</div></body></html>'
+        for card in _screenshot_cards(finding)
+    ]
 
 
 def _render_finding(finding: Finding) -> str:
@@ -264,7 +263,7 @@ def _render_finding(finding: Finding) -> str:
 
 _SCREENSHOT_CSS = """
     .screenshot-card {
-      background: #fff; color: #242424; border: 1px solid #000; padding: 28px 32px;
+      background: #fff; color: #242424; border: 1.5px solid #000; padding: 28px 32px;
       box-sizing: border-box; width: fit-content; max-width: min(100%, 786px);
       margin: 1rem 0; font: 15px/1.5 system-ui, sans-serif; overflow-x: auto;
     }

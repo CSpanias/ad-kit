@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ad_kit.core.console import print_warning
 from ad_kit.core.finding import Finding
-from ad_kit.reporting.html import screenshot_card_image_html
+from ad_kit.reporting.html import screenshot_card_image_pages
 
 try:
     from playwright.sync_api import sync_playwright
@@ -46,20 +46,24 @@ def _capture_bounds(page: object) -> dict[str, float]:
 
 
 def export_screenshot_images(findings: list[Finding], directory: Path) -> int:
-    """Render each finding's captured screenshot card(s) to a PNG under ``directory/images``.
+    """Render each finding's captured screenshot card(s) to PNG(s) under ``directory/images``.
 
-    Findings with no captured screenshot evidence are skipped. Returns the number
-    of images written. Prints a warning and writes nothing if Playwright (or its
-    browser) is not installed, rather than failing the report run.
+    Each card gets its own image (``{finding_id}.png`` for a single card, or
+    ``{finding_id}-1.png``, ``{finding_id}-2.png``, ... when a finding captured
+    more than one card) instead of stacking every card for a finding into one
+    tall image. Findings with no captured screenshot evidence are skipped.
+    Returns the number of images written. Prints a warning and writes nothing
+    if Playwright (or its browser) is not installed, rather than failing the
+    report run.
     """
     if not PLAYWRIGHT_AVAILABLE:
         print_warning(_INSTALL_HINT)
         return 0
 
     pending = [
-        (finding.id, content)
+        (finding.id, pages)
         for finding in findings
-        if (content := screenshot_card_image_html(finding)) is not None
+        if (pages := screenshot_card_image_pages(finding))
     ]
     if not pending:
         return 0
@@ -72,22 +76,22 @@ def export_screenshot_images(findings: list[Finding], directory: Path) -> int:
             browser = playwright.chromium.launch()
             try:
                 page = browser.new_page()
-                for finding_id, content in pending:
-                    page.set_content(content)
-                    bounds = _capture_bounds(page)
-                    # Resize the viewport so the full card is painted before the
-                    # clip screenshot; page.screenshot(clip=...) does not grow the
-                    # viewport itself, and content taller than the default 720px
-                    # viewport would otherwise be cut off at the bottom.
-                    page.set_viewport_size({
-                        "width": math.ceil(bounds["x"] + bounds["width"]),
-                        "height": math.ceil(bounds["y"] + bounds["height"]),
-                    })
-                    page.screenshot(
-                        path=str(images_dir / f"{finding_id}.png"),
-                        clip=bounds,
-                    )
-                    written += 1
+                for finding_id, pages in pending:
+                    multi = len(pages) > 1
+                    for index, content in enumerate(pages, start=1):
+                        page.set_content(content)
+                        bounds = _capture_bounds(page)
+                        # Resize the viewport so the full card is painted before the
+                        # clip screenshot; page.screenshot(clip=...) does not grow the
+                        # viewport itself, and content taller than the default 720px
+                        # viewport would otherwise be cut off at the bottom.
+                        page.set_viewport_size({
+                            "width": math.ceil(bounds["x"] + bounds["width"]),
+                            "height": math.ceil(bounds["y"] + bounds["height"]),
+                        })
+                        name = f"{finding_id}-{index}.png" if multi else f"{finding_id}.png"
+                        page.screenshot(path=str(images_dir / name), clip=bounds)
+                        written += 1
             finally:
                 browser.close()
     except Exception as exc:  # noqa: BLE001 - best-effort optional export
