@@ -181,8 +181,7 @@ def _credentials_panel(modules: list[str], std_checks: list[str], da_checks: lis
         table.add_row("No credentials", "ldap", "")
     required = [m for m in std_checks if m not in _STD_OPTIONAL]
     if required:
-        names = ", ".join(required) if len(required) <= 3 else "all other checks"
-        table.add_row("Standard User", f"{len(required)} checks", names)
+        table.add_row("Standard User", f"{len(required)} checks", ", ".join(required))
     for i, m in enumerate(m for m in std_checks if m in _STD_OPTIONAL):
         table.add_row("Standard User" if not required and i == 0 else "", m, _STD_OPTIONAL[m])
     for i, m in enumerate(da_checks):
