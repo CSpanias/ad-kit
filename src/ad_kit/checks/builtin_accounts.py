@@ -108,7 +108,7 @@ def builtin_accounts_check(
         finding.evidence_table = EvidenceTable(
             f"The built-in Administrator account with {rid_label} 500 was enabled:",
             ("Account", "sAMAccountName"),
-            [("Administrator (RID 500)", administrator["account_name"])],
+            [("Administrator", administrator["account_name"])],
         )
         finding.evidence_in_commentary = True
         findings.append(finding)
@@ -118,7 +118,7 @@ def builtin_accounts_check(
         finding.evidence_table = EvidenceTable(
             "The built-in Guest account with relative identifier (RID) 501 was enabled:",
             ("Account", "sAMAccountName"),
-            [("Guest (RID 501)", guest["account_name"])],
+            [("Guest", guest["account_name"])],
         )
         finding.evidence_in_commentary = True
         findings.append(finding)

@@ -39,7 +39,7 @@ def test_builtin_accounts_resolve_renamed_accounts_by_sid(monkeypatch, admin_nam
     assert findings[0].evidence_in_commentary
     assert "with RID 500" in table.introduction
     assert table.columns == ("Account", "sAMAccountName")
-    assert table.rows == [("Administrator (RID 500)", admin_name)]
+    assert table.rows == [("Administrator", admin_name)]
     assert "Consider disabling" in findings[0].remediation
     assert "renaming" not in findings[0].remediation
     assert calls == [(
