@@ -30,6 +30,10 @@ def incomplete_count() -> int:
     return len(_incomplete)
 
 
+def last_incomplete() -> str:
+    return _incomplete[-1] if _incomplete else ""
+
+
 def record_check_failure() -> None:
     """Mark a check that could not be executed."""
     global _failed_checks

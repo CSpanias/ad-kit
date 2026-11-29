@@ -157,13 +157,14 @@ def enum_preflight(*, collect: bool, dump_ntds: bool, retrieval: bool) -> None:
 def confirm_check_impact(modules: list[str]) -> bool:
     """Describe the selected checks and confirm potentially impactful actions."""
     print_section("Assessment Impact")
-    print_info("Selected checks: " + ", ".join(modules))
-    impacts = [CHECK_IMPACTS[module] for module in dict.fromkeys(modules) if module in CHECK_IMPACTS]
-    for impact in impacts:
-        print_warning(impact)
-    if not impacts:
+    active = [m for m in dict.fromkeys(modules) if m in CHECK_IMPACTS]
+    if not active:
         print_info("Selected checks query or probe targets; no test object creation is planned.")
         return True
+    print_warning(
+        "Active checks (probe targets, save crackable material or create "
+        "temporary objects): " + ", ".join(active)
+    )
     if "maq" in modules or "dns" in modules:
         print_warning("Cleanup can fail; manual removal may be required.")
     console.print()

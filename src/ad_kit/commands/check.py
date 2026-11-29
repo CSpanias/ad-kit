@@ -144,7 +144,8 @@ def _quiet_console() -> Iterator[None]:
 def _report_step(module: str, findings: int, incomplete: int) -> None:
     raised = results.finding_count() - findings
     if results.incomplete_count() > incomplete:
-        line = f"[yellow]![/yellow] {module:<24}[yellow]incomplete[/yellow]"
+        reason = results.last_incomplete().split(": ", 1)[-1]
+        line = f"[yellow]![/yellow] {module:<24}[yellow]incomplete: {reason}[/yellow]"
     elif raised > 0:
         noun = "finding" if raised == 1 else "findings"
         line = f"[red]●[/red] {module:<24}[red]{raised} {noun}[/red]"

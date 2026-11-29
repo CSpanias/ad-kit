@@ -129,7 +129,7 @@ def test_impact_confirmation_gates_selected_checks(monkeypatch, answer, expected
     monkeypatch.setattr(check, "run_selected_checks", lambda modules: calls.append(("run", modules)) or True)
     result = CliRunner().invoke(cli.app, ["check", "ldap", "dns"], input=answer)
     assert result.exit_code == expected
-    assert "temporary DNS record" in result.output
+    assert "Active checks" in result.output and "dns" in result.output
     assert "manual removal" in result.output
     if expected:
         assert result.output.count("Assessment cancelled.") == 1
