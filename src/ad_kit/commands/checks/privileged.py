@@ -779,7 +779,6 @@ def run_coercion_checks(
         matches: list[tuple[CheckEvidence, list[tuple[str, str]]]] = []
         for name, marker in (
             ("coercion-plus", "VULNERABLE,"),
-            ("coercion-webdav", "WebClient Service enabled"),
             ("coercion-spooler", "Spooler service enabled"),
         ):
             record = next((item for item in evidence if item.name == name), None)
@@ -792,8 +791,6 @@ def run_coercion_checks(
                 if name == "coercion-plus":
                     method = line.split(marker, 1)[1].strip()
                     confirmed = method in coercible_dcs.get(host, [])
-                elif name == "coercion-webdav":
-                    confirmed = "WebDAV" in coercible_dcs.get(host, [])
                 else:
                     confirmed = host in coercion_results["spooler_dcs"]
                 if confirmed:
@@ -806,7 +803,6 @@ def run_coercion_checks(
             print_section("Authentication Coercion - Command Evidence")
             titles = {
                 "coercion-plus": "Authentication coercion methods",
-                "coercion-webdav": "WebClient service enabled",
                 "coercion-spooler": "Print Spooler service enabled",
             }
             for index, (record, lines) in enumerate(matches):
@@ -820,7 +816,7 @@ def run_coercion_checks(
                     if not spooler:
                         findings[0].screenshot_steps.append(ScreenshotStep(
                             titles[record.name], output,
-                            (r"VULNERABLE", r"WebClient Service enabled"),
+                            (r"VULNERABLE",),
                         ))
 
     record_findings(findings)

@@ -1328,7 +1328,7 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, has_finding)
     monkeypatch.setattr(privileged, "require_session", lambda: {"standard_user": "user"})
     monkeypatch.setattr(privileged, "coercion_check", lambda *_args: {
         "coercion_dcs": {
-            "DC1": ["DFSCoerce", "MSEven", "PetitPotam", "WebDAV"], "DC2": ["other"],
+            "DC1": ["DFSCoerce", "MSEven", "PetitPotam"], "DC2": ["other"],
         } if has_finding else {},
         "spooler_dcs": [],
     })
@@ -1344,12 +1344,6 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, has_finding)
                 "SMB 192.0.2.1 445 DC1 VULNERABLE, PetitPotam",
                 "",
             ),
-            CheckEvidence(
-                "coercion-webdav", ["nxc", "-p", "***", "-M", "webdav"],
-                "SMB 192.0.2.1 445 DC1 WebClient Service enabled\n"
-                "SMB 192.0.2.2 445 DC2 WebClient Service enabled",
-                "",
-            ),
         ]
 
     monkeypatch.setattr(privileged, "capture_check_evidence", evidence)
@@ -1359,17 +1353,14 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, has_finding)
     assert ("VULNERABLE, PetitPotam" in text) is has_finding
     assert ("VULNERABLE, DFSCoerce" in text) is has_finding
     assert ("VULNERABLE, MSEven" in text) is has_finding
-    assert ("DC1 WebClient Service enabled" in text) is has_finding
     assert "Authentication coercion methods" not in text
-    assert "WebClient service enabled" not in text
     assert "\x1b[48;2;255;255;204m" not in text
     assert "DC2 VULNERABLE" not in text
-    assert "DC2 WebClient Service enabled" not in text
     assert "password" not in text
     if has_finding:
         preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
         preview = preview.split("</details>")[0]
-        assert "VULNERABLE, DFSCoerce" in preview and "DC1 WebClient Service enabled" in preview
+        assert "VULNERABLE, DFSCoerce" in preview
         assert "DC2 VULNERABLE" not in preview and "password" not in preview
 
 
