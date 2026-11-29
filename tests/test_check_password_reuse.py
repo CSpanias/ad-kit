@@ -295,7 +295,7 @@ def test_credentials_are_collected_once_and_never_prompted_again(monkeypatch):
         assert credentials.authenticate_standard_user() == "std"
         assert credentials.authenticate_domain_admin() == ("admin", "da")
         assert credentials.domain_admin_available() is True
-    assert "dns" in prompts[1] and "ldap" not in prompts[0]
+    assert "Standard User" in prompts[0] and "Domain Administrator" in prompts[1]
     assert credentials.domain_admin_available() is None
 
 

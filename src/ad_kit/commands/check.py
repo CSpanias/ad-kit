@@ -108,16 +108,26 @@ def _credential_batch(modules: list[str]) -> Iterator[None]:
     da: tuple[str, str] | None = None
     ui.print()
     try:
+        if std_checks:
+            ui.print("Standard User password is needed for:")
+            for m in std_checks:
+                ui.print(f"  - {m}", markup=False)
+            ui.print()
         if std_checks and typer.confirm(
-            "Provide the Standard User password for: " + ", ".join(std_checks) + "?",
-            default=True,
+            "Provide the Standard User password?", default=True
         ):
+            ui.print()
             std_pass = authenticate_standard_user(trailing_blank=False)
+        if da_checks:
+            ui.print()
+            ui.print("Domain Administrator credentials may be needed for:")
+            for m in da_checks:
+                ui.print(f"  - {m}", markup=False)
+            ui.print()
         if da_checks and typer.confirm(
-            "Provide the Domain Administrator credentials for checks that may "
-            "need them (" + ", ".join(da_checks) + ")?",
-            default=False,
+            "Provide the Domain Administrator credentials?", default=True
         ):
+            ui.print()
             da = authenticate_domain_admin()
     except (ADKitError, OSError, ValueError, RuntimeError) as exc:
         ui.print(f"[yellow]![/yellow] {exc}")
