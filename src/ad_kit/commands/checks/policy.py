@@ -583,7 +583,7 @@ def run_password_policy_checks(
             if setting in default_attributes
         ),
         "password-policy-fine-grained": (
-            r"^Object:", r"^  name:", r"^  msDS-PSOAppliesTo:",
+            r"^  name:", r"^  msDS-PSOAppliesTo:",
             *(
                 rf"^  {pso_attributes[setting]}:" for setting in sorted(pso_weak_settings)
                 if setting in pso_attributes
