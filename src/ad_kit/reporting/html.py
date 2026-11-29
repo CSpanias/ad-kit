@@ -260,7 +260,7 @@ def render_html(findings: list[Finding], incomplete: list[str] | None = None) ->
     }}
     .copy-controls {{ margin: .75rem 0; }}
     .text {{ white-space: pre-wrap; line-height: 1.55; }}
-    .table-container {{ overflow-x: auto; }}
+    .table-container {{ overflow-x: auto; margin-top: 1rem; }}
     table {{ border-collapse: collapse; width: 100%; }}
     th, td {{ border: 1px solid #dce3ed; padding: .5rem; text-align: left; }}
     .status, #count, footer {{ color: #53647b; }}
