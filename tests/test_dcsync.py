@@ -366,7 +366,7 @@ def test_dcsync_finding_only_reports_complete_rights(count, phrase):
     assert f"The following {noun} found to have the complete core DCSync right set" in evidence
     assert "`DS-Replication-Get-Changes`, `DS-Replication-Get-Changes-All`" in evidence
     assert rows[0] == ("user-0", f"{DOMAIN_SID}-0", "right", "Unknown")
-    assert f"user-0" in evidence and f"{DOMAIN_SID}-0" in evidence
+    assert "user-0" in evidence and f"{DOMAIN_SID}-0" in evidence
     if count == 2:
         assert rows[1] == ("user-1", f"{DOMAIN_SID}-1", "right", "Unknown")
         assert "user-1" in evidence

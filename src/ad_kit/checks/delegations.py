@@ -26,7 +26,7 @@ from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import load_finding
 from ad_kit.core.privileged import get_privileged_users
-from ad_kit.core.util import count_form, count_text, require_session
+from ad_kit.core.util import count_form, require_session
 from ad_kit.reporting.results import record_incomplete
 
 IGNORED_DELEGATION_ACCOUNTS = {
