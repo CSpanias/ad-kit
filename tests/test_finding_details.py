@@ -1402,15 +1402,16 @@ def test_coercion_methods_are_shown_for_each_host(monkeypatch):
     assert "Domain Controller (DC)" in finding.commentary
     assert "The following DCs exposed" in markdown
     assert "| Hostname | Coercion Methods |" in markdown
-    assert "| DC1 | PetitPotam, WebDAV | - |" in markdown
-    assert "| DC2 | DFSCoerce | - |" in markdown
+    assert "| DC1 | PetitPotam, WebDAV |" in markdown
+    assert "| DC2 | DFSCoerce |" in markdown
     assert "| DC3 | PrinterBug |" in markdown
     assert "1. Domain Controller" not in markdown
     html = render_html([finding])
-    assert "<th>Hostname</th><th>Coercion Methods</th><th>Print Spooler</th>" in html
-    assert "<td>DC1</td><td>PetitPotam, WebDAV</td><td>-</td>" in html
-    assert "<td>DC2</td><td>DFSCoerce</td><td>-</td>" in html
-    assert "<td>DC3</td><td>-</td><td>Enabled</td>" in html
+    assert "<th>Hostname</th><th>Coercion Methods</th>" in html
+    assert "<th>Print Spooler</th>" not in html
+    assert "<td>DC1</td><td>PetitPotam, WebDAV</td>" in html
+    assert "<td>DC2</td><td>DFSCoerce</td>" in html
+    assert "<td>DC3</td><td>PrinterBug</td>" in html
 
 
 def test_coercion_evidence_table_escapes_cells():
