@@ -321,13 +321,11 @@ def dcsync_findings(trustees: list[DCSyncTrustee]) -> list[Finding]:
             )
             finding.evidence_introduction = (
                 f"The following {trustee_form} found to have `GenericAll` on the domain "
-                "naming context or the complete core DCSync right set "
-                "(`DS-Replication-Get-Changes`, `DS-Replication-Get-Changes-All`):"
+                "naming context or the complete core DCSync right set:"
             )
         else:
             finding.evidence_introduction = (
-                f"The following {trustee_form} found to have the complete core DCSync right set "
-                "(`DS-Replication-Get-Changes`, `DS-Replication-Get-Changes-All`):"
+                f"The following {trustee_form} found to have the complete core DCSync right set:"
             )
 
         rows = []

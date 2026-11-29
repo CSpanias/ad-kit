@@ -219,7 +219,7 @@ def test_ldap_info_finding_covers_only_observed_attributes(
     table = finding.evidence_table
     assert finding.evidence_in_commentary
     assert table is not None
-    assert table.columns == ("Setting", "Object", "Attribute", "Value preview")
+    assert table.columns == ("Object", "Attribute", "Value preview")
     assert len(table.rows) == expected_evidence
     assert table.introduction == (
         "The following LDAP attribute contained potentially sensitive information:"
@@ -227,12 +227,10 @@ def test_ldap_info_finding_covers_only_observed_attributes(
         else "The following LDAP attributes contained potentially sensitive information:"
     )
     expected_rows = {
-        "description": ("Sensitive LDAP Attributes", "alice", "description", "pass[REDACTED]"),
-        "info": ("Sensitive LDAP Attributes", "alice", "info", "cred[REDACTED]"),
-        "userPassword": ("userPassword Values", "alice", "userPassword", "exam[REDACTED]"),
-        "unixUserPassword": (
-            "unixUserPassword Values", "bob", "unixUserPassword", "exam[REDACTED]"
-        ),
+        "description": ("alice", "description", "pass[REDACTED]"),
+        "info": ("alice", "info", "cred[REDACTED]"),
+        "userPassword": ("alice", "userPassword", "exam[REDACTED]"),
+        "unixUserPassword": ("bob", "unixUserPassword", "exam[REDACTED]"),
     }
     assert sorted(table.rows) == sorted(expected_rows[name] for name in attributes)
     assert all("password note" not in cell and "example" not in cell

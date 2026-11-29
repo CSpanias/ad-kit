@@ -291,6 +291,7 @@ def run_tombstone_checks(
             rows,
         )
         finding.evidence_in_commentary = True
+        finding.show_affected_assets = False
 
         finding.affected_assets = sorted(set(finding.affected_assets))
         for dc_ip, result in zip(dc_ips, results, strict=True):

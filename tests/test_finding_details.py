@@ -1393,18 +1393,18 @@ def test_coercion_methods_are_shown_for_each_host(monkeypatch):
     assert any("DC2" in line and "DFSCoerce" in line for line in lines)
     assert "DCs with Print Spooler" not in output.getvalue()
     table = recorded_findings[0].evidence_table
-    assert table.columns == ("Hostname", "Coercion Methods", "Print Spooler")
-    assert ("DC3", "-", "Enabled") in table.rows
+    assert table.columns == ("Hostname", "Coercion Methods")
+    assert ("DC3", "PrinterBug") in table.rows
     finding = recorded_findings[0]
     assert finding.affected_assets == ["dc1", "dc2", "dc3"]
     assert "identified three\nsystems exposing" in finding.commentary
     markdown = format_finding_sections(finding)["Commentary"]
     assert "Domain Controller (DC)" in finding.commentary
     assert "The following DCs exposed" in markdown
-    assert "| Hostname | Coercion Methods | Print Spooler |" in markdown
+    assert "| Hostname | Coercion Methods |" in markdown
     assert "| DC1 | PetitPotam, WebDAV | - |" in markdown
     assert "| DC2 | DFSCoerce | - |" in markdown
-    assert "| DC3 | - | Enabled |" in markdown
+    assert "| DC3 | PrinterBug |" in markdown
     assert "1. Domain Controller" not in markdown
     html = render_html([finding])
     assert "<th>Hostname</th><th>Coercion Methods</th><th>Print Spooler</th>" in html
@@ -1452,8 +1452,8 @@ def test_spooler_only_coercion_shows_matching_service_evidence(monkeypatch):
     assert "DC1 Spooler service enabled" in output.getvalue()
     assert "Print Spooler service enabled" not in output.getvalue()
     assert "DC2 Spooler service enabled" not in output.getvalue()
-    assert findings[0].evidence_table.columns == ("Hostname", "Coercion Methods", "Print Spooler")
-    assert findings[0].evidence_table.rows == [("DC1", "-", "Enabled")]
+    assert findings[0].evidence_table.columns == ("Hostname", "Coercion Methods")
+    assert findings[0].evidence_table.rows == [("DC1", "PrinterBug")]
     assert findings[0].evidence == []
     assert "identified one\nsystem exposing" in findings[0].commentary
 

@@ -546,13 +546,13 @@ def run_ldap_info_checks(
             "The following LDAP "
             f"{count_form(len(exposed_accounts), 'attribute contained', 'attributes contained')}"
             " potentially sensitive information:",
-            ("Setting", "Object", "Attribute", "Value preview"),
+            ("Object", "Attribute", "Value preview"),
             [
                 (
-                    setting, user, attribute,
+                    user, attribute,
                     (value[:4] if len(value) > 4 else "") + "[REDACTED]",
                 )
-                for setting, user, attribute, value in sorted(set(exposed_accounts))
+                for _setting, user, attribute, value in sorted(set(exposed_accounts))
             ],
         )
         finding.evidence_in_commentary = True
@@ -639,13 +639,14 @@ def run_coercion_checks(
         finding.evidence_table = EvidenceTable(
             "The following "
             f"{count_form(len(hosts), 'DC exposed', 'DCs exposed')} "
-            "authentication coercion techniques or had the Print Spooler service enabled:",
-            ("Hostname", "Coercion Methods", "Print Spooler"),
+            "authentication coercion techniques:",
+            ("Hostname", "Coercion Methods"),
             [
                 (
                     host,
-                    ", ".join(coercible_dcs.get(host, [])) or "-",
-                    "Enabled" if host in spooler_dcs else "-",
+                    ", ".join(dict.fromkeys(
+                        [*coercible_dcs.get(host, []), *(["PrinterBug"] if host in spooler_dcs else [])]
+                    )),
                 )
                 for host in hosts
             ],

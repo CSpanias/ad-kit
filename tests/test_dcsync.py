@@ -364,7 +364,7 @@ def test_dcsync_finding_only_reports_complete_rights(count, phrase):
     evidence = format_finding_sections(finding)["Commentary"]
     noun = "principal was" if count == 1 else "principals were"
     assert f"The following {noun} found to have the complete core DCSync right set" in evidence
-    assert "`DS-Replication-Get-Changes`, `DS-Replication-Get-Changes-All`" in evidence
+    assert "`DS-Replication-Get-Changes`" not in evidence
     assert rows[0] == ("user-0", f"{DOMAIN_SID}-0", "right", "Unknown")
     assert "user-0" in evidence and f"{DOMAIN_SID}-0" in evidence
     if count == 2:

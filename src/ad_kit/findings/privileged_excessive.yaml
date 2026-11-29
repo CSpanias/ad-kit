@@ -186,8 +186,6 @@ PRIV-005:
     Replicating Directory Changes and Replicating Directory Changes All can
     replicate sensitive directory data, including credential material.
 
-    Review each trustee's direct and group-derived permissions.
-
   remediation: |
     Review each identified trustee and remove replication rights that are not
     required for an approved directory replication service. Preserve the
