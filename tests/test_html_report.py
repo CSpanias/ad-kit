@@ -84,7 +84,7 @@ def test_screenshot_cards_render_structured_evidence_and_escape_values():
     assert "<dt>User</dt><dd>&lt;alice&gt;</dd>" in report
     assert r"\\dc\share\test.cmd" in report
     assert '<dt>Access</dt><dd class="screenshot-emphasis">Write or append permitted</dd>' in report
-    assert "border: 1px solid #000" in report
+    assert "border: 3px solid #000" in report
     assert "background: #ffffcc; border: 1px solid #a52b26" in report
 
 

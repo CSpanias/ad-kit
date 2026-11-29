@@ -241,7 +241,7 @@ def _render_finding(finding: Finding) -> str:
 
 _SCREENSHOT_CSS = """
     .screenshot-card {
-      background: #fff; color: #242424; border: 1px solid #000; padding: 28px 32px;
+      background: #fff; color: #242424; border: 3px solid #000; padding: 28px 32px;
       box-sizing: border-box; width: fit-content; max-width: min(100%, 786px);
       margin: 1rem 0; font: 15px/1.5 system-ui, sans-serif;
     }
