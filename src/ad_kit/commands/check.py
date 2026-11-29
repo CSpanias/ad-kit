@@ -166,14 +166,25 @@ _DA_CHECKS = {
 }
 
 
+_STD_OPTIONAL = {
+    "smb": "share access only",
+    "asreproast": "privileged group lookup only",
+}
+
+
 def _credentials_panel(modules: list[str], std_checks: list[str], da_checks: list[str]) -> Panel:
     table = Table.grid(padding=(0, 2))
     table.add_column(style="cyan", no_wrap=True)
     table.add_column(style="bold", no_wrap=True)
     table.add_column(style="dim")
-    if std_checks:
-        scope = "all checks except ldap" if "ldap" in modules and len(std_checks) > 3 else ", ".join(std_checks)
-        table.add_row("Standard User", f"{len(std_checks)} checks", scope)
+    if "ldap" in modules:
+        table.add_row("No credentials", "ldap", "")
+    required = [m for m in std_checks if m not in _STD_OPTIONAL]
+    if required:
+        names = ", ".join(required) if len(required) <= 3 else "all other checks"
+        table.add_row("Standard User", f"{len(required)} checks", names)
+    for i, m in enumerate(m for m in std_checks if m in _STD_OPTIONAL):
+        table.add_row("Standard User" if not required and i == 0 else "", m, _STD_OPTIONAL[m])
     for i, m in enumerate(da_checks):
         table.add_row("Domain Admin" if i == 0 else "", m, _DA_CHECKS[m])
     return Panel(table, title="Credentials", title_align="left", border_style="cyan", expand=False)
