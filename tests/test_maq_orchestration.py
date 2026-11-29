@@ -258,7 +258,7 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     assert not any("manual remediation" in item for item in findings[0].evidence)
     assert findings[0].evidence_in_commentary
     assert findings[0].evidence_introduction.startswith(
-        "The following proof-of-concept evidence records"
+        "The following steps were performed to validate the quota"
     )
     assert not findings[0].show_evidence_heading
     steps = findings[0].screenshot_steps

@@ -211,6 +211,12 @@ def pre2k_check(
             "A Kerberos TGT was successfully obtained using the default machine account "
             "password convention."
         )
+        finding.evidence_in_commentary = True
+        finding.show_evidence_heading = False
+        finding.evidence_introduction = (
+            "The following steps were performed to validate that the pre-created computer "
+            "account could authenticate using the default machine account password convention:"
+        )
         findings.append(finding)
     return results, findings
 
