@@ -157,8 +157,11 @@ def _screenshot_cards(finding: Finding) -> list[str]:
                 style = f' style="width:{width}px;max-width:none"'
             elif any(not step.wrap for step in group):
                 # A one-line (nowrap) step must not be clamped by the card's
-                # max-width, or the overflowing text is cut off the capture.
-                style = ' style="max-width:none"'
+                # default max-width, but it still needs to stay within its
+                # container (e.g. the full report's nested .finding/<details>
+                # padding) rather than spilling past it; overflow-x:auto on
+                # .screenshot-card lets a still-too-wide line scroll instead.
+                style = ' style="max-width:100%"'
             else:
                 style = ""
             cards.append(f'<section class="{css_class}"{style}>{steps}</section>')
@@ -263,7 +266,7 @@ _SCREENSHOT_CSS = """
     .screenshot-card {
       background: #fff; color: #242424; border: 1px solid #000; padding: 28px 32px;
       box-sizing: border-box; width: fit-content; max-width: min(100%, 786px);
-      margin: 1rem 0; font: 15px/1.5 system-ui, sans-serif;
+      margin: 1rem 0; font: 15px/1.5 system-ui, sans-serif; overflow-x: auto;
     }
     .screenshot-card.screenshot-card--wide { max-width: min(100%, 1100px); }
     .screenshot-summary {
