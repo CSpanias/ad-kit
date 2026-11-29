@@ -131,7 +131,6 @@ def _credential_batch(modules: list[str]) -> Iterator[None]:
             da = authenticate_domain_admin()
     except (ADKitError, OSError, ValueError, RuntimeError) as exc:
         ui.print(f"[yellow]![/yellow] {exc}")
-    ui.print()
     start_batch(std_pass, da)
     try:
         yield
