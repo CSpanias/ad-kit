@@ -25,7 +25,7 @@ from ad_kit.core.checks import ANSI_ESCAPE_PATTERN, NXC_LDAP_LINE, load_dc_hostn
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import load_finding
-from ad_kit.core.privileged import get_privileged_users
+from ad_kit.core.privileged import get_account_privileged_groups, get_privileged_users
 from ad_kit.core.util import count_form, require_session
 from ad_kit.reporting.results import record_incomplete
 
@@ -355,12 +355,20 @@ def delegation_check(
 
     if privileged_delegated_accounts:
 
+        try:
+            membership = get_account_privileged_groups(
+                dc_ip, username, password, privileged_delegated_accounts,
+            )
+        except CheckExecutionError as exc:
+            record_incomplete("Delegation privileged membership", dc_ip, str(exc))
+            membership = None
+
         finding = load_finding("delegations", "DELEG-003")
         finding.evidence_table = EvidenceTable(
             "The following privileged "
             f"{count_form(len(privileged_delegated_accounts), 'account was', 'accounts were')} "
             "configured with a Kerberos delegation mechanism:",
-            ("Account", "Delegation Type"),
+            ("Account", "Delegation Type", "Privileged Group"),
             [
                 (
                     account,
@@ -369,6 +377,8 @@ def delegation_check(
                     and account in privileged_protocol_transition
                     else "Unconstrained" if account in privileged_unconstrained
                     else "Constrained with Protocol Transition",
+                    "Unknown" if membership is None
+                    else ", ".join(membership.get(account.casefold(), [])) or "-",
                 )
                 for account in privileged_delegated_accounts
             ],

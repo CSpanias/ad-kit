@@ -790,6 +790,10 @@ def test_delegation_parses_enabled_accounts_from_netexec_table(monkeypatch):
     monkeypatch.setattr(delegations, "require_session", lambda: {"domain": "example.test"})
     monkeypatch.setattr(delegations, "load_dc_hostnames", lambda: ["dc01.example.test"])
     monkeypatch.setattr(delegations, "get_privileged_users", lambda *_args: {"sql service"})
+    monkeypatch.setattr(
+        delegations, "get_account_privileged_groups",
+        lambda *_args: {"sql service": ["Domain Admins"]},
+    )
     result, findings = delegations.delegation_check("dc", "user", "pw")
     assert len(calls) == 1 and calls[0][1][-1] == "--find-delegation"
     assert result == {
@@ -807,6 +811,13 @@ def test_delegation_parses_enabled_accounts_from_netexec_table(monkeypatch):
     assert findings[-1].evidence_table.introduction == (
         "The following privileged account was configured with a Kerberos delegation mechanism:"
     )
+    assert findings[-1].evidence_table.columns == ("Account", "Delegation Type", "Privileged Group")
+    assert findings[-1].evidence_table.rows == [
+        (
+            "SQL Service", "Unconstrained and Constrained with Protocol Transition",
+            "Domain Admins",
+        ),
+    ]
     rbcd_finding = findings[2]
     assert rbcd_finding.evidence_in_commentary
     assert rbcd_finding.evidence_table.columns == ("Principal", "Resource")

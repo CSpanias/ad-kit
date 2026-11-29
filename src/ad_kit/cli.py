@@ -248,43 +248,68 @@ def check_callback(
         _run_check_command(None, csacyber, workers or 4, exclude or [], screenshot_images)
 
 
-def _run_check_command(
-    modules: list[str] | None, csacyber: bool, workers: int,
-    exclude: list[str], export_images: bool = False,
-) -> None:
+def _resolve_check_selection(
+    modules: list[str] | None,
+    exclude: list[str],
+) -> tuple[list[str], set[str]]:
+    """Resolve selected check names and exclusions, validating both.
+
+    Returns ``(remaining, excluded)``. ``remaining`` is the ordered list of
+    checks to run (all checks when ``modules`` is None); ``excluded`` is the set
+    of resolved check names to skip.
+    """
     if len(exclude) > 1:
         raise typer.BadParameter(
             "Specify --exclude only once.", param_hint="--exclude"
         )
     if any(not value.strip() for value in exclude):
         raise typer.BadParameter("Check names cannot be empty.", param_hint="--exclude")
-    names = [name for value in exclude for name in value.split()]
-    excluded = {CHECK_ALIASES.get(name, name) for name in names}
+
+    excluded = {
+        CHECK_ALIASES.get(name, name)
+        for value in exclude
+        for name in value.split()
+    }
     unknown = excluded.difference(AVAILABLE_CHECKS)
     if unknown:
         raise typer.BadParameter(
             "Unknown check(s): " + ", ".join(sorted(unknown)), param_hint="--exclude"
         )
-    if modules is not None:
+
+    if modules is None:
+        resolved = list(AVAILABLE_CHECKS)
+    else:
         if any(not name.strip() for name in modules):
             raise typer.BadParameter("Check names cannot be empty.", param_hint="MODULES")
-        modules = [CHECK_ALIASES.get(name, name) for name in modules]
-    remaining = [
-        name for name in (modules if modules is not None else AVAILABLE_CHECKS)
-        if name not in excluded
-    ]
-    if not remaining or (excluded and not any(name in AVAILABLE_CHECKS for name in remaining)):
-        raise typer.BadParameter("At least one check must remain.", param_hint="--exclude")
+        resolved = [CHECK_ALIASES.get(name, name) for name in modules]
+
+    remaining = [name for name in resolved if name not in excluded]
+
+    if not remaining or (
+        excluded and not any(name in AVAILABLE_CHECKS for name in remaining)
+    ):
+        raise typer.BadParameter(
+            "At least one check must remain.", param_hint="--exclude"
+        )
+
     if modules is not None:
-        unknown_modules = set(modules).difference(AVAILABLE_CHECKS)
-        if unknown_modules:
+        unknown = set(resolved).difference(AVAILABLE_CHECKS)
+        if unknown:
             raise typer.BadParameter(
-                "Unknown check(s): " + ", ".join(sorted(unknown_modules))
+                "Unknown check(s): " + ", ".join(sorted(unknown))
                 + ". Run 'ad-kit check --help' to see available checks.",
                 param_hint="MODULES",
             )
-    if modules is not None:
-        modules = remaining
+
+    return remaining, excluded
+
+
+def _run_check_command(
+    modules: list[str] | None, csacyber: bool, workers: int,
+    exclude: list[str], export_images: bool = False,
+) -> None:
+    remaining, excluded = _resolve_check_selection(modules, exclude)
+    selected = None if modules is None else remaining
 
     try:
         if csacyber:
@@ -295,7 +320,7 @@ def _run_check_command(
             raise typer.Exit(code=1)
         with check_workers(workers):
             if csacyber:
-                if modules is None:
+                if selected is None:
                     if excluded:
                         success = check.run_checks(
                             csacyber=True, exclude=excluded, export_images=export_images
@@ -304,15 +329,17 @@ def _run_check_command(
                         success = check.run_checks(csacyber=True, export_images=export_images)
                 else:
                     success = check.run_selected_checks(
-                        modules, csacyber=True, export_images=export_images
+                        selected, csacyber=True, export_images=export_images
                     )
-            elif modules is None:
+            elif selected is None:
                 if excluded:
-                    success = check.run_checks(exclude=excluded, export_images=export_images)
+                    success = check.run_checks(
+                        exclude=excluded, export_images=export_images
+                    )
                 else:
                     success = check.run_checks(export_images=export_images)
             else:
-                success = check.run_selected_checks(modules, export_images=export_images)
+                success = check.run_selected_checks(selected, export_images=export_images)
     except typer.Exit:
         raise
     except (ADKitError, ValueError, RuntimeError) as exc:

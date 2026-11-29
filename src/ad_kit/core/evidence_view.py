@@ -126,6 +126,36 @@ def _render_objects(
     return "\n".join(lines)
 
 
+def trim_repeated_attribute(text: str, attribute: str, keep: int = 1) -> str:
+    """Collapse consecutive repeated ``attribute:`` lines to the first ``keep`` values.
+
+    Multi-valued attributes such as ``objectClass`` list every inherited class
+    (for example ``top``, ``person``, ``organizationalPerson``, ``user``) on
+    its own line; keeping only the first few with a summarised remainder stops
+    the repeated values from dominating a screenshot.
+    """
+    prefix = f"  {attribute}: "
+    lines = text.split("\n")
+    result: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if not line.startswith(prefix):
+            result.append(line)
+            index += 1
+            continue
+        end = index
+        while end < len(lines) and lines[end].startswith(prefix):
+            end += 1
+        run = lines[index:end]
+        result.extend(run[:keep])
+        omitted = len(run) - keep
+        if omitted > 0:
+            result.append(_more(omitted))
+        index = end
+    return "\n".join(result)
+
+
 def condense_groups(
     text: str, groups: list[str], members: list[str] | None = None, *,
     limit: int = LIST_LIMIT, only_with_members: bool = False,

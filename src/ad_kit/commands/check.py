@@ -363,9 +363,6 @@ def run_selected_checks(
 def _run_selected_checks(
     modules: list[str], *, csacyber: bool, export_images: bool = False
 ) -> bool:
-    unknown = set(modules).difference(AVAILABLE_CHECKS)
-    if unknown:
-        raise ValueError("Unknown check(s): " + ", ".join(sorted(unknown)))
     domain = _export_domain(csacyber)
     results.reset()
 

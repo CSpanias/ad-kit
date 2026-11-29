@@ -28,6 +28,15 @@ class ScreenshotStep:
     title: str
     output: str = ""
     highlights: tuple[str, ...] = ()
+    new_card: bool = False
+    """Start a new screenshot card at this step instead of appending to the
+    previous one. Steps of the same finding default to sharing a single card
+    (used for sequential narratives such as MAQ's numbered steps); set this
+    for an unrelated step, such as a finding's second, independent evidence
+    item."""
+    wide: bool = False
+    """Render this step's card with a wider max-width, for evidence whose
+    lines wrap heavily in the default card width."""
 
 
 @dataclass

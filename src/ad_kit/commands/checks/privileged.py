@@ -38,6 +38,7 @@ from ad_kit.core.evidence_view import (
     select_certipy_blocks,
     select_ldap_flag_objects,
     select_ldap_objects,
+    trim_repeated_attribute,
 )
 from ad_kit.core.exceptions import ADKitError
 from ad_kit.core.finding import EvidenceTable, ScreenshotStep
@@ -345,24 +346,43 @@ def run_delegation_checks(
             str(row[-1] if finding.id == "DELEG-004" else row[0]).rsplit("\\", 1)[-1]
             for row in (finding.evidence_table.rows if finding.evidence_table else [])
         })
-        uac = r"\(userAccountControl:1\.2\.840\.113556\.1\.4\.803:={}\)"
-        unconstrained_filter = rf"(?P<hl>{uac.format(524288)})"
-        transition_filter = rf"(?P<hl>{uac.format(16777216)})"
+        title = {
+            "DELEG-001": "Unconstrained delegation configuration",
+            "DELEG-002": "Constrained delegation (protocol transition) configuration",
+            "DELEG-004": "Resource-based constrained delegation configuration",
+        }.get(finding.id, "Delegation configuration")
         proof = {
-            "DELEG-001": (unconstrained_filter, r"^  sAMAccountName:", r"^  userAccountControl:"),
+            "DELEG-001": (r"^  sAMAccountName:", r"^  userAccountControl:"),
             "DELEG-002": (
-                transition_filter, r"^  sAMAccountName:", r"^  msDS-AllowedToDelegateTo:",
+                r"^  sAMAccountName:", r"^  msDS-AllowedToDelegateTo:",
                 r"^  userAccountControl:",
             ),
-            "DELEG-003": (
-                unconstrained_filter, transition_filter, r"^  sAMAccountName:",
-                r"^  userAccountControl:", r"^  msDS-AllowedToDelegateTo:",
-            ),
             "DELEG-004": (
-                r"(?P<hl>\(msDS-AllowedToActOnBehalfOfOtherIdentity=\*\))",
                 r"^  sAMAccountName:", r"^  msDS-AllowedToActOnBehalfOfOtherIdentity:",
             ),
-        }.get(finding.id, ())
+        }.get(finding.id)
+        if finding.id == "DELEG-003":
+            # Privileged accounts here may be unconstrained, protocol-transition
+            # constrained, or both; reflect the actual type(s) present rather
+            # than a generic label, and only point at msDS-AllowedToDelegateTo
+            # when a protocol-transition account is actually shown.
+            rows = finding.evidence_table.rows if finding.evidence_table else []
+            types = [row[1] for row in rows]
+            has_unconstrained = any("Unconstrained" in value for value in types)
+            has_transition = any("Protocol Transition" in value for value in types)
+            labels = [
+                label for present, label in (
+                    (has_unconstrained, "Unconstrained"),
+                    (has_transition, "Constrained with Protocol Transition"),
+                )
+                if present
+            ]
+            if labels:
+                title = f"Delegation configuration ({', '.join(labels)})"
+            proof = (
+                r"^  sAMAccountName:", r"^  userAccountControl:",
+                *((r"^  msDS-AllowedToDelegateTo:",) if has_transition else ()),
+            )
         for record in evidence:
             if record.name != "delegation-find":
                 continue
@@ -371,7 +391,7 @@ def run_delegation_checks(
                 if names else record.stdout
             )
             finding.screenshot_steps.append(
-                ScreenshotStep("Delegation configuration", format_check_evidence(record, view), proof)
+                ScreenshotStep(title, format_check_evidence(record, view), proof)
             )
     record_findings(findings)
 
@@ -519,7 +539,8 @@ def run_adcs_checks(
     }
     def drop_info_lines(text: str) -> str:
         return "\n".join(
-            line for line in text.split("\n") if not line.lstrip().startswith("[*]")
+            line for line in text.split("\n")
+            if not line.lstrip().startswith(("[*]", "[!]"))
         ).strip("\n")
 
     for finding in findings:
@@ -535,6 +556,7 @@ def run_adcs_checks(
                 "AD CS configuration",
                 format_check_evidence(quiet, select_certipy_blocks(quiet.stdout, assets)),
                 esc_proof.get(finding.id, ()),
+                wide=True,
             ))
     record_findings(findings)
 
@@ -684,8 +706,12 @@ def run_ldap_info_checks(
                 ),
                 record.stdout,
             )
+            output = trim_repeated_attribute(output, "objectClass")
             finding.screenshot_steps.append(
-                ScreenshotStep("LDAP information exposure", format_check_evidence(record, output), (r"\[REDACTED\]",))
+                ScreenshotStep(
+                    "LDAP information exposure", format_check_evidence(record, output),
+                    (r"^Filter:", r"^Object:", r"\[REDACTED\]"),
+                )
             )
         findings.append(finding)
 

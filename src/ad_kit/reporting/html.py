@@ -135,13 +135,22 @@ def _screenshot_cards(finding: Finding) -> list[str]:
     """
     cards = []
     if finding.screenshot_steps:
-        steps = "".join(
-            '<div class="screenshot-step">'
-            + (f'<p class="screenshot-summary">{escape(step.title)}</p>' if step.title else "")
-            + f'<pre class="screenshot-output">{_highlight_output(step)}</pre></div>'
-            for step in finding.screenshot_steps
-        )
-        cards.append(f'<section class="screenshot-card">{steps}</section>')
+        groups: list[list[ScreenshotStep]] = []
+        for step in finding.screenshot_steps:
+            if step.new_card or not groups:
+                groups.append([])
+            groups[-1].append(step)
+        for group in groups:
+            steps = "".join(
+                '<div class="screenshot-step">'
+                + (f'<p class="screenshot-summary">{escape(step.title)}</p>' if step.title else "")
+                + f'<pre class="screenshot-output">{_highlight_output(step)}</pre></div>'
+                for step in group
+            )
+            css_class = "screenshot-card"
+            if any(step.wide for step in group):
+                css_class += " screenshot-card--wide"
+            cards.append(f'<section class="{css_class}">{steps}</section>')
     for evidence in finding.screenshot_evidence if not cards else []:
         field_parts = []
         for label, value in evidence.fields:
@@ -241,10 +250,11 @@ def _render_finding(finding: Finding) -> str:
 
 _SCREENSHOT_CSS = """
     .screenshot-card {
-      background: #fff; color: #242424; border: 3px solid #000; padding: 28px 32px;
+      background: #fff; color: #242424; border: 2px solid #000; padding: 28px 32px;
       box-sizing: border-box; width: fit-content; max-width: min(100%, 786px);
       margin: 1rem 0; font: 15px/1.5 system-ui, sans-serif;
     }
+    .screenshot-card.screenshot-card--wide { max-width: min(100%, 1100px); }
     .screenshot-summary {
       display: inline-block; margin: 0 0 24px; padding: 5px 9px;
       background: #ffffcc; border: 1px solid #a52b26; color: #a52b26;
@@ -265,7 +275,7 @@ _SCREENSHOT_CSS = """
       font: 14px/1.5 ui-monospace, monospace;
     }
     .screenshot-proof {
-      background: #fff2a8; color: inherit; box-shadow: 0 0 0 2px #fff2a8;
+      background: #fff2a8; color: inherit;
       -webkit-box-decoration-break: clone; box-decoration-break: clone;
     }
 """

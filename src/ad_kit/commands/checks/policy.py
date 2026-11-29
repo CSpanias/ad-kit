@@ -596,6 +596,7 @@ def run_password_policy_checks(
             else "Fine-grained password policies",
             format_check_evidence(record),
             policy_proof[record.name],
+            new_card=record.name != "password-policy",
         )
         for record in policy_evidence
         if record.name in {"password-policy", "password-policy-fine-grained"}
@@ -966,6 +967,7 @@ def run_maq_checks(
                 screenshot_steps.append(ScreenshotStep(
                     title, output,
                     (r"^(?:LDAP )?Result:",),
+                    wide=True,
                 ))
             previous_title = title
         for finding in generated_findings:
@@ -1122,7 +1124,7 @@ def run_dns_checks(
                 proof = (r"successfully added", r"^Result: confirmed")
                 if title.startswith("3."):
                     proof = (r"successfully removed",)
-                screenshot_steps.append(ScreenshotStep(title, output, proof))
+                screenshot_steps.append(ScreenshotStep(title, output, proof, wide=True))
             previous_title = title
         for finding in findings:
             finding.screenshot_steps.extend(screenshot_steps)
