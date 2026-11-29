@@ -54,6 +54,15 @@ def test_scriptpath_check_reports_paths_and_writable_scripts(monkeypatch):
     )
     assert results[0]["standard_user_writable"] == "Yes"
     assert [finding.id for finding in findings] == ["SCRIPT-001"]
+    assert findings[0].evidence == []
+    assert findings[0].evidence_in_commentary
+    table = findings[0].evidence_table
+    assert table.introduction == (
+        "The Standard User `poppy` was granted write or append access to "
+        "the following login script:"
+    )
+    assert table.columns == ("Asset", "Assigned User")
+    assert table.rows == [(r"\\192.0.2.1\NETLOGON\test.ps1", "OPAL_POPE")]
     card = findings[0].screenshot_evidence[0]
     assert card.fields == [
         ("User", "OPAL_POPE"),

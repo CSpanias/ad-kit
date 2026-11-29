@@ -29,9 +29,9 @@ from impacket.smbconnection import SessionError, SMBConnection
 
 from ad_kit.checks.ldap import authenticated_ldap_search, ldap_attributes
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import Finding, ScreenshotEvidence
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotEvidence
 from ad_kit.core.findings import load_finding
-from ad_kit.core.util import track_items
+from ad_kit.core.util import count_form, track_items
 
 STATUS_ACCESS_DENIED = 0xC0000022
 STATUS_OBJECT_NAME_NOT_FOUND = 0xC0000034
@@ -469,11 +469,18 @@ def scriptpath_check(
                 ],
                 highlighted_field="Access",
             ))
-            finding.evidence.append(
-                f"Standard User '{username}' was granted write or append "
-                f"access to the logon script '{result['resolved_path']}', "
-                f"assigned to '{result['username']}'."
-            )
+        script_form = count_form(len(writable_results), "login script", "login scripts")
+        finding.evidence_table = EvidenceTable(
+            f"The Standard User `{username}` was granted write or append access to "
+            f"the following {script_form}:",
+            ("Asset", "Assigned User"),
+            [
+                (result["resolved_path"], result["username"])
+                for result in writable_results
+            ],
+        )
+        finding.evidence_in_commentary = True
+        finding.show_affected_assets = False
         findings.append(finding)
 
     return results, findings
