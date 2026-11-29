@@ -315,5 +315,5 @@ def test_check_summary_marks_findings(monkeypatch):
     check._run_step("raised", lambda: check.results._findings.append(object()), None)
     check._run_step("clean", lambda: None, None)
     text = output.getvalue()
-    assert "✔ raised  finding raised" in text
-    assert "✘ clean  no finding" in text
+    assert "● raised" in text and "1 finding" in text
+    assert "✔ clean" in text

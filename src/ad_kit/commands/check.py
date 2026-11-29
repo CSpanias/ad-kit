@@ -6,6 +6,16 @@ from dataclasses import dataclass
 
 import typer
 from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    MofNCompleteColumn,
+    Progress,
+    SpinnerColumn,
+    TaskID,
+    TaskProgressColumn,
+    TextColumn,
+    TimeElapsedColumn,
+)
 
 from ad_kit.checks.ldap import ldap_connection_scope
 from ad_kit.core.console import console as console
@@ -71,9 +81,54 @@ def _with_password(check: Callable[[str | None], None]) -> CheckRunner:
 
 
 def _record_skipped_check(module: str, exc: Exception) -> None:
-    ui.print(f"[yellow]![/yellow] {module}  [dim]skipped: {exc}[/dim]", markup=True)
+    ui.print(f"[yellow]![/yellow] {module:<24}[yellow]skipped: {exc}[/yellow]")
     results.record_incomplete(module, "", str(exc), notify=False)
     results.record_check_failure()
+    _advance()
+
+
+_tracker: Progress | None = None
+_task: TaskID | None = None
+
+
+@contextmanager
+def _tracking(total: int) -> Iterator[None]:
+    """Show a live progress bar with a current/total check counter."""
+    global _tracker, _task
+    bar = Progress(
+        SpinnerColumn(),
+        TextColumn("[cyan]{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        TaskProgressColumn(),
+        TimeElapsedColumn(),
+        console=ui,
+        transient=True,
+    )
+    with bar:
+        _tracker, _task = bar, bar.add_task("Starting...", total=total)
+        try:
+            yield
+        finally:
+            _tracker = _task = None
+
+
+def _advance() -> None:
+    if _tracker is not None and _task is not None:
+        _tracker.advance(_task)
+
+
+def _announce(module: str) -> None:
+    if _tracker is not None and _task is not None:
+        _tracker.update(_task, description=f"Running {module}")
+
+
+def _print_summary(findings: int, incomplete: int, total: int) -> None:
+    ui.print()
+    parts = [f"{total} checks", f"{findings} findings"]
+    if incomplete:
+        parts.append(f"{incomplete} incomplete or skipped")
+    ui.print(" · ".join(parts))
 
 
 @contextmanager
@@ -87,13 +142,16 @@ def _quiet_console() -> Iterator[None]:
 
 
 def _report_step(module: str, findings: int, incomplete: int) -> None:
+    raised = results.finding_count() - findings
     if results.incomplete_count() > incomplete:
-        mark, note = "[yellow]![/yellow]", "[dim]incomplete[/dim]"
-    elif results.finding_count() > findings:
-        mark, note = "[red]✔[/red]", "[red]finding raised[/red]"
+        line = f"[yellow]![/yellow] {module:<24}[yellow]incomplete[/yellow]"
+    elif raised > 0:
+        noun = "finding" if raised == 1 else "findings"
+        line = f"[red]●[/red] {module:<24}[red]{raised} {noun}[/red]"
     else:
-        mark, note = "[green]✘[/green]", "[dim]no finding[/dim]"
-    ui.print(f"{mark} {module}  {note}")
+        line = f"[green]✔[/green] {module:<24}[green]clean[/green]"
+    ui.print(line)
+    _advance()
 
 
 _DA_CHECKS = ("pass-pol", "maq", "dns")
@@ -162,8 +220,9 @@ def _run_step(
     """
 
     findings, incomplete = results.finding_count(), results.incomplete_count()
+    _announce(module)
     try:
-        with _quiet_console(), ui.status(f"[cyan]Running {module}..."):
+        with _quiet_console():
             result = runnable()
     except (ADKitError, OSError, ValueError, RuntimeError) as exc:
         _record_skipped_check(module, exc)
@@ -258,7 +317,12 @@ def run_selected_checks(modules: list[str], *, csacyber: bool = False) -> bool:
     if unknown:
         raise ValueError("Unknown check(s): " + ", ".join(sorted(unknown)))
     with _credential_batch(modules):
-        return _run_selected_checks(modules, csacyber=csacyber)
+        with _tracking(len(modules)):
+            outcome = _run_selected_checks(modules, csacyber=csacyber)
+        _print_summary(
+            results.finding_count(), results.incomplete_count(), len(modules)
+        )
+        return outcome
 
 
 def _run_selected_checks(modules: list[str], *, csacyber: bool) -> bool:
@@ -276,7 +340,6 @@ def _run_selected_checks(modules: list[str], *, csacyber: bool) -> bool:
         if check.requires_authentication and std_pass is None:
             if auth_error is None:
                 try:
-                    console.print()
                     std_pass = authenticate_standard_user(trailing_blank=False)
                 except (ADKitError, OSError, ValueError, RuntimeError) as exc:
                     auth_error = exc
@@ -312,7 +375,12 @@ def run_checks(
         raise ValueError("At least one check must remain.")
     selected = [m for m in AVAILABLE_CHECKS if m not in excluded]
     with _credential_batch(selected):
-        return _run_all_checks(csacyber=csacyber, excluded=excluded)
+        with _tracking(len(selected)):
+            outcome = _run_all_checks(csacyber=csacyber, excluded=excluded)
+        _print_summary(
+            results.finding_count(), results.incomplete_count(), len(selected)
+        )
+        return outcome
 
 
 def _run_all_checks(*, csacyber: bool, excluded: set[str]) -> bool:
@@ -351,7 +419,6 @@ def _run_all_checks(*, csacyber: bool, excluded: set[str]) -> bool:
             if std_pass is None:
                 if auth_error is None:
                     try:
-                        console.print()
                         std_pass = authenticate_standard_user(trailing_blank=False)
                     except (ADKitError, OSError, ValueError, RuntimeError) as exc:
                         auth_error = exc
