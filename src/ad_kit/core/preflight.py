@@ -161,14 +161,11 @@ def confirm_check_impact(modules: list[str]) -> bool:
     if not active:
         print_info("Selected checks query or probe targets; no test object creation is planned.")
         return True
-    print_warning(
-        "Active checks (probe targets, save crackable material or create "
-        "temporary objects): " + ", ".join(active)
-    )
+    print_warning("Active checks may probe targets or create temporary objects: " + ", ".join(active))
     if "maq" in modules or "dns" in modules:
         print_warning("Cleanup can fail; manual removal may be required.")
     console.print()
-    confirmed = typer.confirm("Continue with these checks?", default=False)
+    confirmed = typer.confirm("Continue with these checks?", default=True)
     if not confirmed:
         console.print()
     return confirmed
