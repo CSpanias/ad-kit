@@ -278,10 +278,14 @@ def run_tombstone_checks(
         for result in accessible_objects:
             dc_hostname = result["dc_hostname"]
             deleted_objects = result["deleted_objects"]
+            names = result["sam_account_names"]
+            shown = ", ".join(names[:4])
+            if len(names) > 4:
+                shown += f", [REDACTED] ({len(names) - 4} more)"
             rows.append((
                 dc_hostname,
                 str(deleted_objects),
-                ", ".join(result["sam_account_names"]) or "-",
+                shown or "-",
             ))
             finding.affected_assets.append(dc_hostname)
         finding.evidence_table = EvidenceTable(
