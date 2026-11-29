@@ -691,14 +691,18 @@ def test_smb_signing_finding_summarises_affected_systems(
             "The following assets did not require SMB signing:"
         )
         assert [row[0] for row in finding.evidence_table.rows] == sorted(unsigned)
-        assert sorted(step.title for step in finding.screenshot_steps) == sorted(
-            f"Check result for {host}" for host in unsigned
-        )
         normalized_controllers = {dc.rstrip(".").casefold() for dc in controllers}
-        if any(host.rstrip(".").casefold() in normalized_controllers for host in unsigned) and any(
-            host.rstrip(".").casefold() not in normalized_controllers for host in unsigned
-        ):
-            assert finding.title == "SMB Signing Not Enforced on Domain Controllers and Hosts"
+        assert [step.title for step in finding.screenshot_steps if step.title] == [
+            "SMB signing was not enforced"
+            + (" on both domain controllers and hosts" if any(
+                host.rstrip(".").casefold() in normalized_controllers for host in unsigned
+            ) and any(
+                host.rstrip(".").casefold() not in normalized_controllers for host in unsigned
+            ) else "")
+        ]
+        assert len(finding.screenshot_steps) == len(unsigned)
+        assert finding.title == "SMB Signing Not Enforced"
+        assert finding.evidence_table.columns == ("Host", "SMB Signing")
         report = html.render_html([finding])
         assert "<summary>Evidence</summary>" not in report
         commentary = report.index("<summary>Commentary</summary>")
@@ -918,14 +922,14 @@ def test_anonymous_finding_commentary_matches_observed_objects(
         "The following assets permitted anonymous SMB enumeration:"
     )
     assert [row[0] for row in finding.evidence_table.rows] == hosts
-    assert all(any(f"'{host}'" in entry for entry in finding.evidence) for host in hosts)
+    assert not finding.evidence
     formatted = markdown.format_findings([finding])
     report = html.render_html([finding])
     assert "Affected Assets" not in formatted
-    assert "##### Evidence" in formatted
+    assert "Evidence" not in formatted
     assert "Affected Assets" not in report
     assert "<summary>Evidence</summary>" not in report
-    assert "<h3>Evidence</h3>" in report
+    assert "<h3>Evidence</h3>" not in report
     assert "Remediation" in report
     results.reset()
 

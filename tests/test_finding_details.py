@@ -179,7 +179,7 @@ def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, co
     assert privileged_findings[0].evidence == []
     report = render_html([findings[0], privileged_findings[0]])
     assert "<summary>Evidence</summary>" not in report
-    assert report.count("<h3>Evidence</h3>") == 2
+    assert "<h3>Evidence</h3>" not in report
     assert "<td>user0</td>" in report
     assert "<td>Domain Admins</td>" in report
     assert f"A total of {count_word} {account_word} configured" in (
@@ -1491,7 +1491,7 @@ def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
     assert findings[1].evidence_table.rows == [("Domain Controllers", "1", "DC01")]
     report = render_html(findings)
     assert "<summary>Evidence</summary>" not in report
-    assert report.count("<h3>Evidence</h3>") == 2
+    assert "<h3>Evidence</h3>" not in report
     assert "<th>Setting</th><th>Value</th><th>Object</th>" in report
 
 

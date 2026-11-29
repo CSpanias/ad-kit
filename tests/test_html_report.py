@@ -213,10 +213,10 @@ def test_evidence_inside_commentary_is_copyable_and_exported():
     parser.feed(html.render_html([finding]))
 
     assert [(s["title"], s["headings"]) for s in parser.sections] == [
-        ("Commentary", ["Evidence"]), ("Remediation", []),
+        ("Commentary", []), ("Remediation", []),
     ]
-    assert parser.copy_texts[1] == "Description.\n\n### Evidence\n\n1. Created and removed."
-    assert markdown.format_findings([finding]).count("Evidence\n\n1. Created and removed.") == 1
+    assert parser.copy_texts[1] == "Description.\n\n1. Created and removed."
+    assert markdown.format_findings([finding]).count("Description.\n\n1. Created and removed.") == 1
     json_report.reset()
     json_report.collect([finding])
     assert json_report.get_findings()[0]["description"] == parser.copy_texts[1]

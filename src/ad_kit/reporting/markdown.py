@@ -93,7 +93,7 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
     subheading = "#" * (heading_level + 2)
     sections = {}
 
-    evidence_heading = subheading if finding.evidence_in_commentary else heading
+    evidence_heading = "" if finding.evidence_in_commentary else heading
     evidence = format_evidence(
         finding, evidence_heading if finding.show_evidence_heading else ""
     )

@@ -310,7 +310,7 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     assert "| host-B | print$ | WRITE (SUBDIR) |" in rendered
     report = html.render_html([finding])
     assert "<summary>Evidence</summary>" not in report
-    assert "<h3>Evidence</h3>" in report
+    assert "<h3>Evidence</h3>" not in report
     assert "<strong>Note:</strong>" in report
     assert "suggesting files may be created there" in report
     assert "may allow the user to grant themselves write access" in report

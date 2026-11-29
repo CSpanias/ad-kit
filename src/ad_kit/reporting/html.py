@@ -84,8 +84,8 @@ def _screenshot_preview(finding: Finding) -> str:
     if finding.screenshot_steps:
         steps = "".join(
             '<div class="screenshot-step">'
-            f'<p class="screenshot-summary">{escape(step.title)}</p>'
-            f'<pre class="screenshot-output">{escape(step.output)}</pre></div>'
+            + (f'<p class="screenshot-summary">{escape(step.title)}</p>' if step.title else "")
+            + f'<pre class="screenshot-output">{escape(step.output)}</pre></div>'
             for step in finding.screenshot_steps
         )
         cards.append(f'<section class="screenshot-card">{steps}</section>')
@@ -132,8 +132,7 @@ def _render_finding(finding: Finding) -> str:
                     if finding.show_affected_assets and finding.affected_assets else ""
                 )
                 + (
-                    ("<h3>Evidence</h3>" if finding.show_evidence_heading else "")
-                    + _evidence_body(finding)
+                    _evidence_body(finding)
                     if finding.evidence_in_commentary and finding.show_evidence
                     and (finding.evidence or finding.evidence_table) else ""
                 )
