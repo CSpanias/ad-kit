@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import typer
 from rich.console import Console
+from rich.panel import Panel
 from rich.progress import (
     BarColumn,
     MofNCompleteColumn,
@@ -16,6 +17,7 @@ from rich.progress import (
     TextColumn,
     TimeElapsedColumn,
 )
+from rich.table import Table
 
 from ad_kit.checks.ldap import ldap_connection_scope
 from ad_kit.core.console import console as console
@@ -164,6 +166,19 @@ _DA_CHECKS = {
 }
 
 
+def _credentials_panel(modules: list[str], std_checks: list[str], da_checks: list[str]) -> Panel:
+    table = Table.grid(padding=(0, 2))
+    table.add_column(style="cyan", no_wrap=True)
+    table.add_column(style="bold", no_wrap=True)
+    table.add_column(style="dim")
+    if std_checks:
+        scope = "all checks except ldap" if "ldap" in modules and len(std_checks) > 3 else ", ".join(std_checks)
+        table.add_row("Standard User", f"{len(std_checks)} checks", scope)
+    for i, m in enumerate(da_checks):
+        table.add_row("Domain Admin" if i == 0 else "", m, _DA_CHECKS[m])
+    return Panel(table, title="Credentials", title_align="left", border_style="cyan", expand=False)
+
+
 @contextmanager
 def _credential_batch(modules: list[str]) -> Iterator[None]:
     """Ask once for the credentials the selected checks may need."""
@@ -173,10 +188,8 @@ def _credential_batch(modules: list[str]) -> Iterator[None]:
     da: tuple[str, str] | None = None
     ui.print()
     try:
-        if std_checks:
-            ui.print("Standard User password is needed for:")
-            for m in std_checks:
-                ui.print(f"  - {m}", markup=False)
+        if std_checks or da_checks:
+            ui.print(_credentials_panel(modules, std_checks, da_checks))
             ui.print()
         if std_checks and typer.confirm(
             "Provide the Standard User password?", default=True
@@ -185,12 +198,9 @@ def _credential_batch(modules: list[str]) -> Iterator[None]:
             std_pass = authenticate_standard_user(trailing_blank=False)
         if da_checks:
             ui.print()
-            ui.print("Domain Administrator credentials may be needed for:")
-            for m in da_checks:
-                ui.print(f"  - {m} ({_DA_CHECKS[m]})", markup=False)
-            ui.print()
         if da_checks and typer.confirm(
-            "Provide the Domain Administrator credentials?", default=True
+            "Provide the Domain Administrator credentials (may be needed for the checks above)?",
+            default=True,
         ):
             ui.print()
             da = authenticate_domain_admin()
