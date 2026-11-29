@@ -266,6 +266,7 @@ _SCREENSHOT_CSS = """
     }
     .screenshot-proof {
       background: #fff2a8; color: inherit; box-shadow: 0 0 0 2px #fff2a8;
+      -webkit-box-decoration-break: clone; box-decoration-break: clone;
     }
 """
 
