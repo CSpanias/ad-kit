@@ -144,9 +144,12 @@ def test_write_access_probe_opens_then_closes_without_writing():
         "test.ps1",
     )
 
-    assert result == ("Yes", None)
-    assert connection.opened_access == [scriptpath.FILE_WRITE_DATA]
-    assert connection.closed == [b"handle"]
+    assert result == ("Yes", None, ["write", "append"])
+    assert connection.opened_access == [
+        scriptpath.FILE_WRITE_DATA,
+        scriptpath.FILE_APPEND_DATA,
+    ]
+    assert connection.closed == [b"handle", b"handle"]
 
 
 def test_missing_script_file_is_reported_without_crashing(monkeypatch):
@@ -260,7 +263,7 @@ def test_raw_smb3_acl_error_is_reported_and_write_probe_continues(monkeypatch):
     )
     assert result["standard_user_writable"] == "Yes"
     assert "ACL query failed (NTSTATUS 0xC000000D)" in result["error"]
-    assert connection.closed == [b"handle", b"handle"]
+    assert connection.closed == [b"handle"] * 3
 
 
 def test_scriptpath_acl_failure_is_recorded_as_incomplete(monkeypatch, tmp_path):

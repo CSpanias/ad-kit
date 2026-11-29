@@ -3,7 +3,7 @@ User logon script path and permission assessment.
 """
 
 from pathlib import PureWindowsPath
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from impacket.ldap.ldaptypes import SR_SECURITY_DESCRIPTOR
 from impacket.nt_errors import STATUS_NOT_SUPPORTED
@@ -71,13 +71,23 @@ class ScriptPathEntry(TypedDict):
     resolved_path: str
     acl_entries: list[str]
     standard_user_writable: Literal["Yes", "No", "Unknown"]
+    access: NotRequired[list[str]]
     error: str | None
 
 
 class _PathPermission(TypedDict):
     acl_entries: list[str]
     standard_user_writable: Literal["Yes", "No", "Unknown"]
+    access: NotRequired[list[str]]
     error: str | None
+
+
+def _access_label(*results: ScriptPathEntry) -> str:
+    granted = {
+        right for result in results for right in result.get("access", [])
+    }
+    ordered = [right for right in ("write", "append") if right in granted]
+    return " and ".join(ordered) if ordered else "write or append"
 
 
 def _allowed_smb_hosts(
@@ -238,10 +248,14 @@ def _probe_write_access(
     connection: SMBConnection,
     tree_id: int,
     path: str,
-) -> tuple[Literal["Yes", "No", "Unknown"], str | None]:
+) -> tuple[Literal["Yes", "No", "Unknown"], str | None, list[str]]:
     denied_count = 0
+    granted: list[str] = []
 
-    for desired_access in (FILE_WRITE_DATA, FILE_APPEND_DATA):
+    for label, desired_access in (
+        ("write", FILE_WRITE_DATA),
+        ("append", FILE_APPEND_DATA),
+    ):
         try:
             handle = connection.openFile(
                 tree_id,
@@ -261,13 +275,16 @@ def _probe_write_access(
                     "Unknown",
                     f"Script file not found on the queried SMB share "
                     f"(NTSTATUS 0x{error_code:08X}).",
+                    granted,
                 )
             return (
                 "Unknown",
                 f"SMB write-access probe failed (NTSTATUS "
                 f"0x{error_code:08X}).",
+                granted,
             )
 
+        granted.append(label)
         try:
             connection.closeFile(tree_id, handle)
         except SessionError as error:
@@ -275,11 +292,12 @@ def _probe_write_access(
                 "Yes",
                 f"Write access was granted, but closing the SMB handle failed "
                 f"(NTSTATUS 0x{error.getErrorCode():08X}).",
+                granted,
             )
 
-        return "Yes", None
-
-    return ("No", None) if denied_count == 2 else ("Unknown", None)
+    if granted:
+        return "Yes", None, granted
+    return ("No", None, granted) if denied_count == 2 else ("Unknown", None, granted)
 
 
 def _inspect_resolved_path(
@@ -294,6 +312,7 @@ def _inspect_resolved_path(
     tree_id: int | None = None
     acl_entries: list[str] = []
     writable: Literal["Yes", "No", "Unknown"] = "Unknown"
+    access: list[str] = []
     errors: list[str] = []
     path_missing = False
     account = username
@@ -324,7 +343,7 @@ def _inspect_resolved_path(
                 )
 
         if not path_missing:
-            writable, probe_error = _probe_write_access(
+            writable, probe_error, access = _probe_write_access(
                 connection,
                 tree_id,
                 path,
@@ -348,6 +367,7 @@ def _inspect_resolved_path(
     return {
         "acl_entries": acl_entries,
         "standard_user_writable": writable,
+        "access": access,
         "error": "; ".join(errors) if errors else None,
     }
 
@@ -445,6 +465,7 @@ def scriptpath_check(
                 "standard_user_writable": permission[
                     "standard_user_writable"
                 ],
+                "access": permission.get("access", []),
                 "error": permission["error"],
             }
         )
@@ -465,13 +486,14 @@ def scriptpath_check(
                 fields=[
                     ("User", result["username"]),
                     ("Script", result["resolved_path"]),
-                    ("Access", "Write or append permitted"),
+                    ("Access", f"{_access_label(result).capitalize()} permitted"),
                 ],
                 highlighted_field="Access",
             ))
         script_form = count_form(len(writable_results), "login script", "login scripts")
+        access_text = _access_label(*writable_results)
         finding.evidence_table = EvidenceTable(
-            f"The Standard User `{username}` was granted write or append access to "
+            f"The Standard User `{username}` was granted {access_text} access to "
             f"the following {script_form}:",
             ("Asset", "Assigned User"),
             [
