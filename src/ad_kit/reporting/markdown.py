@@ -75,10 +75,10 @@ def format_evidence(finding: Finding, heading: str) -> str:
             parts.append(finding.evidence_introduction)
         if finding.evidence_table:
             table = finding.evidence_table
-            parts.extend([
+            parts.extend(filter(None, [
                 table.introduction,
                 _format_table(table.columns, table.rows),
-            ])
+            ]))
         if finding.evidence:
             parts.append("\n".join(
                 f"{index}. {item}" for index, item in enumerate(finding.evidence, start=1)
@@ -105,7 +105,10 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
             parts.append(f"**Note:** {format_paragraphs(finding.commentary_note)}")
         if finding.show_affected_assets and finding.affected_assets:
             parts.extend([
-                "The following assets were identified:",
+                *(
+                    ["The following assets were identified:"]
+                    if finding.show_assets_introduction else []
+                ),
                 _format_table(("Asset",), [(asset,) for asset in finding.affected_assets]),
             ])
         if finding.evidence_in_commentary and evidence:

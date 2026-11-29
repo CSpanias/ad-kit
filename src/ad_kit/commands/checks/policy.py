@@ -796,7 +796,7 @@ def run_maq_checks(
             console.print("Standard user cleanup failed.", markup=False)
             retry_cleanup = typer.confirm(
                 "Retry machine account cleanup using Domain Administrator credentials?",
-                default=False,
+                default=True,
             )
             console.print()
 

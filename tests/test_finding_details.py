@@ -196,7 +196,7 @@ def test_asreproast_captured_output_redacts_hashes(monkeypatch, tmp_path):
     monkeypatch.setattr(asreproast, "run_check", lambda *_args, **_kwargs: "")
     with capture_check_evidence() as records:
         asreproast.asreproast_check("dc", "example.test")
-    assert records[0].stdout == "$krb5asrep$23$alice@example.test:[REDACTED]"
+    assert records[0].stdout == "$krb5asrep$23$alice@example.test:sec[REDACTED]"
     assert "secret-hash" not in records[0].stdout
 
 

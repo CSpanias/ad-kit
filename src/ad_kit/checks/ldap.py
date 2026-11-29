@@ -629,13 +629,16 @@ def ldap_check() -> tuple[list[LDAPResult], list[Finding]]:
             format_counted_commentary(
                 finding, len(affected), "Domain Controller (DC)", "Domain Controllers (DCs)"
             )
+            finding.show_assets_introduction = False
             if finding_id == "LDAP-003":
                 affected_results = [
                     result for result in results
                     if result["anonymous_bind"] == "[red]✗ Permitted[/red]"
                 ]
+                head, marker, tail = finding.commentary.rpartition("During the assessment")
                 finding.commentary = (
-                    finding.commentary.rstrip() + " " + _anonymous_user_summary(affected_results)
+                    head.rstrip() + " " + _anonymous_user_summary(affected_results)
+                    + "\n\n" + marker + tail
                 )
             finding.affected_assets.extend(affected)
             findings.append(finding)

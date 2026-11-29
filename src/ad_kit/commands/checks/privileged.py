@@ -345,7 +345,7 @@ def run_kerberoast_checks(
             if record.name == "kerberoast":
                 def redact_hashes(text: str) -> str:
                     return "\n".join(
-                        "[REDACTED Kerberos hash]" if "$krb5" in line.casefold() else line
+                        f"{line.strip()[:3]}[REDACTED]" if "$krb5" in line.casefold() else line
                         for line in text.splitlines()
                     )
 

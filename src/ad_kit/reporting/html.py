@@ -47,13 +47,18 @@ def _references_section(references: list[str]) -> str:
     return f"<h3>References</h3><ul>{''.join(entries)}</ul>"
 
 
-def _evidence_table(table: EvidenceTable, *, include_introduction: bool = True) -> str:
+def _evidence_table(
+    table: EvidenceTable, *, include_introduction: bool = True
+) -> str:
     headers = "".join(f"<th>{escape(value)}</th>" for value in table.columns)
     rows = "".join(
         "<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>"
         for row in table.rows
     )
-    introduction = f"<p>{escape(table.introduction)}</p>" if include_introduction else ""
+    introduction = (
+        f"<p>{escape(table.introduction)}</p>"
+        if include_introduction and table.introduction else ""
+    )
     return (
         introduction + '<div class="table-container"><table>'
         f"<thead><tr>{headers}</tr></thead><tbody>{rows}</tbody>"
@@ -61,12 +66,12 @@ def _evidence_table(table: EvidenceTable, *, include_introduction: bool = True) 
     )
 
 
-def _assets_table(assets: list[str]) -> str:
+def _assets_table(assets: list[str], *, include_introduction: bool = True) -> str:
     return _evidence_table(EvidenceTable(
         "The following assets were identified:",
         ("Asset",),
         [(asset,) for asset in assets],
-    ))
+    ), include_introduction=include_introduction)
 
 
 def _evidence_body(finding: Finding) -> str:
@@ -128,7 +133,10 @@ def _render_finding(finding: Finding) -> str:
                     if finding.commentary_note else ""
                 )
                 + (
-                    _assets_table(finding.affected_assets)
+                    _assets_table(
+                        finding.affected_assets,
+                        include_introduction=finding.show_assets_introduction,
+                    )
                     if finding.show_affected_assets and finding.affected_assets else ""
                 )
                 + (

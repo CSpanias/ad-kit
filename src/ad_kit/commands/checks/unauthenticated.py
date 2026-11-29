@@ -349,6 +349,15 @@ def _summarise_smb_systems(finding: Finding, hosts: list[str], dcs: set[str]) ->
     finding.show_affected_assets = False
 
 
+def _place_note_before_summary(finding: Finding, note: str) -> None:
+    # The summary sentence ends with a colon introducing the evidence table,
+    # so the note must precede it rather than separate the two.
+    if not note:
+        return
+    head, marker, tail = finding.commentary.rpartition("During the assessment")
+    finding.commentary = f"{head}{note}\n\n{marker}{tail}"
+
+
 def _anonymous_count(
     count: int | None, null_auth: bool | None, *, complete: bool = True
 ) -> str:
@@ -843,11 +852,11 @@ def run_smb_checks(
             smb_results,
             smb_signing_disabled,
             dcs,
-            "The following assets did not require SMB signing:",
+            "",
             "signing",
         )
         finding.evidence_in_commentary = True
-        finding.commentary_note = assessment_note
+        _place_note_before_summary(finding, assessment_note)
         findings.append(finding)
 
     if smbv1_enabled:
@@ -858,11 +867,11 @@ def run_smb_checks(
             smb_results,
             smbv1_enabled,
             dcs,
-            "The following assets had SMBv1 enabled:",
+            "",
             "smbv1",
         )
         finding.evidence_in_commentary = True
-        finding.commentary_note = assessment_note
+        _place_note_before_summary(finding, assessment_note)
         findings.append(finding)
 
     if anonymous_enumeration:

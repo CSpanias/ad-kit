@@ -85,4 +85,5 @@ def format_counted_commentary(
         count=count_text(count),
         subject=count_form(count, singular, plural),
         was=count_form(count, "was", "were"),
+        assets=count_form(count, "asset", "assets"),
     )

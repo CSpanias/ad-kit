@@ -19,6 +19,9 @@ _findings: list[dict[str, str]] = []
 def integration_finding(finding: Finding) -> dict[str, str]:
     """Convert a finding to the integration export format."""
     description = format_paragraphs(finding.commentary).strip()
+    if finding.show_affected_assets and not finding.show_assets_introduction:
+        assets = "\n".join(f"- {asset}" for asset in finding.affected_assets)
+        description = "\n".join(part for part in (description, assets) if part)
     if finding.commentary_note:
         note = "Note: " + format_paragraphs(finding.commentary_note).strip()
         description = "\n\n".join(part for part in (description, note) if part)

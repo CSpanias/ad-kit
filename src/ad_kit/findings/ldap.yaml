@@ -30,7 +30,7 @@ LDAP-001:
     directory information. The setting does not establish that all LDAP
     traffic is unsigned or that an attack has occurred.
 
-    During the assessment, {count} {subject} did not require LDAP signing.
+    During the assessment, the following {assets} did not require LDAP signing:
 
   remediation: |
     Require Lightweight Directory Access Protocol (LDAP) signing on affected
@@ -70,8 +70,8 @@ LDAP-002:
     to directory information. The setting alone does not establish that relay
     has occurred or that a particular attack will succeed.
 
-    During the assessment, LDAP channel binding was not enforced on {count}
-    {subject}.
+    During the assessment, LDAP channel binding was not enforced on the following
+    {assets}:
 
   remediation: |
     Enforce Lightweight Directory Access Protocol (LDAP) channel binding on
@@ -111,7 +111,7 @@ LDAP-003:
     directory searches or user enumeration are permitted; these require
     separate verification.
 
-    During the assessment, {count} {subject} permitted anonymous LDAP binds.
+    During the assessment, the following {assets} permitted anonymous LDAP binds:
 
   remediation: |
     Restrict anonymous Lightweight Directory Access Protocol (LDAP) access to

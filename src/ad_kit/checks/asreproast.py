@@ -116,9 +116,9 @@ def asreproast_check(
             continue
 
         accounts.append(account)
-        principal, separator, _ = line.partition(":")
+        principal, separator, hash_value = line.partition(":")
         if separator:
-            redacted_hashes.append(f"{principal}:[REDACTED]")
+            redacted_hashes.append(f"{principal}:{hash_value[:3]}[REDACTED]")
 
     if redacted_hashes:
         append_captured_evidence([

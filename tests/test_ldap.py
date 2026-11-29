@@ -449,6 +449,7 @@ def test_controller_combines_direct_probes_and_evidence(monkeypatch, tmp_path, p
     (10, "Domain Controllers (DCs)", "10"),
 ])
 def test_ldap_findings_keep_existing_commentary(monkeypatch, count, noun, count_word):
+    asset = "asset" if count == 1 else "assets"
     hosts = [f"DC{i}" for i in range(count)]
     monkeypatch.setattr(ldap, "require_session", lambda: {"domain": "example.test"})
     monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: hosts)
@@ -462,9 +463,20 @@ def test_ldap_findings_keep_existing_commentary(monkeypatch, count, noun, count_
     }, [], []))
     _, findings = ldap.ldap_check()
     by_id = {finding.id: finding for finding in findings}
-    assert f"{count_word} {noun} did not require LDAP signing" in by_id["LDAP-001"].commentary
-    assert f"{count_word}\n{noun}." in by_id["LDAP-002"].commentary
-    assert f"{count_word} {noun} permitted anonymous LDAP binds" in by_id["LDAP-003"].commentary
+    assert f"the following {asset} did not require LDAP signing:" in (
+        by_id["LDAP-001"].commentary
+    )
+    assert f"on the following\n{asset}:" in by_id["LDAP-002"].commentary
+    assert f"the following {asset} permitted anonymous LDAP binds:" in (
+        by_id["LDAP-003"].commentary
+    )
+    assert by_id["LDAP-003"].commentary.rstrip().endswith("anonymous LDAP binds:")
+    for finding in findings:
+        report = render_html([finding])
+        assert "The following assets were identified" not in report
+        assert "The following assets were identified" not in format_finding_sections(
+            finding
+        )["Commentary"]
     for finding in findings:
         assert "Lightweight Directory Access Protocol (LDAP)" in finding.commentary
         assert "Lightweight Directory Access Protocol (LDAP)" in finding.remediation

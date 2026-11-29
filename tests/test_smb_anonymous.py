@@ -628,20 +628,20 @@ def test_smb_host_summary_counts_verified_and_incomplete_results(monkeypatch, tm
 
 @pytest.mark.parametrize(("unsigned", "controllers", "expected"), [
     ([], ["DC"], None),
-    (["HOST"], [], "one system did not require SMB signing."),
-    (["HOST", "SERVER"], [], "two systems did not require SMB signing."),
+    (["HOST"], [], "one system did not require SMB signing:"),
+    (["HOST", "SERVER"], [], "two systems did not require SMB signing:"),
     (
         ["HOST", "DC."],
         ["dc"],
-        "two systems, including one domain controller, did not require SMB signing.",
+        "two systems, including one domain controller, did not require SMB signing:",
     ),
     (
         ["DC1", "DC2", "HOST"],
         ["dc1.", "dc2"],
-        "three systems, including two domain controllers, did not require SMB signing.",
+        "three systems, including two domain controllers, did not require SMB signing:",
     ),
-    ([f"HOST{i}" for i in range(9)], [], "nine systems did not require SMB signing."),
-    ([f"HOST{i}" for i in range(10)], [], "10 systems did not require SMB signing."),
+    ([f"HOST{i}" for i in range(9)], [], "nine systems did not require SMB signing:"),
+    ([f"HOST{i}" for i in range(10)], [], "10 systems did not require SMB signing:"),
 ])
 def test_smb_signing_finding_summarises_affected_systems(
     monkeypatch, tmp_path, unsigned, controllers, expected
@@ -687,9 +687,7 @@ def test_smb_signing_finding_summarises_affected_systems(
         assert "Affected Assets" not in html.render_html([finding])
         assert finding.evidence_in_commentary
         assert finding.evidence_table is not None
-        assert finding.evidence_table.introduction == (
-            "The following assets did not require SMB signing:"
-        )
+        assert finding.evidence_table.introduction == ""
         assert [row[0] for row in finding.evidence_table.rows] == sorted(unsigned)
         normalized_controllers = {dc.rstrip(".").casefold() for dc in controllers}
         assert [step.title for step in finding.screenshot_steps if step.title] == [
@@ -706,30 +704,28 @@ def test_smb_signing_finding_summarises_affected_systems(
         report = html.render_html([finding])
         assert "<summary>Evidence</summary>" not in report
         commentary = report.index("<summary>Commentary</summary>")
-        assert commentary < report.index(
-            "The following assets did not require SMB signing:", commentary
-        )
+        assert commentary < report.index("<table>", commentary)
     results.reset()
 
 
 @pytest.mark.parametrize(("enabled", "controllers", "expected"), [
     ([], ["DC"], None),
-    (["HOST"], [], "one system had SMBv1 enabled."),
-    (["HOST", "SERVER"], [], "two systems had SMBv1 enabled."),
+    (["HOST"], [], "one system had SMBv1 enabled:"),
+    (["HOST", "SERVER"], [], "two systems had SMBv1 enabled:"),
     (
         ["HOST", "DC."],
         ["dc"],
-        "two systems, including one domain controller, had SMBv1 enabled.",
+        "two systems, including one domain controller, had SMBv1 enabled:",
     ),
     (
         ["DC1", "DC2", "HOST"],
         ["dc1.", "dc2"],
-        "three systems, including two domain controllers, had SMBv1 enabled.",
+        "three systems, including two domain controllers, had SMBv1 enabled:",
     ),
     (
         ["HOST", "DC1", "DC2", "DC3", "DC4"],
         ["DC1", "DC2"],
-        "five systems, including two domain controllers, had SMBv1 enabled.",
+        "five systems, including two domain controllers, had SMBv1 enabled:",
     ),
 ])
 def test_smbv1_finding_summarises_affected_systems(
@@ -765,9 +761,7 @@ def test_smbv1_finding_summarises_affected_systems(
         assert sorted(finding.affected_assets) == sorted(enabled)
         assert finding.evidence_in_commentary
         assert finding.evidence_table is not None
-        assert finding.evidence_table.introduction == (
-            "The following assets had SMBv1 enabled:"
-        )
+        assert finding.evidence_table.introduction == ""
         assert "Affected Assets" not in markdown.format_findings([finding])
         assert "Affected Assets" not in html.render_html([finding])
     results.reset()

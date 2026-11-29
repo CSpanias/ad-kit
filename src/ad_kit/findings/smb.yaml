@@ -30,7 +30,7 @@ SMB-001:
     could lead to unauthorised access, lateral movement, or privilege escalation.
 
     During the assessment, {count} {subject}{dc_summary} did not require SMB
-    signing.
+    signing:
 
   remediation: |
     Require Server Message Block (SMB) signing on affected systems and, where
@@ -71,7 +71,7 @@ SMB-002:
     An enabled protocol does not by itself establish that a specific
     vulnerability is exploitable.
 
-    During the assessment, {count} {subject}{dc_summary} had SMBv1 enabled.
+    During the assessment, {count} {subject}{dc_summary} had SMBv1 enabled:
 
   remediation: |
     Disable Server Message Block (SMB) version 1 (SMBv1) on affected systems and

@@ -55,6 +55,10 @@ class Finding:
         show_affected_assets:
             Whether the affected asset list is displayed in reports.
 
+        show_assets_introduction:
+            Whether the affected asset table is preceded by a generic introduction.
+            Disabled when the commentary already introduces the table.
+
         show_evidence:
             Whether the evidence section is displayed in reports.
 
@@ -96,6 +100,7 @@ class Finding:
     evidence_table: EvidenceTable | None = None
     evidence_introduction: str = ""
     show_affected_assets: bool = True
+    show_assets_introduction: bool = True
     commentary_note: str = ""
     show_evidence: bool = True
     evidence_in_commentary: bool = False
