@@ -955,7 +955,7 @@ def run_smb_checks(
         finding.evidence_table = EvidenceTable(
             introduction=(
                 "The following shares had write-related permissions reported "
-                f"for Standard User '{standard_user}':"
+                f"for Standard User `{standard_user}`:"
             ),
             columns=("Hostname or IP address", "Share(s)", "Permissions"),
             rows=[

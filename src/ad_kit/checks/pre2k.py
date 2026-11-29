@@ -204,7 +204,7 @@ def pre2k_check(
         finding = load_finding("pre2k", "PRE2K-001")
         format_counted_commentary(finding, len(accounts), "account", "accounts")
         if len(accounts) == 1:
-            finding.evidence.append(f"Pre-created computer account '{accounts[0]}' was identified.")
+            finding.evidence.append(f"Pre-created computer account `{accounts[0]}` was identified.")
         elif len(accounts) > 1:
             finding.evidence.append("Multiple pre-created computer accounts were identified.")
         finding.evidence.append(
