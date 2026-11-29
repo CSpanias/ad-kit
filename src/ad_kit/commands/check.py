@@ -1,16 +1,24 @@
 """Assessment workflow orchestration and check dispatch."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+
+import typer
+from rich.console import Console
 
 from ad_kit.checks.ldap import ldap_connection_scope
 from ad_kit.core.console import console as console
-from ad_kit.core.console import print_error
 from ad_kit.core.exceptions import ADKitError
 from ad_kit.core.util import get_artefacts_dir, require_session
 from ad_kit.reporting import results
 
-from .checks.credentials import authenticate_standard_user
+from .checks.credentials import (
+    authenticate_domain_admin,
+    authenticate_standard_user,
+    end_batch,
+    start_batch,
+)
 from .checks.hosts import run_nopac_checks, run_scriptpath_checks
 from .checks.policy import (
     run_dns_checks,
@@ -38,6 +46,8 @@ from .checks.unauthenticated import (
 
 CheckRunner = Callable[[str | None], str | None]
 
+ui = Console()
+
 @dataclass(frozen=True, slots=True)
 class CheckDefinition:
     runner: CheckRunner
@@ -61,9 +71,62 @@ def _with_password(check: Callable[[str | None], None]) -> CheckRunner:
 
 
 def _record_skipped_check(module: str, exc: Exception) -> None:
-    print_error(f"Skipped '{module}': {exc}")
+    ui.print(f"[yellow]![/yellow] {module}  [dim]skipped: {exc}[/dim]", markup=True)
     results.record_incomplete(module, "", str(exc), notify=False)
     results.record_check_failure()
+
+
+@contextmanager
+def _quiet_console() -> Iterator[None]:
+    previous = console.quiet
+    console.quiet = True
+    try:
+        yield
+    finally:
+        console.quiet = previous
+
+
+def _report_step(module: str, findings: int, incomplete: int) -> None:
+    if results.incomplete_count() > incomplete:
+        mark, note = "[yellow]![/yellow]", "[dim]incomplete[/dim]"
+    elif results.finding_count() > findings:
+        mark, note = "[red]✔[/red]", "[red]finding raised[/red]"
+    else:
+        mark, note = "[green]✘[/green]", "[dim]no finding[/dim]"
+    ui.print(f"{mark} {module}  {note}")
+
+
+_DA_CHECKS = ("pass-pol", "maq", "dns")
+
+
+@contextmanager
+def _credential_batch(modules: list[str]) -> Iterator[None]:
+    """Ask once for the credentials the selected checks may need."""
+    std_checks = [m for m in modules if m != "ldap"]
+    da_checks = [m for m in modules if m in _DA_CHECKS]
+    std_pass: str | None = None
+    da: tuple[str, str] | None = None
+    ui.print()
+    try:
+        if std_checks and typer.confirm(
+            "Provide the Standard User password for: " + ", ".join(std_checks) + "?",
+            default=True,
+        ):
+            std_pass = authenticate_standard_user(trailing_blank=False)
+        if da_checks and typer.confirm(
+            "Provide the Domain Administrator credentials for checks that may "
+            "need them (" + ", ".join(da_checks) + ")?",
+            default=False,
+        ):
+            da = authenticate_domain_admin()
+    except (ADKitError, OSError, ValueError, RuntimeError) as exc:
+        ui.print(f"[yellow]![/yellow] {exc}")
+    ui.print()
+    start_batch(std_pass, da)
+    try:
+        yield
+    finally:
+        end_batch()
 
 
 def _run_step(
@@ -89,12 +152,15 @@ def _run_step(
         password when the check returned none or was skipped.
     """
 
+    findings, incomplete = results.finding_count(), results.incomplete_count()
     try:
-        result = runnable()
+        with _quiet_console(), ui.status(f"[cyan]Running {module}..."):
+            result = runnable()
     except (ADKitError, OSError, ValueError, RuntimeError) as exc:
         _record_skipped_check(module, exc)
-        result = None
+        return std_pass
 
+    _report_step(module, findings, incomplete)
     return result if result is not None else std_pass
 
 
@@ -178,7 +244,15 @@ def _export_domain(csacyber: bool) -> str | None:
 
 @ldap_connection_scope()
 def run_selected_checks(modules: list[str], *, csacyber: bool = False) -> bool:
-    """Execute selected checks, reusing one Standard User password."""
+    """Execute selected checks, asking once for the credentials they need."""
+    unknown = set(modules).difference(AVAILABLE_CHECKS)
+    if unknown:
+        raise ValueError("Unknown check(s): " + ", ".join(sorted(unknown)))
+    with _credential_batch(modules):
+        return _run_selected_checks(modules, csacyber=csacyber)
+
+
+def _run_selected_checks(modules: list[str], *, csacyber: bool) -> bool:
     unknown = set(modules).difference(AVAILABLE_CHECKS)
     if unknown:
         raise ValueError("Unknown check(s): " + ", ".join(sorted(unknown)))
@@ -220,14 +294,19 @@ def run_selected_checks(modules: list[str], *, csacyber: bool = False) -> bool:
 def run_checks(
     *, csacyber: bool = False, exclude: set[str] | None = None
 ) -> bool:
-    """Execute all assessment checks in the established workflow order."""
+    """Execute all assessment checks, asking once for the credentials needed."""
     excluded = exclude or set()
     unknown = excluded.difference(AVAILABLE_CHECKS)
     if unknown:
         raise ValueError("Unknown check(s): " + ", ".join(sorted(unknown)))
     if not set(AVAILABLE_CHECKS).difference(excluded):
         raise ValueError("At least one check must remain.")
+    selected = [m for m in AVAILABLE_CHECKS if m not in excluded]
+    with _credential_batch(selected):
+        return _run_all_checks(csacyber=csacyber, excluded=excluded)
 
+
+def _run_all_checks(*, csacyber: bool, excluded: set[str]) -> bool:
     domain = _export_domain(csacyber)
     results.reset()
 

@@ -22,6 +22,14 @@ def reset() -> None:
     json.reset()
 
 
+def finding_count() -> int:
+    return len(_findings)
+
+
+def incomplete_count() -> int:
+    return len(_incomplete)
+
+
 def record_check_failure() -> None:
     """Mark a check that could not be executed."""
     global _failed_checks

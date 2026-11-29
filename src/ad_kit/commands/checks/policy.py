@@ -52,7 +52,11 @@ from ad_kit.core.util import (
 )
 from ad_kit.reporting.results import record_findings, record_incomplete
 
-from .credentials import authenticate_domain_admin, authenticate_standard_user
+from .credentials import (
+    authenticate_domain_admin,
+    authenticate_standard_user,
+    domain_admin_available,
+)
 
 _PRE2K_PROOF = (r"TGT successfully obtained", r"^Bind response: authenticated")
 
@@ -227,7 +231,8 @@ def run_password_policy_checks(
     resultant_dn = None
     resultant_pso: FineGrainedPolicy | None = None
     console.print()
-    assess_fgpp = typer.confirm(
+    batch_da = domain_admin_available()
+    assess_fgpp = batch_da if batch_da is not None else typer.confirm(
         "Assess fine-grained password policies using Domain Administrator credentials?",
         default=False,
     )
@@ -830,7 +835,8 @@ def run_maq_checks(
         cleanup_decided = False
         try:
             console.print("Standard user cleanup failed.", markup=False)
-            retry_cleanup = typer.confirm(
+            batch_da = domain_admin_available()
+            retry_cleanup = batch_da if batch_da is not None else typer.confirm(
                 "Retry machine account cleanup using Domain Administrator credentials?",
                 default=True,
             )
@@ -1004,7 +1010,20 @@ def run_dns_checks(
             )
         )
 
-    if dns_results["cleanup_method"] == "Domain Admin Required":
+    if (
+        dns_results["cleanup_method"] == "Domain Admin Required"
+        and domain_admin_available() is False
+    ):
+        dns_results["cleanup_method"] = "Manual Intervention Required"
+        warn_test_artifact_remaining(
+            "DNS record", dns_results["record_name"], "dns-record-create"
+        )
+        if findings:
+            findings[0].evidence.append(
+                "The temporary DNS record could not be removed following "
+                "testing and requires manual remediation."
+            )
+    elif dns_results["cleanup_method"] == "Domain Admin Required":
 
         try:
             console.print()

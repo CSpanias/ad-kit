@@ -3,18 +3,19 @@ from contextlib import nullcontext
 
 import pytest
 from rich.console import Console
-from typer.testing import CliRunner
 
-from ad_kit import cli
 from ad_kit.commands import check
 from ad_kit.commands.checks import credentials
-from ad_kit.core import console as console_helpers
+from ad_kit.core.exceptions import CheckExecutionError
+
+_real_batch = check._credential_batch
 
 
 @pytest.fixture(autouse=True)
 def isolate_reports(monkeypatch, tmp_path):
     monkeypatch.setattr(check, "get_artefacts_dir", lambda: tmp_path)
     monkeypatch.setattr(credentials, "save_session", lambda _session: None)
+    monkeypatch.setattr(check, "_credential_batch", lambda _modules: nullcontext())
 
 
 def test_domain_admin_username_is_saved_and_reused_without_saving_password(monkeypatch, tmp_path):
@@ -85,23 +86,6 @@ def test_authentication_success_is_followed_by_blank_line(monkeypatch, admin):
     assert output.getvalue().endswith("Authentication succeeded.\n\n")
 
 
-def test_read_only_check_separates_impact_from_password_prompt(monkeypatch):
-    monkeypatch.setattr(cli, "check_preflight", lambda *_args: None)
-    monkeypatch.setattr(credentials, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user",
-    })
-    monkeypatch.setattr(credentials, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(credentials, "validate_credentials", lambda *_args: "valid")
-    monkeypatch.setattr(check, "run_tombstone_checks", lambda _password: None)
-    monkeypatch.setattr(check.results, "write_reports", lambda *_args, **_kwargs: None)
-    result = CliRunner().invoke(cli.app, ["check", "tombstone"], input="password\n")
-    assert result.exit_code == 0, result.output
-    assert (
-        "Selected checks query or probe targets; no test object creation is planned.\n\n"
-        "Enter the Standard User password:"
-    ) in result.output
-
-
 @pytest.mark.parametrize("admin", [False, True])
 def test_credential_prompts_and_retry_are_separated(monkeypatch, admin):
     output = io.StringIO()
@@ -134,68 +118,6 @@ def test_credential_prompts_and_retry_are_separated(monkeypatch, admin):
         credentials.authenticate_standard_user()
         first_prompt = "Enter the Standard User password:"
     assert f"Invalid credentials.\n\nTry again? yes\n\n{first_prompt}" in output.getvalue()
-
-
-@pytest.mark.parametrize(("module", "runner", "heading"), [
-    ("pass-pol", "run_password_policy_checks", "Password Policy"),
-    ("dns", "run_dns_checks", "DNS Record Creation"),
-    ("maq", "run_maq_checks", "Machine Account Quota"),
-    ("tombstone", "run_tombstone_checks", "Deleted AD Object Access"),
-    ("password-not-required", "run_password_not_required_checks", "Password Not Required Accounts"),
-    ("password-never-expires", "run_password_never_expires_checks", "Password Never Expires Accounts"),
-    ("pre2k", "run_pre2k_checks", "Pre-Windows 2000 Computer Accounts"),
-    ("nopac", "run_nopac_checks", "NoPAC Check"),
-    ("scriptPath", "run_scriptpath_checks", "User Logon Script Paths"),
-    ("privileged", "run_privileged_group_checks", "Privileged Group Membership"),
-    ("delegation", "run_delegation_checks", "Delegation"),
-    ("kerberoast", "run_kerberoast_checks", "Kerberoasting"),
-    ("adcs", "run_adcs_checks", "Active Directory Certificate Services"),
-    ("local-admin", "run_local_admin_checks", "Local Administrator Access"),
-    ("ldap-info", "run_ldap_info_checks", "LDAP Information Exposure"),
-    ("coercion", "run_coercion_checks", "Authentication Coercion"),
-])
-def test_check_heading_has_one_blank_line_after_authentication(
-    monkeypatch, module, runner, heading
-):
-    output = io.StringIO()
-    console = Console(file=output)
-    monkeypatch.setattr(credentials, "console", console)
-    monkeypatch.setattr(console_helpers, "console", console)
-    monkeypatch.setattr(credentials, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user",
-    })
-    monkeypatch.setattr(credentials, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(credentials, "validate_credentials", lambda *_args: "valid")
-    monkeypatch.setattr(credentials.typer, "prompt", lambda *_args, **_kwargs: "test")
-    monkeypatch.setattr(
-        check, runner, lambda _password: console_helpers.print_section(heading),
-    )
-
-    check.run_selected_checks([module])
-
-    assert f"Authentication succeeded.\n\n[{heading}]\n" in output.getvalue()
-    assert f"Authentication succeeded.\n\n\n[{heading}]" not in output.getvalue()
-
-
-def test_full_workflow_heading_has_one_blank_line_after_authentication(monkeypatch):
-    output = io.StringIO()
-    console = Console(file=output)
-    monkeypatch.setattr(credentials, "console", console)
-    monkeypatch.setattr(console_helpers, "console", console)
-    monkeypatch.setattr(credentials, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user",
-    })
-    monkeypatch.setattr(credentials, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(credentials, "validate_credentials", lambda *_args: "valid")
-    monkeypatch.setattr(credentials.typer, "prompt", lambda *_args, **_kwargs: "test")
-    monkeypatch.setattr(
-        check, "run_dns_checks", lambda _password: console_helpers.print_section("DNS Record Creation")
-    )
-
-    check.run_checks(exclude=set(check.AVAILABLE_CHECKS) - {"dns"})
-
-    assert "Authentication succeeded.\n\n[DNS Record Creation]\n" in output.getvalue()
-    assert "Authentication succeeded.\n\n\n[DNS Record Creation]" not in output.getvalue()
 
 
 def test_check_all_reuses_smb_password_for_asreproast(monkeypatch):
@@ -361,3 +283,37 @@ def test_check_all_with_only_unauthenticated_check_skips_password_prompt(monkeyp
     monkeypatch.setattr(check.results, "write_reports", lambda *_args, **_kwargs: None)
     check.run_checks(exclude=set(check.AVAILABLE_CHECKS) - {"ldap"})
     assert calls == ["ldap"]
+
+
+def test_credentials_are_collected_once_and_never_prompted_again(monkeypatch):
+    prompts = []
+    monkeypatch.setattr(check, "_credential_batch", _real_batch)
+    monkeypatch.setattr(check.typer, "confirm", lambda label, **_kw: prompts.append(label) or True)
+    monkeypatch.setattr(check, "authenticate_standard_user", lambda **_kw: "std")
+    monkeypatch.setattr(check, "authenticate_domain_admin", lambda: ("admin", "da"))
+    with check._credential_batch(["ldap", "dns", "tombstone"]):
+        assert credentials.authenticate_standard_user() == "std"
+        assert credentials.authenticate_domain_admin() == ("admin", "da")
+        assert credentials.domain_admin_available() is True
+    assert "dns" in prompts[1] and "ldap" not in prompts[0]
+    assert credentials.domain_admin_available() is None
+
+
+def test_declined_credentials_skip_dependent_checks_without_prompting(monkeypatch):
+    monkeypatch.setattr(check, "_credential_batch", _real_batch)
+    monkeypatch.setattr(check.typer, "confirm", lambda *_a, **_kw: False)
+    with check._credential_batch(["dns"]):
+        assert credentials.domain_admin_available() is False
+        with pytest.raises(CheckExecutionError):
+            credentials.authenticate_standard_user()
+
+
+def test_check_summary_marks_findings(monkeypatch):
+    output = io.StringIO()
+    monkeypatch.setattr(check, "ui", Console(file=output, force_terminal=False))
+    check.results.reset()
+    check._run_step("raised", lambda: check.results._findings.append(object()), None)
+    check._run_step("clean", lambda: None, None)
+    text = output.getvalue()
+    assert "✔ raised  finding raised" in text
+    assert "✘ clean  no finding" in text

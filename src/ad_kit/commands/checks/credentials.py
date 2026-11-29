@@ -2,7 +2,30 @@ import typer
 
 from ad_kit.core.checks import validate_credentials
 from ad_kit.core.console import console, print_error, print_success
+from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.util import progress, require_session, save_session
+
+_batch = False
+_preset_std: str | None = None
+_preset_da: tuple[str, str] | None = None
+
+
+def start_batch(
+    std_pass: str | None, da: tuple[str, str] | None
+) -> None:
+    """Reuse credentials gathered up front and never prompt again."""
+    global _batch, _preset_std, _preset_da
+    _batch, _preset_std, _preset_da = True, std_pass, da
+
+
+def end_batch() -> None:
+    global _batch, _preset_std, _preset_da
+    _batch, _preset_std, _preset_da = False, None, None
+
+
+def domain_admin_available() -> bool | None:
+    """Return whether DA credentials can be used; None outside batch mode."""
+    return (_preset_da is not None) if _batch else None
 
 
 def authenticate_standard_user(*, trailing_blank: bool = True) -> str:
@@ -20,6 +43,13 @@ def authenticate_standard_user(*, trailing_blank: bool = True) -> str:
         RuntimeError:
             If authentication cannot be completed.
     """
+
+    if _batch:
+        if _preset_std is None:
+            raise CheckExecutionError(
+                "credentials", [], None, "Standard User password was not provided."
+            )
+        return _preset_std
 
     session_data = require_session()
 
@@ -82,6 +112,14 @@ def authenticate_domain_admin() -> tuple[str, str]:
         RuntimeError:
             If authentication cannot be completed.
     """
+
+    if _batch:
+        if _preset_da is None:
+            raise CheckExecutionError(
+                "credentials", [], None,
+                "Domain Administrator credentials were not provided.",
+            )
+        return _preset_da
 
     session_data = require_session()
     da_user = session_data.get("domain_admin", "")
