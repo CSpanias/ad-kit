@@ -12,6 +12,7 @@ from ad_kit.reporting.markdown import format_finding_sections
 
 DOMAIN_SID = "S-1-5-21-1-2-3"
 RIGHTS = dcsync.DCSYNC_RIGHTS
+REPLICATION_RIGHTS = "DS-Replication-Get-Changes, DS-Replication-Get-Changes-All"
 
 
 def _account_entry(account_type=805306368, uac=512):
@@ -78,10 +79,12 @@ def test_dcsync_detects_domain_generic_all_and_ignores_scoped_or_inapplicable_ac
     finding = dcsync.dcsync_findings(trustees)[0]
     assert "`GenericAll` grants full control over the domain object" in finding.commentary
     assert "Review `GenericAll` permissions" in finding.remediation
-    assert "`GenericAll` on the domain naming context" in finding.evidence_introduction
-    assert finding.evidence == [
-        f"`generic` ({second}) - GenericAll",
-        f"`mapped` ({first}) - GenericAll",
+    assert "`GenericAll` on the domain naming context" in finding.evidence_table.introduction
+    assert finding.evidence_introduction == ""
+    assert finding.evidence_table.columns == ("Trustee", "SID", "Rights", "Status")
+    assert finding.evidence_table.rows == [
+        ("generic", second, "GenericAll", "Unknown"),
+        ("mapped", first, "GenericAll, DS-Replication-Get-Changes", "Unknown"),
     ]
 
 
@@ -93,17 +96,17 @@ def test_dcsync_distinguishes_generic_all_from_explicit_replication_rights():
         + _ace(2, "1131f6ad-9c07-11d1-f79f-00c04fc2dcd2", "replicator", user_sid)
     )
     finding = dcsync.dcsync_findings(trustees)[0]
-    assert finding.evidence == [
-        f"`full` ({DOMAIN_SID}-2000) - GenericAll",
-        f"`replicator` ({user_sid}) - explicit core DCSync rights",
+    assert finding.evidence_table.rows == [
+        ("full", f"{DOMAIN_SID}-2000", "GenericAll", "Unknown"),
+        ("replicator", user_sid, REPLICATION_RIGHTS, "Unknown"),
     ]
     trustees = dcsync._parse_dcsync_aces(
         _full_control_ace(0, "replicator", user_sid, "0xf01ff")
         + _ace(1, "1131f6aa-9c07-11d1-f79f-00c04fc2dcd2", "replicator", user_sid)
         + _ace(2, "1131f6ad-9c07-11d1-f79f-00c04fc2dcd2", "replicator", user_sid)
     )
-    assert dcsync.dcsync_findings(trustees)[0].evidence == [
-        f"`replicator` ({user_sid}) - GenericAll; explicit core DCSync rights",
+    assert dcsync.dcsync_findings(trustees)[0].evidence_table.rows == [
+        ("replicator", user_sid, f"GenericAll, {REPLICATION_RIGHTS}", "Unknown"),
     ]
 
 
@@ -197,7 +200,7 @@ def test_dcsync_check_reports_unexpected_trustees_and_excludes_defaults(
     assert trustees[1]["complete"] is False
     findings = dcsync.dcsync_findings(trustees)
     assert [finding.id for finding in findings] == ["PRIV-005"]
-    assert "MARA_DANIEL" in findings[0].evidence[0]
+    assert "MARA_DANIEL" in findings[0].evidence_table.rows[0][0]
     assert commands[0][1][commands[0][1].index("-target-sid") + 1] == DOMAIN_SID
     assert commands[0][1][-1] == "example.test/poppy:Password123!"
     assert commands[0][2] == [
@@ -240,9 +243,10 @@ def test_dcsync_excludes_disabled_accounts_and_keeps_groups_and_unknown(monkeypa
         ("broken", "unknown"), ("enabled", "enabled"), ("group", "group"), ("unknown", "unknown")
     ]
     assert {entry[1] for entry in incomplete} == {sids[4], sids[5]}
-    evidence = dcsync.dcsync_findings(trustees)[0].evidence
-    assert sum("account status unknown" in entry for entry in evidence) == 2
-    assert all("disabled" not in entry and "computer" not in entry for entry in evidence)
+    rows = dcsync.dcsync_findings(trustees)[0].evidence_table.rows
+    assert sum(row[3] == "Unknown" for row in rows) == 2
+    assert all(row[3] in {"Enabled", "Group", "Unknown"} for row in rows)
+    assert not {"disabled", "computer"} & {row[0] for row in rows}
 
 
 def test_dcsync_batches_status_lookups_and_keeps_failed_batch_unknown(monkeypatch):
@@ -335,8 +339,8 @@ def test_generic_all_is_not_suppressed_by_expected_dcsync_exclusions(monkeypatch
     assert f"{DOMAIN_SID}-2002" not in output.getvalue()
     assert f"{DOMAIN_SID}-2004" not in output.getvalue()
     finding = next(finding for finding in findings if finding.id == "PRIV-005")
-    assert len(finding.evidence) == 2
-    assert all("GenericAll" in entry for entry in finding.evidence)
+    assert len(finding.evidence_table.rows) == 2
+    assert all("GenericAll" in row[2] for row in finding.evidence_table.rows)
 
 
 @pytest.mark.parametrize(("count", "phrase"), [
@@ -354,15 +358,18 @@ def test_dcsync_finding_only_reports_complete_rights(count, phrase):
     assert phrase in finding.commentary
     assert "Filtered Set is an additional right" not in finding.commentary
     assert "Some reported principals" not in finding.commentary
-    assert len(finding.evidence) == count
-    assert all("partial" not in entry for entry in finding.evidence)
-    evidence = format_finding_sections(finding)["Evidence"]
+    rows = finding.evidence_table.rows
+    assert len(rows) == count
+    assert all("partial" not in row[0] for row in rows)
+    evidence = format_finding_sections(finding)["Commentary"]
     noun = "principal was" if count == 1 else "principals were"
     assert f"The following {noun} found to have the complete core DCSync right set" in evidence
     assert "`DS-Replication-Get-Changes`, `DS-Replication-Get-Changes-All`" in evidence
-    assert f"1. `user-0` ({DOMAIN_SID}-0)" in evidence
+    assert rows[0] == ("user-0", f"{DOMAIN_SID}-0", "right", "Unknown")
+    assert f"user-0" in evidence and f"{DOMAIN_SID}-0" in evidence
     if count == 2:
-        assert f"2. `user-1` ({DOMAIN_SID}-1)" in evidence
+        assert rows[1] == ("user-1", f"{DOMAIN_SID}-1", "right", "Unknown")
+        assert "user-1" in evidence
     assert f"The following {noun} found" in render_html([finding])
 
 
@@ -439,11 +446,11 @@ def test_dcsync_output_and_findings(monkeypatch, unknown_count, cisco_complete, 
     assert "unresolved trustee" not in text
     if total:
         finding = next(finding for finding in findings if finding.id == "PRIV-005")
-        assert len(finding.evidence) == total
-        assert sum("UNKNOWN" in item for item in finding.evidence) == unknown_count
-        assert sum("account status unknown" in item for item in finding.evidence) == unknown_count
-        assert any("Cisco_Connector" in item for item in finding.evidence) is cisco_complete
-        assert all("mSoL_connector" not in item and "partial" not in item
-                   for item in finding.evidence)
+        rows = finding.evidence_table.rows
+        assert len(rows) == total
+        assert sum(row[0] == "UNKNOWN" for row in rows) == unknown_count
+        assert all(row[3] == "Unknown" for row in rows if row[0] == "UNKNOWN")
+        assert any(row[0] == "Cisco_Connector" for row in rows) is cisco_complete
+        assert all("mSoL_connector" not in row[0] and "partial" not in row[0] for row in rows)
     else:
         assert not findings

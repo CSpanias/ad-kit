@@ -14,7 +14,7 @@ from pyasn1.error import PyAsn1Error
 
 from ad_kit.checks.ldap import authenticated_ldap_search, ldap_attributes
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import load_finding
 from ad_kit.core.privileged import (
     PRIVILEGED_GROUPS,
@@ -161,22 +161,20 @@ def privileged_excessive_check(
     if excessive_groups:
 
         finding = load_finding("privileged_excessive", "PRIV-001")
-
-        finding.evidence.append(
+        finding.evidence_table = EvidenceTable(
             f"The domain contained {count_text(enabled_users)} enabled user "
             f"{count_form(enabled_users, 'account', 'accounts')} "
-            "following exclusion of testing accounts used during the "
-            "assessment."
+            "following exclusion of testing accounts used during the assessment. "
+            "The following privileged "
+            f"{count_form(len(excessive_groups), 'group', 'groups')} represented a high "
+            "proportion of the enabled user population:",
+            ("Group", "Members", "% Enabled Users"),
+            [
+                (group, str(member_count), f"{percentage:.1f}%")
+                for group, member_count, percentage in excessive_groups
+            ],
         )
-
-        for group, member_count, percentage in excessive_groups:
-
-            finding.evidence.append(
-                f"The {group} group contained {count_text(member_count)} "
-                f"{count_form(member_count, 'member', 'members')} which "
-                f"represented {percentage}% of the enabled user population."
-            )
-
+        finding.evidence_in_commentary = True
         findings.append(finding)
 
     admin_count_members = {
@@ -199,19 +197,17 @@ def privileged_excessive_check(
     if admin_count_percentage >= ADMIN_COUNT_THRESHOLD:
 
         finding = load_finding("privileged_excessive", "PRIV-002")
-        finding.evidence.append(
+        finding.evidence_table = EvidenceTable(
             f"The domain contained {count_text(enabled_users)} enabled user "
             f"{count_form(enabled_users, 'account', 'accounts')} "
-            "following exclusion of testing accounts used during the "
-            "assessment."
+            "following exclusion of testing accounts used during the assessment. "
+            "The `adminCount=1` attribute can be stale and does not by itself confirm "
+            "current privileged access. The attribute was set on the following proportion "
+            "of the enabled user population:",
+            ("Indicator", "Accounts", "% Enabled Users"),
+            [("adminCount=1", str(admin_count), f"{admin_count_percentage:.1f}%")],
         )
-        finding.evidence.append(
-            f"The `adminCount=1` attribute was set on {count_text(admin_count)} enabled user "
-            f"{count_form(admin_count, 'account', 'accounts')}, representing "
-            f"{admin_count_percentage}% of the enabled user "
-            "population. This attribute can be stale and does not by itself "
-            "confirm current privileged access."
-        )
+        finding.evidence_in_commentary = True
         findings.append(finding)
 
     return results, findings

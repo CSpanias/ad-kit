@@ -23,7 +23,7 @@ from ad_kit.checks.ldap import (
 )
 from ad_kit.core.checks import ANSI_ESCAPE_PATTERN, NXC_LDAP_LINE, load_dc_hostnames
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import load_finding
 from ad_kit.core.privileged import get_privileged_users
 from ad_kit.core.util import count_form, count_text, require_session
@@ -299,14 +299,14 @@ def delegation_check(
     if unconstrained_accounts:
 
         finding = load_finding("delegations", "DELEG-001")
-
-        for account in sorted(unconstrained_accounts):
-
-            finding.evidence.append(
-                f"Account '{account}' was configured with Unconstrained "
-                "Delegation."
-            )
-
+        accounts = sorted(unconstrained_accounts)
+        finding.evidence_table = EvidenceTable(
+            f"The following {count_form(len(accounts), 'account was', 'accounts were')} "
+            "configured with Unconstrained Delegation:",
+            ("Account",),
+            [(account,) for account in accounts],
+        )
+        finding.evidence_in_commentary = True
         findings.append(finding)
 
         privileged_unconstrained = [
@@ -320,14 +320,14 @@ def delegation_check(
     if protocol_transition_accounts:
 
         finding = load_finding("delegations", "DELEG-002")
-
-        for account in sorted(protocol_transition_accounts):
-
-            finding.evidence.append(
-                f"Account '{account}' was configured with Kerberos Constrained "
-                "Delegation and Protocol Transition."
-            )
-
+        accounts = sorted(protocol_transition_accounts)
+        finding.evidence_table = EvidenceTable(
+            f"The following {count_form(len(accounts), 'account was', 'accounts were')} "
+            "configured with Kerberos Constrained Delegation and Protocol Transition:",
+            ("Account",),
+            [(account,) for account in accounts],
+        )
+        finding.evidence_in_commentary = True
         findings.append(finding)
 
         privileged_protocol_transition = [
@@ -339,12 +339,14 @@ def delegation_check(
     results["resource_based"] = sorted(resource_based)
     if resource_based:
         finding = load_finding("delegations", "DELEG-004")
+        finding.evidence_table = EvidenceTable(
+            "LDAP identified the following "
+            f"{count_form(len(resource_based), 'principal', 'principals')} in the "
+            "resource-based delegation configuration of the listed resources:",
+            ("Principal", "Resource"),
+            [(principal, resource) for principal, resource in sorted(resource_based)],
+        )
         finding.evidence_in_commentary = True
-        for principal, resource in sorted(resource_based):
-            finding.evidence.append(
-                f"LDAP identified principal `{principal}` in the resource-based "
-                f"delegation configuration for `{resource}`."
-            )
         findings.append(finding)
 
     privileged_delegated_accounts = sorted(
@@ -354,21 +356,14 @@ def delegation_check(
     if privileged_delegated_accounts:
 
         finding = load_finding("delegations", "DELEG-003")
-
-        for account in privileged_delegated_accounts:
-
-            finding.evidence.append(
-                f"Privileged account '{account}' was configured with a "
-                "Kerberos delegation mechanism."
-            )
-
-        finding.evidence.append(
-            f"A total of {count_text(len(privileged_delegated_accounts))} privileged "
-            "delegated "
+        finding.evidence_table = EvidenceTable(
+            "The following privileged "
             f"{count_form(len(privileged_delegated_accounts), 'account was', 'accounts were')} "
-            "identified."
+            "configured with a Kerberos delegation mechanism:",
+            ("Account",),
+            [(account,) for account in privileged_delegated_accounts],
         )
-
+        finding.evidence_in_commentary = True
         findings.append(finding)
 
     return results, findings

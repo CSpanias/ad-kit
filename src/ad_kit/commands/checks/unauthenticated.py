@@ -274,26 +274,23 @@ def run_tombstone_checks(
             finding, len(affected), "Domain Controller (DC)", "Domain Controllers (DCs)"
         )
 
+        rows = []
         for result in accessible_objects:
             dc_hostname = result["dc_hostname"]
             deleted_objects = result["deleted_objects"]
-            evidence = (
-                f"Standard User '{standard_user}' enumerated "
-                f"{count_text(deleted_objects)} deleted "
-                f"{count_form(deleted_objects, 'object', 'objects')} "
-                f"on '{dc_hostname}'."
-            )
-            sam_account_names = result["sam_account_names"]
-            if sam_account_names:
-                evidence += (
-                    " Returned `sAMAccountName` values:\n"
-                    + "\n".join(
-                        f"  - {name}"
-                        for name in sam_account_names
-                    )
-                )
-            finding.evidence.append(evidence)
+            rows.append((
+                dc_hostname,
+                str(deleted_objects),
+                ", ".join(result["sam_account_names"]) or "-",
+            ))
             finding.affected_assets.append(dc_hostname)
+        finding.evidence_table = EvidenceTable(
+            f"The Standard User `{standard_user}` enumerated deleted objects on the "
+            f"following {count_form(len(rows), 'Domain Controller (DC)', 'Domain Controllers (DCs)')}:",
+            ("Host", "Deleted Objects", "sAMAccountNames"),
+            rows,
+        )
+        finding.evidence_in_commentary = True
 
         finding.affected_assets = sorted(set(finding.affected_assets))
         for dc_ip, result in zip(dc_ips, results, strict=True):

@@ -35,7 +35,11 @@ def test_builtin_accounts_resolve_renamed_accounts_by_sid(monkeypatch, admin_nam
     assert [finding.id for finding in findings] == ["PRIV-004"]
     assert "name other than the default `Administrator`" in findings[0].commentary
     assert "well-known relative identifier (RID)" in findings[0].commentary
-    assert "with RID 500" in findings[0].evidence[0]
+    table = findings[0].evidence_table
+    assert findings[0].evidence_in_commentary
+    assert "with RID 500" in table.introduction
+    assert table.columns == ("Account", "sAMAccountName")
+    assert table.rows == [("Administrator (RID 500)", admin_name)]
     assert "Consider disabling" in findings[0].remediation
     assert "renaming" not in findings[0].remediation
     assert calls == [(
@@ -54,7 +58,7 @@ def test_builtin_administrator_default_name_retains_rename_guidance(monkeypatch,
     _, findings = builtin_accounts.builtin_accounts_check("dc", "example.test", "user", "password")
     assert "name other than the default `Administrator`" not in findings[0].commentary
     assert "Consider renaming or disabling" in findings[0].remediation
-    assert "relative identifier (RID) 500" in findings[0].evidence[0]
+    assert "relative identifier (RID) 500" in findings[0].evidence_table.introduction
 
 
 @pytest.mark.parametrize("failure", ["missing", "empty_name", "missing_status", "invalid_status"])

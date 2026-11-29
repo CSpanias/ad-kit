@@ -11,8 +11,9 @@ templates and Certification Authorities vulnerable to known ESC attack paths.
 import re
 
 from ad_kit.core.checks import run_check
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
+from ad_kit.core.util import count_form
 
 SUPPORTED_ESC_FINDINGS = {
     "ESC1": "ADCS-ESC1",
@@ -155,23 +156,20 @@ def adcs_check(
         if esc != "ESC8":
             format_counted_commentary(finding, len(results[esc]), "template", "templates")
 
-        for asset in sorted(set(results[esc])):
-
-            # This check only changes evidence wording; 
-            # ESC8 names its CA, not a template.
-            if esc == "ESC8":
-
-                finding.evidence.append(
-                    f"Certification Authority '{asset}' was identified as "
-                    f"vulnerable to {esc}."
-                )
-
-            else:
-
-                finding.evidence.append(
-                    f"Certificate template '{asset}' was identified as "
-                    f"vulnerable to {esc}."
-                )
+        assets = sorted(set(results[esc]))
+        if esc == "ESC8":
+            kind = count_form(len(assets), "Certification Authority", "Certification Authorities")
+            column = "Certification Authority"
+        else:
+            kind = count_form(len(assets), "certificate template", "certificate templates")
+            column = "Certificate Template"
+        finding.evidence_table = EvidenceTable(
+            f"The following {kind} {count_form(len(assets), 'was', 'were')} identified "
+            f"as vulnerable to {esc}:",
+            (column,),
+            [(asset,) for asset in assets],
+        )
+        finding.evidence_in_commentary = True
 
         findings.append(finding)
 

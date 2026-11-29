@@ -38,7 +38,7 @@ from ad_kit.core.findings import (
     load_finding,
     load_finding_definition,
 )
-from ad_kit.core.util import progress, require_session
+from ad_kit.core.util import count_form, progress, require_session
 from ad_kit.reporting.results import record_findings
 
 from .credentials import authenticate_standard_user
@@ -542,14 +542,20 @@ def run_ldap_info_checks(
         finding.commentary = finding.commentary.strip() + "\n\n" + "\n".join(commentary)
         finding.remediation = finding.remediation.strip() + "\n\n" + "\n".join(remediation)
         finding.references = list(dict.fromkeys(references))
-        for user, value, attribute in sensitive_attributes:
-            finding.evidence.append(
-                f"Account `{user}` contained potentially sensitive information "
-                f"within the LDAP `{attribute}` attribute: `{value}`."
-            )
-        finding.evidence.extend(
-            ldap_info_results["user_passwords"] + ldap_info_results["unix_passwords"]
+        finding.evidence_table = EvidenceTable(
+            "The following LDAP "
+            f"{count_form(len(exposed_accounts), 'attribute contained', 'attributes contained')}"
+            " potentially sensitive information:",
+            ("Setting", "Object", "Attribute", "Value preview"),
+            [
+                (
+                    setting, user, attribute,
+                    (value[:4] if len(value) > 4 else "") + "[REDACTED]",
+                )
+                for setting, user, attribute, value in sorted(set(exposed_accounts))
+            ],
         )
+        finding.evidence_in_commentary = True
         for record in evidence:
             if record.name != "ldap-info":
                 continue
@@ -628,21 +634,23 @@ def run_coercion_checks(
         finding.show_affected_assets = False
         format_counted_commentary(finding, len(affected), "system", "systems")
 
-        if coercible_dcs:
-            finding.evidence_table = EvidenceTable(
-                introduction=(
-                    "The following DCs exposed authentication coercion techniques:"
-                ),
-                columns=("Hostname", "Coercion Methods"),
-                rows=[(host, ", ".join(techniques)) for host, techniques in coercible_dcs.items()],
-            )
-
-        for dc in coercion_results["spooler_dcs"]:
-
-            finding.evidence.append(
-                f"The Print Spooler service was enabled on DC "
-                f"`{dc}`."
-            )
+        spooler_dcs = set(coercion_results["spooler_dcs"])
+        hosts = sorted({*coercible_dcs, *spooler_dcs})
+        finding.evidence_table = EvidenceTable(
+            "The following "
+            f"{count_form(len(hosts), 'DC exposed', 'DCs exposed')} "
+            "authentication coercion techniques or had the Print Spooler service enabled:",
+            ("Hostname", "Coercion Methods", "Print Spooler"),
+            [
+                (
+                    host,
+                    ", ".join(coercible_dcs.get(host, [])) or "-",
+                    "Enabled" if host in spooler_dcs else "-",
+                )
+                for host in hosts
+            ],
+        )
+        finding.evidence_in_commentary = True
 
         findings.append(finding)
 

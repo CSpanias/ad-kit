@@ -8,7 +8,7 @@ from typing import Literal, NotRequired, TypedDict
 from ad_kit.checks.ldap import domain_sid, sid_entries
 from ad_kit.core.checks import run_check
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import (
     format_counted_commentary,
     load_finding,
@@ -330,20 +330,23 @@ def dcsync_findings(trustees: list[DCSyncTrustee]) -> list[Finding]:
                 "(`DS-Replication-Get-Changes`, `DS-Replication-Get-Changes-All`):"
             )
 
+        rows = []
         for trustee in complete_trustees:
-            evidence = f"`{trustee['name']}` ({trustee['sid']})"
-            if has_generic_all:
-                labels = []
-                if "GenericAll" in trustee["rights"]:
-                    labels.append("GenericAll")
-                if {DCSYNC_RIGHTS[guid] for guid in REQUIRED_DCSYNC_RIGHTS}.issubset(
-                    trustee["rights"]
-                ):
-                    labels.append("explicit core DCSync rights")
-                evidence += " - " + "; ".join(labels)
-            if trustee.get("account_status") == "unknown":
-                evidence += " - account status unknown"
-            finding.evidence.append(evidence)
+            rights = ", ".join(trustee["rights"])
+            rows.append((
+                trustee["name"],
+                trustee["sid"],
+                rights,
+                trustee.get("account_status", "unknown").capitalize(),
+            ))
+        finding.evidence_table = EvidenceTable(
+            finding.evidence_introduction,
+            ("Trustee", "SID", "Rights", "Status"),
+            rows,
+        )
+        finding.evidence_introduction = ""
+        finding.evidence_in_commentary = True
+        finding.show_evidence_heading = False
 
         findings.append(finding)
 

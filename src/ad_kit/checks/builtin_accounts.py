@@ -6,7 +6,7 @@ from typing import TypedDict
 
 from ad_kit.checks.ldap import domain_sid, sid_entries
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import load_finding, load_finding_definition
 from ad_kit.reporting.results import record_incomplete
 
@@ -105,18 +105,22 @@ def builtin_accounts_check(
             finding.commentary = finding.commentary.strip() + "\n\n" + guidance["commentary"]
         finding.remediation = finding.remediation.strip() + "\n\n" + guidance["remediation"]
         rid_label = "relative identifier (RID)" if name_is_administrator else "RID"
-        finding.evidence.append(
-            f"The built-in Administrator account with {rid_label} 500, named "
-            f"`{administrator['account_name']}`, was enabled."
+        finding.evidence_table = EvidenceTable(
+            f"The built-in Administrator account with {rid_label} 500 was enabled:",
+            ("Account", "sAMAccountName"),
+            [("Administrator (RID 500)", administrator["account_name"])],
         )
+        finding.evidence_in_commentary = True
         findings.append(finding)
 
     if guest["enabled"] is True:
         finding = load_finding("privileged_excessive", "PRIV-003")
-        finding.evidence.append(
-            f"The built-in Guest account with relative identifier (RID) 501, named "
-            f"`{guest['account_name']}`, was enabled."
+        finding.evidence_table = EvidenceTable(
+            "The built-in Guest account with relative identifier (RID) 501 was enabled:",
+            ("Account", "sAMAccountName"),
+            [("Guest (RID 501)", guest["account_name"])],
         )
+        finding.evidence_in_commentary = True
         findings.append(finding)
 
     return accounts, findings

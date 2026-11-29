@@ -804,11 +804,15 @@ def test_delegation_parses_enabled_accounts_from_netexec_table(monkeypatch):
     assert [finding.id for finding in findings] == [
         "DELEG-001", "DELEG-002", "DELEG-004", "DELEG-003"
     ]
-    assert "one privileged delegated account was identified." in findings[-1].evidence[-1]
+    assert findings[-1].evidence_table.introduction == (
+        "The following privileged account was configured with a Kerberos delegation mechanism:"
+    )
     rbcd_finding = findings[2]
     assert rbcd_finding.evidence_in_commentary
-    assert len(rbcd_finding.evidence) == 3
-    assert "`poppy`" in rbcd_finding.evidence[0] and "`freya`" in rbcd_finding.evidence[0]
+    assert rbcd_finding.evidence_table.columns == ("Principal", "Resource")
+    assert rbcd_finding.evidence_table.rows == [
+        ("poppy", "freya"), ("rbcd", "other server$"), ("rbcd", "server$")
+    ]
 
 
 @pytest.mark.parametrize("output", [
@@ -847,7 +851,9 @@ def test_rbcd_only_is_recorded_with_principal_and_resource(monkeypatch):
     assert [finding.id for finding in findings] == ["DELEG-004"]
     assert "poppy" in render_html(findings) and "freya" in render_html(findings)
     description = integration_finding(findings[0])["description"]
-    assert "`poppy`" in description and "`freya`" in description
+    assert "| poppy | freya |" in description
+    assert findings[0].evidence_table.columns == ("Principal", "Resource")
+    assert findings[0].evidence_table.rows == [("poppy", "freya")]
 
 
 def test_direct_delegation_search_resolves_descriptor_principals(monkeypatch):
@@ -1386,23 +1392,25 @@ def test_coercion_methods_are_shown_for_each_host(monkeypatch):
     assert any("DC1" in line and "PetitPotam, WebDAV" in line for line in lines)
     assert any("DC2" in line and "DFSCoerce" in line for line in lines)
     assert "DCs with Print Spooler" not in output.getvalue()
-    assert any("Print Spooler" in evidence and "DC3" in evidence
-               for finding in recorded_findings for evidence in finding.evidence)
+    table = recorded_findings[0].evidence_table
+    assert table.columns == ("Hostname", "Coercion Methods", "Print Spooler")
+    assert ("DC3", "-", "Enabled") in table.rows
     finding = recorded_findings[0]
     assert finding.affected_assets == ["dc1", "dc2", "dc3"]
     assert "identified three\nsystems exposing" in finding.commentary
-    markdown = format_finding_sections(finding)["Evidence"]
+    markdown = format_finding_sections(finding)["Commentary"]
     assert "Domain Controller (DC)" in finding.commentary
     assert "The following DCs exposed" in markdown
-    assert "| Hostname | Coercion Methods |" in markdown
-    assert "| DC1 | PetitPotam, WebDAV |" in markdown
-    assert "| DC2 | DFSCoerce |" in markdown
+    assert "| Hostname | Coercion Methods | Print Spooler |" in markdown
+    assert "| DC1 | PetitPotam, WebDAV | - |" in markdown
+    assert "| DC2 | DFSCoerce | - |" in markdown
+    assert "| DC3 | - | Enabled |" in markdown
     assert "1. Domain Controller" not in markdown
     html = render_html([finding])
-    assert "<th>Hostname</th><th>Coercion Methods</th>" in html
-    assert "<td>DC1</td><td>PetitPotam, WebDAV</td>" in html
-    assert "<td>DC2</td><td>DFSCoerce</td>" in html
-    assert "Print Spooler" in html
+    assert "<th>Hostname</th><th>Coercion Methods</th><th>Print Spooler</th>" in html
+    assert "<td>DC1</td><td>PetitPotam, WebDAV</td><td>-</td>" in html
+    assert "<td>DC2</td><td>DFSCoerce</td><td>-</td>" in html
+    assert "<td>DC3</td><td>-</td><td>Enabled</td>" in html
 
 
 def test_coercion_evidence_table_escapes_cells():
@@ -1444,8 +1452,9 @@ def test_spooler_only_coercion_shows_matching_service_evidence(monkeypatch):
     assert "DC1 Spooler service enabled" in output.getvalue()
     assert "Print Spooler service enabled" not in output.getvalue()
     assert "DC2 Spooler service enabled" not in output.getvalue()
-    assert findings[0].evidence_table is None
-    assert "DC1" in findings[0].evidence[0]
+    assert findings[0].evidence_table.columns == ("Hostname", "Coercion Methods", "Print Spooler")
+    assert findings[0].evidence_table.rows == [("DC1", "-", "Enabled")]
+    assert findings[0].evidence == []
     assert "identified one\nsystem exposing" in findings[0].commentary
 
 
@@ -1562,7 +1571,12 @@ def test_other_checks_show_known_affected_objects(monkeypatch, tmp_path, kind):
         assert "<td>WS01</td>" in render_html(recorded_findings)
     if kind == "tombstone":
         assert "on one Domain Controller" in recorded_findings[0].commentary
-        assert "one deleted object on 'DC1'" in recorded_findings[0].evidence[0]
+        table = recorded_findings[0].evidence_table
+        assert recorded_findings[0].evidence == []
+        assert recorded_findings[0].evidence_in_commentary
+        assert "following Domain Controller (DC):" in table.introduction
+        assert table.columns == ("Host", "Deleted Objects", "sAMAccountNames")
+        assert table.rows == [("DC1", "1", "deleted-user")]
 
 
 @pytest.mark.parametrize(("count", "names", "show_note"), [

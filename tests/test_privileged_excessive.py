@@ -58,7 +58,11 @@ def test_admin_count_uses_enabled_user_population(monkeypatch, protected, findin
     }
     assert [finding.id for finding in findings] == (["PRIV-002"] if finding_expected else [])
     if finding_expected:
-        assert "25 enabled user accounts" in findings[0].evidence[1]
+        table = findings[0].evidence_table
+        assert findings[0].evidence_in_commentary
+        assert "100 enabled user accounts" in table.introduction
+        assert table.columns == ("Indicator", "Accounts", "% Enabled Users")
+        assert table.rows == [("adminCount=1", "25", "25.0%")]
 
 
 @pytest.mark.parametrize(("count", "noun"), [(1, "account"), (2, "accounts")])
@@ -75,11 +79,11 @@ def test_admin_count_report_uses_correct_account_form(monkeypatch, count, noun):
     _, findings = privileged_excessive.privileged_excessive_check("dc", "user", "password")
     finding = next(finding for finding in findings if finding.id == "PRIV-002")
     count_word = {1: "one", 2: "two"}[count]
-    sentence = f"The `adminCount=1` attribute was set on {count_word} enabled user {noun},"
-    assert sentence in finding.evidence[1]
+    sentence = f"The domain contained {count_word} enabled user {noun}"
+    assert sentence in finding.evidence_table.introduction
+    assert finding.evidence_table.rows[0][1] == str(count)
     assert sentence in format_findings([finding])
     assert sentence in render_html([finding])
-    assert f"contained {count_word} enabled user {noun}" in finding.evidence[0]
 
 
 def test_enabled_user_parser_preserves_names_and_zero_admin_count():
