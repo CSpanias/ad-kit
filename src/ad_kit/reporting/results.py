@@ -120,6 +120,7 @@ def write_reports(
     if export_images:
         written = screenshots.export_screenshot_images(folded, directory)
         if written:
+            console.print()
             console.print(
                 f"Wrote {written} screenshot-evidence {count_form(written, 'image', 'images')} "
                 f"to {directory / 'images'}"

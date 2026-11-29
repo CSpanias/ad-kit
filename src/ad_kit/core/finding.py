@@ -37,6 +37,13 @@ class ScreenshotStep:
     wide: bool = False
     """Render this step's card with a wider max-width, for evidence whose
     lines wrap heavily in the default card width."""
+    wrap: bool = True
+    """Whether this step's output wraps at the card width. Set to False for
+    evidence (such as a long Filter/command line) that should stay on one
+    line, letting the card grow wider instead of taller."""
+    width: int | None = None
+    """Force the card to an exact pixel width instead of sizing to content,
+    for evidence whose natural content width is too narrow for its height."""
 
 
 @dataclass

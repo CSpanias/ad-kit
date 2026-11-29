@@ -113,7 +113,10 @@ def run_privileged_group_checks(
                 else:
                     continue
                 finding.screenshot_steps.append(
-                    ScreenshotStep(title, format_check_evidence(record, view), proof)
+                    ScreenshotStep(
+                        title, format_check_evidence(record, view), proof,
+                        wide=finding.id == "PRIV-002", wrap=finding.id != "PRIV-002",
+                    )
                 )
         record_findings(findings)
         with capture_check_evidence() as builtin_evidence:
@@ -193,6 +196,8 @@ def run_privileged_group_checks(
                     r"Object type \(GUID\)\s*:.*DS-Replication",
                     r"Access mask\s*:.*(?:GenericAll|FullControl)",
                 ),
+                wide=True,
+                wrap=False,
             )
             for record in dcsync_evidence if record.name == "dcsync-rights"
         )
@@ -341,6 +346,11 @@ def run_delegation_checks(
 
     console.print(table)
 
+    _uac = r"\(userAccountControl:1\.2\.840\.113556\.1\.4\.803:={}\)"
+    unconstrained_filter = rf"(?P<hl>{_uac.format(524288)})"
+    transition_filter = rf"(?P<hl>{_uac.format(16777216)})"
+    rbcd_filter = r"(?P<hl>\(msDS-AllowedToActOnBehalfOfOtherIdentity=\*\))"
+
     for finding in findings:
         names = sorted({
             str(row[-1] if finding.id == "DELEG-004" else row[0]).rsplit("\\", 1)[-1]
@@ -352,20 +362,23 @@ def run_delegation_checks(
             "DELEG-004": "Resource-based constrained delegation configuration",
         }.get(finding.id, "Delegation configuration")
         proof = {
-            "DELEG-001": (r"^  sAMAccountName:", r"^  userAccountControl:"),
+            "DELEG-001": (
+                unconstrained_filter, r"^  sAMAccountName:", r"^  userAccountControl:",
+            ),
             "DELEG-002": (
-                r"^  sAMAccountName:", r"^  msDS-AllowedToDelegateTo:",
+                transition_filter, r"^  sAMAccountName:", r"^  msDS-AllowedToDelegateTo:",
                 r"^  userAccountControl:",
             ),
             "DELEG-004": (
-                r"^  sAMAccountName:", r"^  msDS-AllowedToActOnBehalfOfOtherIdentity:",
+                rbcd_filter, r"^  sAMAccountName:", r"^  msDS-AllowedToActOnBehalfOfOtherIdentity:",
             ),
         }.get(finding.id)
         if finding.id == "DELEG-003":
             # Privileged accounts here may be unconstrained, protocol-transition
             # constrained, or both; reflect the actual type(s) present rather
-            # than a generic label, and only point at msDS-AllowedToDelegateTo
-            # when a protocol-transition account is actually shown.
+            # than a generic label, highlight only the filter clause(s) that
+            # actually apply, and only point at msDS-AllowedToDelegateTo when a
+            # protocol-transition account is actually shown.
             rows = finding.evidence_table.rows if finding.evidence_table else []
             types = [row[1] for row in rows]
             has_unconstrained = any("Unconstrained" in value for value in types)
@@ -380,6 +393,8 @@ def run_delegation_checks(
             if labels:
                 title = f"Delegation configuration ({', '.join(labels)})"
             proof = (
+                *((unconstrained_filter,) if has_unconstrained else ()),
+                *((transition_filter,) if has_transition else ()),
                 r"^  sAMAccountName:", r"^  userAccountControl:",
                 *((r"^  msDS-AllowedToDelegateTo:",) if has_transition else ()),
             )
@@ -455,7 +470,10 @@ def run_kerberoast_checks(
                     rf"^\S+/\S+ +{re.escape(name)} " for name in _table_names(finding)
                 )
                 finding.screenshot_steps.append(
-                    ScreenshotStep("Kerberoastable accounts", format_check_evidence(safe_record), spn_rows)
+                    ScreenshotStep(
+                        "Kerberoastable accounts", format_check_evidence(safe_record), spn_rows,
+                        wide=True, wrap=False,
+                    )
                 )
             elif finding.id == "KERB-002" and record.name == "privileged-groups":
                 names = _table_names(finding)
@@ -467,6 +485,8 @@ def run_kerberoast_checks(
                         names, only_with_members=True,
                     )),
                     tuple(rf"^  '{re.escape(name)}'$" for name in names) + (r"^Group:",),
+                    wide=True,
+                    wrap=False,
                 ))
     record_findings(findings)
 
@@ -557,6 +577,7 @@ def run_adcs_checks(
                 format_check_evidence(quiet, select_certipy_blocks(quiet.stdout, assets)),
                 esc_proof.get(finding.id, ()),
                 wide=True,
+                wrap=False,
             ))
     record_findings(findings)
 
@@ -711,6 +732,8 @@ def run_ldap_info_checks(
                 ScreenshotStep(
                     "LDAP information exposure", format_check_evidence(record, output),
                     (r"^Filter:", r"^Object:", r"\[REDACTED\]"),
+                    wide=True,
+                    wrap=False,
                 )
             )
         findings.append(finding)

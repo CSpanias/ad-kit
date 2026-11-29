@@ -144,13 +144,17 @@ def _screenshot_cards(finding: Finding) -> list[str]:
             steps = "".join(
                 '<div class="screenshot-step">'
                 + (f'<p class="screenshot-summary">{escape(step.title)}</p>' if step.title else "")
-                + f'<pre class="screenshot-output">{_highlight_output(step)}</pre></div>'
+                + '<pre class="screenshot-output'
+                + ("" if step.wrap else " screenshot-output--nowrap")
+                + f'">{_highlight_output(step)}</pre></div>'
                 for step in group
             )
             css_class = "screenshot-card"
             if any(step.wide for step in group):
                 css_class += " screenshot-card--wide"
-            cards.append(f'<section class="{css_class}">{steps}</section>')
+            width = next((step.width for step in group if step.width), None)
+            style = f' style="width:{width}px;max-width:none"' if width else ""
+            cards.append(f'<section class="{css_class}"{style}>{steps}</section>')
     for evidence in finding.screenshot_evidence if not cards else []:
         field_parts = []
         for label, value in evidence.fields:
@@ -250,7 +254,7 @@ def _render_finding(finding: Finding) -> str:
 
 _SCREENSHOT_CSS = """
     .screenshot-card {
-      background: #fff; color: #242424; border: 2px solid #000; padding: 28px 32px;
+      background: #fff; color: #242424; border: 1px solid #000; padding: 28px 32px;
       box-sizing: border-box; width: fit-content; max-width: min(100%, 786px);
       margin: 1rem 0; font: 15px/1.5 system-ui, sans-serif;
     }
@@ -274,6 +278,7 @@ _SCREENSHOT_CSS = """
       margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
       font: 14px/1.5 ui-monospace, monospace;
     }
+    .screenshot-output--nowrap { white-space: pre; overflow-wrap: normal; }
     .screenshot-proof {
       background: #fff2a8; color: inherit;
       -webkit-box-decoration-break: clone; box-decoration-break: clone;

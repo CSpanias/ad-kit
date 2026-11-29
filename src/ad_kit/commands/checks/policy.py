@@ -731,6 +731,7 @@ def run_password_never_expires_checks(
             ScreenshotStep(
                 "Accounts with non-expiring passwords", format_check_evidence(record),
                 (r"^Filter:", r"^Search response:"),
+                wrap=False,
             )
             for record in evidence if record.name == "password-never-expires"
         )
@@ -968,6 +969,7 @@ def run_maq_checks(
                     title, output,
                     (r"^(?:LDAP )?Result:",),
                     wide=True,
+                    width=900,
                 ))
             previous_title = title
         for finding in generated_findings:
