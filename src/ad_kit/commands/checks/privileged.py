@@ -1,3 +1,4 @@
+import ast
 import re
 import shlex
 
@@ -305,6 +306,51 @@ def run_privileged_group_checks(
                 std_pass,
             )
         for finding in findings:
+            if (
+                finding.id == "PRIV-001" and finding.evidence_table is not None
+                and any(record.name == "privileged-group-review" for record in privilege_evidence)
+            ):
+                for group, users, percentage, groups, computers, other, reason in (
+                    finding.evidence_table.rows
+                ):
+                    members = privileged_results["groups"][group]["members"]
+                    sample = [
+                        "  " + escape_evidence_value(
+                            member.replace(std_pass, "[REDACTED]") if std_pass else member
+                        )
+                        for member in members[:5]
+                    ]
+                    if len(members) > 5:
+                        sample.append(f"  (+{len(members) - 5} more members)")
+                    output = "\n".join([
+                        f"Target: {session_data['dc_ip']}",
+                        "Source: authenticated LDAP searches",
+                        f"Enabled domain users: {privileged_results['enabled_users']}",
+                        f"Enabled group users: {users} ({percentage})",
+                        f"Other objects: {groups} groups, {computers} computers, {other} other",
+                        f"Review criterion: {reason}",
+                        "Group members (all returned object types):",
+                        *(sample or ["  None returned"]),
+                    ])
+                    if std_pass:
+                        output = output.replace(std_pass, "[REDACTED]")
+                    group_label = group.replace(std_pass, "[REDACTED]") if std_pass else group
+                    finding.screenshot_steps.append(ScreenshotStep(
+                        f"Privileged group review: {escape_evidence_value(group_label)}",
+                        output, (r"^Enabled group users:", r"^Review criterion:"),
+                        new_card=True,
+                    ))
+                finding.technical_details = (
+                    "- Privileged group membership and enabled user accounts were checked "
+                    "using authenticated LDAP searches with Impacket's `LDAPConnection` "
+                    "([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py]"
+                    "(https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)).\n"
+                    "- Membership includes direct, nested and primary-group members; "
+                    "testing-account exclusions were applied.\n"
+                    "- Counts and review criteria were derived from the query results; "
+                    "they do not establish that access is excessive."
+                )
+                continue
             for record in privilege_evidence:
                 if record.name == "privileged-enabled-users":
                     title = "Enabled user accounts"
@@ -319,7 +365,9 @@ def run_privileged_group_checks(
                 elif record.name == "privileged-groups" and finding.id == "PRIV-001":
                     title = "Privileged group directory objects"
                     view = condense_groups(
-                        record.stdout, [row[0] for row in finding.evidence_table.rows]
+                        record.stdout,
+                        [row[0] for row in finding.evidence_table.rows]
+                        if finding.evidence_table is not None else [],
                     )
                     proof = (r"^Group:",)
                 elif record.name == "privileged-group-review" and finding.id == "PRIV-001":
@@ -343,6 +391,7 @@ def run_privileged_group_checks(
                     if finding.id == "PRIV-001"
                     else {"privileged-enabled-users"}
                 ),
+                include_screenshot_table=finding.id not in {"PRIV-001", "PRIV-002"},
             )
         record_findings(findings)
         with capture_check_evidence() as builtin_evidence:
@@ -430,7 +479,7 @@ def run_privileged_group_checks(
     ]
     replication_findings = dcsync_findings(dcsync_trustees)
     for finding in replication_findings:
-        sids = {row[1].casefold() for row in finding.evidence_table.rows}
+        sids = {trustee["sid"].casefold() for trustee in dcsync_trustees}
         finding.screenshot_steps.extend(
             ScreenshotStep(
                 "DCSync access control",
@@ -453,18 +502,22 @@ def run_privileged_group_checks(
             )
             for record in dcsync_evidence if record.name == "dcsync-rights"
         )
-        matching_trustees = (
-            len(finding.evidence_table.rows) if finding.evidence_table else 0
-        )
-        _apply_finding_presentation(
-            finding, "DCSync rights", dcsync_evidence, {"dcsync-rights"},
-            record_prefixes=("dcsync-account-status-",),
-            notes=(
-                "**Result**:\n\n"
-                "- Trustees with matching rights: "
-                f"{_inline_code(str(matching_trustees))}",
-            ),
-        )
+        details = [
+            "- The domain DACL was read using Impacket's `dacledit.py` "
+            "([https://github.com/fortra/impacket/blob/master/examples/dacledit.py]"
+            "(https://github.com/fortra/impacket/blob/master/examples/dacledit.py)).",
+            "- Trustee account types and, where applicable, account status were checked "
+            "using authenticated LDAP searches.",
+            "- This is not an effective-permissions calculation; deny entries and "
+            "group membership may affect access.",
+        ]
+        if any("GenericAll" in trustee["rights"] for trustee in dcsync_trustees):
+            details.append(
+                "- Domain-wide `GenericAll` grants full control, including core replication rights."
+            )
+        if finding.technical_details:
+            details.append(finding.technical_details)
+        finding.technical_details = "\n".join(details)
     record_findings(replication_findings)
 
     table = Table()
@@ -643,7 +696,7 @@ def run_delegation_checks(
             "DELEG-004": (
                 rbcd_filter, r"^  sAMAccountName:", r"^  msDS-AllowedToActOnBehalfOfOtherIdentity:",
             ),
-        }.get(finding.id)
+        }.get(finding.id, ())
         if finding.id == "DELEG-003":
             # Privileged accounts here may be unconstrained, protocol-transition
             # constrained, or both; reflect the actual type(s) present rather
@@ -669,6 +722,12 @@ def run_delegation_checks(
                 r"^  sAMAccountName:", r"^  userAccountControl:",
                 *((r"^  msDS-AllowedToDelegateTo:",) if has_transition else ()),
             )
+        details = [
+            "- Delegation attributes were checked using authenticated LDAP searches with "
+            "Impacket's `LDAPConnection` "
+            "([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py]"
+            "(https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))."
+        ]
         for record in evidence:
             if record.name != "delegation-find":
                 continue
@@ -679,18 +738,40 @@ def run_delegation_checks(
             finding.screenshot_steps.append(
                 ScreenshotStep(title, format_check_evidence(record, view), proof)
             )
-        notes: tuple[str, ...] = ()
+            if names:
+                sample = select_ldap_objects(
+                    record.stdout, "sAMAccountName", names, limit=1, keep_header=False,
+                )
+                object_line = next(
+                    (line for line in sample.splitlines() if line.startswith("Object: ")), None
+                )
+                if object_line:
+                    value = object_line.removeprefix("Object: ")
+                    try:
+                        decoded = ast.literal_eval(value)
+                    except (SyntaxError, ValueError):
+                        details.append(f"- Returned object (unparsed): {_inline_code(value)}")
+                    else:
+                        if isinstance(decoded, str):
+                            details.append(f"- Returned object (sample): {_inline_code(decoded)}")
+                        else:
+                            details.append(f"- Returned object (unparsed): {_inline_code(value)}")
+        for record in evidence:
+            if not record.name.startswith("delegation-principals-"):
+                continue
+            errors = [
+                line.removeprefix("Error: ") for line in _ldap_detail_lines(record.stdout)
+                if line.startswith("Error: ")
+            ]
+            if record.stderr.strip():
+                errors.append(record.stderr.strip())
+            details.extend(f"- Principal lookup error: {_inline_code(error)}" for error in errors)
         if finding.id == "DELEG-003" and finding.evidence_table is not None:
             if any(row[-1] == "Unknown" for row in finding.evidence_table.rows):
-                notes = (
-                    "**Privileged membership check**:\n\n"
-                    "- Membership lookup was incomplete for one or more accounts.",
+                details.append(
+                    "- Privileged membership lookup was incomplete for one or more accounts."
                 )
-        _apply_finding_presentation(
-            finding, "Delegation findings", evidence,
-            {"delegation-find"}, record_prefixes=("delegation-principals-",),
-            notes=notes,
-        )
+        finding.technical_details = "\n".join(dict.fromkeys(details))
     record_findings(findings)
 
 def _table_names(finding) -> list[str]:

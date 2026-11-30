@@ -147,8 +147,13 @@ attacker administrative control, directory data, or credential material.
 | PRIV-004 | Built-in Administrator Account Enabled |
 | PRIV-005 | Unexpected DCSync-Related Replication Rights |
 
-PRIV-005 screenshot evidence includes only applicable replication or
-domain-wide full-control ACEs for the affected trustees. Other ACEs remain
+PRIV-001 screenshots show one readable review summary per flagged group,
+including a sample of returned members. PRIV-002 screenshots show captured
+LDAP evidence without a separate summary table. PRIV-005 screenshots include
+only applicable replication or domain-wide full-control ACEs for the affected
+trustees. The finding lists each principal and SID, identifies domain-wide
+`GenericAll` separately, and notes
+unverified account statuses in the technical details. Other ACEs remain
 available in the saved raw evidence.
 
 ## Tooling

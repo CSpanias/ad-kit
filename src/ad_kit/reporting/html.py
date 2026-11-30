@@ -154,10 +154,9 @@ def _screenshot_table(step: ScreenshotStep) -> str:
                 text = f'<mark class="screenshot-proof">{text}</mark>'
             cells.append(f"<td>{text}</td>")
         rows.append(f"<tr>{''.join(cells)}</tr>")
-    css_class = "screenshot-table" + ("" if step.wrap else " screenshot-table--nowrap")
     return (
         (f"<p>{escape(step.table.introduction)}</p>" if step.table.introduction else "")
-        + f'<table class="{css_class}">'
+        + '<table class="screenshot-table">'
         f"<thead><tr>{headers}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
         + (f"<p>{escape(step.table.omission_note)}</p>" if step.table.omission_note else "")
     )
@@ -191,11 +190,14 @@ def _screenshot_cards(finding: Finding, *, for_image: bool = False) -> list[str]
                 css_class += " screenshot-card--wide"
             width = next((step.width for step in group if step.width), None)
             if width:
-                style = f' style="width:{width}px;max-width:none"'
-            elif for_image and any(step.table and not step.wrap for step in group):
+                minimum = ";min-width:min-content" if for_image and any(
+                    step.table for step in group
+                ) else ""
+                style = f' style="width:{width}px;max-width:none{minimum}"'
+            elif for_image and any(step.table for step in group):
                 style = ' style="max-width:none"'
-            elif any(not step.wrap for step in group):
-                # A one-line (nowrap) step must not be clamped by the card's
+            elif any(not step.wrap or step.table for step in group):
+                # Unwrapped output and tables must not be clamped by the card's
                 # default max-width, but it still needs to stay within its
                 # container (e.g. the full report's nested .finding/<details>
                 # padding) rather than spilling past it; overflow-x:auto on
@@ -410,12 +412,9 @@ _SCREENSHOT_CSS = """
     }
     .screenshot-table th, .screenshot-table td {
       border: 1px solid #bbb; padding: 6px 10px; text-align: left;
-      vertical-align: top; overflow-wrap: anywhere;
+      vertical-align: top; white-space: nowrap; overflow-wrap: normal;
     }
     .screenshot-table th { background: #f3f3f3; }
-    .screenshot-table--nowrap th, .screenshot-table--nowrap td {
-      white-space: nowrap; overflow-wrap: normal;
-    }
     .screenshot-proof {
       background: #fff2a8; color: inherit;
       -webkit-box-decoration-break: clone; box-decoration-break: clone;

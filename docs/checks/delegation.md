@@ -38,7 +38,9 @@ For RBCD it lists each reported delegating principal and resource as
 Reported relationships require security descriptor review; they do not by
 themselves prove effective permissions or an exploitable condition.
 Enumeration excludes disabled accounts; unresolved principals are reported as
-incomplete.
+incomplete. Finding screenshots show the captured LDAP evidence without a
+separate summary-table screenshot. Technical details identify the LDAP
+implementation and, where captured, a returned object as an example.
 
 ## How it works
 

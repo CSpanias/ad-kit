@@ -13,7 +13,6 @@ from ad_kit.reporting.markdown import format_finding_sections
 
 DOMAIN_SID = "S-1-5-21-1-2-3"
 RIGHTS = dcsync.DCSYNC_RIGHTS
-REPLICATION_RIGHTS = "DS-Replication-Get-Changes, DS-Replication-Get-Changes-All"
 
 
 def _account_entry(account_type=805306368, uac=512):
@@ -78,15 +77,17 @@ def test_dcsync_detects_domain_generic_all_and_ignores_scoped_or_inapplicable_ac
     assert trustees[1]["rights"] == ["GenericAll", "DS-Replication-Get-Changes"]
 
     finding = dcsync.dcsync_findings(trustees)[0]
-    assert "`GenericAll` grants full control over the domain object" in finding.commentary
+    assert finding.commentary == ""
     assert "Review `GenericAll` permissions" in finding.remediation
     assert "`GenericAll` on the domain naming context" in finding.evidence_table.introduction
     assert finding.evidence_introduction == ""
-    assert finding.evidence_table.columns == ("Trustee", "SID", "Rights", "Status")
+    assert finding.evidence_table.columns == ("Principal",)
     assert finding.evidence_table.rows == [
-        ("generic", second, "GenericAll", "Unknown"),
-        ("mapped", first, "GenericAll, DS-Replication-Get-Changes", "Unknown"),
+        (f"generic ({second}) (GenericAll)",),
+        (f"mapped ({first}) (GenericAll)",),
     ]
+    assert f"`{first}`" in finding.technical_details
+    assert f"`{second}`" in finding.technical_details
 
 
 def test_dcsync_distinguishes_generic_all_from_explicit_replication_rights():
@@ -98,8 +99,8 @@ def test_dcsync_distinguishes_generic_all_from_explicit_replication_rights():
     )
     finding = dcsync.dcsync_findings(trustees)[0]
     assert finding.evidence_table.rows == [
-        ("full", f"{DOMAIN_SID}-2000", "GenericAll", "Unknown"),
-        ("replicator", user_sid, REPLICATION_RIGHTS, "Unknown"),
+        (f"full ({DOMAIN_SID}-2000) (GenericAll)",),
+        (f"replicator ({user_sid})",),
     ]
     trustees = dcsync._parse_dcsync_aces(
         _full_control_ace(0, "replicator", user_sid, "0xf01ff")
@@ -107,8 +108,28 @@ def test_dcsync_distinguishes_generic_all_from_explicit_replication_rights():
         + _ace(2, "1131f6ad-9c07-11d1-f79f-00c04fc2dcd2", "replicator", user_sid)
     )
     assert dcsync.dcsync_findings(trustees)[0].evidence_table.rows == [
-        ("replicator", user_sid, f"GenericAll, {REPLICATION_RIGHTS}", "Unknown"),
+        (f"replicator ({user_sid}) (GenericAll)",),
     ]
+
+
+def test_dcsync_unknown_principals_are_a_list_with_status_caveat():
+    trustees = [
+        {"name": "UNKNOWN", "sid": f"{DOMAIN_SID}-{rid}", "rights": [
+            "DS-Replication-Get-Changes", "DS-Replication-Get-Changes-All",
+        ], "complete": True, "account_status": "unknown"}
+        for rid in (21621, 33979)
+    ]
+    finding = dcsync.dcsync_findings(trustees)[0]
+    markdown = format_finding_sections(finding)["Commentary"]
+    assert (
+        "The following principals were found to have the complete core DCSync right set:\n\n"
+        f"- UNKNOWN ({DOMAIN_SID}-21621)\n"
+        f"- UNKNOWN ({DOMAIN_SID}-33979)"
+    ) in markdown
+    assert f"Account status could not be verified for: `{DOMAIN_SID}-21621`" in markdown
+    report = render_html([finding])
+    assert f"<li>UNKNOWN ({DOMAIN_SID}-21621)</li>" in report
+    assert "<th>Trustee</th>" not in report
 
 
 def test_dcsync_checks_full_domain_dacl_and_excludes_default_generic_all(monkeypatch):
@@ -239,7 +260,7 @@ def test_dcsync_does_not_query_partial_rights_but_retains_unresolved_full_rights
     assert [(t["sid"], t["complete"]) for t in trustees] == [
         (partial_sid, False), (full_sid, True),
     ]
-    assert dcsync.dcsync_findings(trustees)[0].evidence_table.rows[0][3] == "Unknown"
+    assert f"`{full_sid}`" in dcsync.dcsync_findings(trustees)[0].technical_details
 
 
 def test_dcsync_excludes_disabled_accounts_and_keeps_groups_and_unknown(monkeypatch):
@@ -272,10 +293,12 @@ def test_dcsync_excludes_disabled_accounts_and_keeps_groups_and_unknown(monkeypa
         ("broken", "unknown"), ("enabled", "enabled"), ("group", "group"), ("unknown", "unknown")
     ]
     assert {entry[1] for entry in incomplete} == {sids[4], sids[5]}
-    rows = dcsync.dcsync_findings(trustees)[0].evidence_table.rows
-    assert sum(row[3] == "Unknown" for row in rows) == 2
-    assert all(row[3] in {"Enabled", "Group", "Unknown"} for row in rows)
-    assert not {"disabled", "computer"} & {row[0] for row in rows}
+    finding = dcsync.dcsync_findings(trustees)[0]
+    rows = finding.evidence_table.rows
+    assert f"`{sids[4]}`" in finding.technical_details
+    assert f"`{sids[5]}`" in finding.technical_details
+    assert f"`{sids[0]}`" not in finding.technical_details
+    assert all(not row[0].startswith(("disabled ", "computer ")) for row in rows)
 
 
 def test_dcsync_batches_status_lookups_and_keeps_failed_batch_unknown(monkeypatch):
@@ -398,7 +421,12 @@ def test_generic_all_is_not_suppressed_by_expected_dcsync_exclusions(monkeypatch
     assert f"{DOMAIN_SID}-2004" not in output.getvalue()
     finding = next(finding for finding in findings if finding.id == "PRIV-005")
     assert len(finding.evidence_table.rows) == 2
-    assert all("GenericAll" in row[2] for row in finding.evidence_table.rows)
+    assert all("(GenericAll)" in row[0] for row in finding.evidence_table.rows)
+    assert len(finding.screenshot_steps) == 1
+    assert finding.screenshot_steps[0].table is None
+    assert "`dacledit.py`" in finding.technical_details
+    assert "not an effective-permissions calculation" in finding.technical_details
+    assert "Domain-wide `GenericAll`" in finding.technical_details
     screenshot = next(
         step.output for step in finding.screenshot_steps if "ACE[0] info" in step.output
     )
@@ -406,11 +434,8 @@ def test_generic_all_is_not_suppressed_by_expected_dcsync_exclusions(monkeypatch
     assert all(f"ACE[{index}] info" not in screenshot for index in (2, 3, 4, 5, 6))
 
 
-@pytest.mark.parametrize(("count", "phrase"), [
-    (1, "one non-default principal was granted permissions"),
-    (2, "two non-default principals were granted permissions"),
-])
-def test_dcsync_finding_only_reports_complete_rights(count, phrase):
+@pytest.mark.parametrize("count", [1, 2])
+def test_dcsync_finding_only_reports_complete_rights(count):
     complete = [
         {"name": f"user-{i}", "sid": f"{DOMAIN_SID}-{i}", "rights": ["right"], "complete": True}
         for i in range(count)
@@ -418,7 +443,7 @@ def test_dcsync_finding_only_reports_complete_rights(count, phrase):
     partial = {"name": "partial", "sid": f"{DOMAIN_SID}-999", "rights": [], "complete": False}
     assert dcsync.dcsync_findings([partial]) == []
     finding = dcsync.dcsync_findings([*complete, partial])[0]
-    assert phrase in finding.commentary
+    assert finding.commentary == ""
     assert "Filtered Set is an additional right" not in finding.commentary
     assert "Some reported principals" not in finding.commentary
     rows = finding.evidence_table.rows
@@ -428,10 +453,10 @@ def test_dcsync_finding_only_reports_complete_rights(count, phrase):
     noun = "principal was" if count == 1 else "principals were"
     assert f"The following {noun} found to have the complete core DCSync right set" in evidence
     assert "`DS-Replication-Get-Changes`" not in evidence
-    assert rows[0] == ("user-0", f"{DOMAIN_SID}-0", "right", "Unknown")
+    assert rows[0] == (f"user-0 ({DOMAIN_SID}-0)",)
     assert "user-0" in evidence and f"{DOMAIN_SID}-0" in evidence
     if count == 2:
-        assert rows[1] == ("user-1", f"{DOMAIN_SID}-1", "right", "Unknown")
+        assert rows[1] == (f"user-1 ({DOMAIN_SID}-1)",)
         assert "user-1" in evidence
     assert f"The following {noun} found" in render_html([finding])
 
@@ -515,9 +540,10 @@ def test_dcsync_output_and_findings(monkeypatch, unknown_count, cisco_complete, 
         finding = next(finding for finding in findings if finding.id == "PRIV-005")
         rows = finding.evidence_table.rows
         assert len(rows) == total
-        assert sum(row[0] == "UNKNOWN" for row in rows) == unknown_count
-        assert all(row[3] == "Unknown" for row in rows if row[0] == "UNKNOWN")
-        assert any(row[0] == "Cisco_Connector" for row in rows) is cisco_complete
+        assert sum(row[0].startswith("UNKNOWN (") for row in rows) == unknown_count
+        for i in range(unknown_count):
+            assert f"`{DOMAIN_SID}-{1010 + i}`" in finding.technical_details
+        assert any(row[0].startswith("Cisco_Connector (") for row in rows) is cisco_complete
         assert all("mSoL_connector" not in row[0] and "partial" not in row[0] for row in rows)
     else:
         assert not findings

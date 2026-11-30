@@ -833,6 +833,66 @@ def test_delegation_parses_enabled_accounts_from_netexec_table(monkeypatch):
     ]
 
 
+def test_delegation_reports_ldap_method_and_returned_object_without_summary_screenshot(monkeypatch):
+    findings = [
+        Finding("DELEG-001", "Unconstrained", "", "", evidence_table=EvidenceTable(
+            "", ("Account",), [("alice",)],
+        )),
+        Finding("DELEG-002", "Transition", "", "", evidence_table=EvidenceTable(
+            "", ("Account",), [("alice",)],
+        )),
+        Finding("DELEG-003", "Privileged", "", "", evidence_table=EvidenceTable(
+            "", ("Account", "Delegation Type", "Group"), [("alice", "Unconstrained", "Unknown")],
+        )),
+        Finding("DELEG-004", "RBCD", "", "", evidence_table=EvidenceTable(
+            "", ("Principal", "Resource"), [("source", "alice")],
+        )),
+    ]
+    recorded = []
+    monkeypatch.setattr(privileged, "console", Console(file=io.StringIO(), width=160))
+    monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
+    monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(privileged, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user",
+    })
+    monkeypatch.setattr(privileged, "record_findings", recorded.extend)
+
+    def check(*_args):
+        append_captured_evidence([
+            CheckEvidence(
+                "delegation-find", [],
+                "Target: dc\nBind response: authenticated as 'u:EXAMPLE\\\\user'\n"
+                "Filter: (userAccountControl=*)\n"
+                "Object: 'CN=Alice,DC=example,DC=test'\n"
+                "  sAMAccountName: 'alice'\n  userAccountControl: '524800'\n",
+                "",
+            ),
+            CheckEvidence(
+                "delegation-principals-1", [], "Error: LDAP lookup failed", "",
+            ),
+        ])
+        return {
+            "unconstrained": ["alice"], "protocol_transition": ["alice"],
+            "resource_based": [("source", "alice")],
+        }, findings
+
+    monkeypatch.setattr(privileged, "delegation_check", check)
+    privileged.run_delegation_checks("password")
+    assert recorded == findings
+    for finding in recorded:
+        assert len(finding.screenshot_steps) == 1
+        assert finding.screenshot_steps[0].table is None
+        assert "Object: 'CN=Alice,DC=example,DC=test'" in finding.screenshot_steps[0].output
+        assert "`LDAPConnection`" in finding.technical_details
+        assert "- Returned object (sample): `CN=Alice,DC=example,DC=test`" in (
+            finding.technical_details
+        )
+        assert "- Principal lookup error: `LDAP lookup failed`" in finding.technical_details
+        assert "Bind response" not in finding.technical_details
+        assert len(screenshot_card_image_pages(finding)) == 1
+    assert "Privileged membership lookup was incomplete" in findings[2].technical_details
+
+
 @pytest.mark.parametrize("output", [
     "",
     "LDAP 10.0.0.1 389 DC01 [-] [REMOVED] Use --find-delegation instead.",
@@ -1687,7 +1747,22 @@ def test_local_admin_dc_finding_preserves_affected_hosts(monkeypatch):
 
 def test_privileged_summary_omits_member_list(monkeypatch):
     output = io.StringIO()
-    findings = [Finding("PRIV-001", "Privileged accounts", "", "")]
+    findings = [
+        Finding(
+            "PRIV-001", "Privileged accounts", "", "",
+            evidence_table=EvidenceTable("", (
+                "Group", "Users", "Percentage", "Groups", "Computers", "Other", "Reason",
+            ), [
+                ("Domain Admins", "1", "10.0%", "6", "0", "0", "10% or more enabled users"),
+                ("Enterprise Admins", "1", "10.0%", "0", "0", "0",
+                 "Membership requires validation"),
+            ]),
+        ),
+        Finding(
+            "PRIV-002", "Protected accounts", "", "",
+            evidence_table=EvidenceTable("", ("Indicator",), [("adminCount=1",)]),
+        ),
+    ]
     recorded_findings = []
     monkeypatch.setattr(privileged, "console", Console(file=output, width=160))
     monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
@@ -1696,17 +1771,33 @@ def test_privileged_summary_omits_member_list(monkeypatch):
     monkeypatch.setattr(privileged, "require_session", lambda: {
         "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
     })
-    monkeypatch.setattr(privileged, "privileged_excessive_check", lambda *_args: ({
-        "groups": {
-            "Domain Admins": {"member_count": 1, "percentage": 10.0, "members": ["alice"],
-                              "group_count": 0, "computer_count": 0, "other_count": 0,
-                              "review": True},
-            "Enterprise Admins": {"member_count": 1, "percentage": 1.0, "members": ["bob"],
-                                  "group_count": 0, "computer_count": 0, "other_count": 0,
-                                  "review": True},
-        },
-        "admin_count": {"member_count": 1, "percentage": 25.0, "members": ["stale"]},
-    }, findings))
+
+    def check(*_args):
+        append_captured_evidence([
+            CheckEvidence(
+                "privileged-enabled-users", [],
+                "Search response: success; 10 entries returned\n"
+                "Object: 'CN=alice,DC=example,DC=test'\n  adminCount: '1'", "",
+            ),
+            CheckEvidence("privileged-groups", [], "Group: Domain Admins; members: 7", ""),
+            CheckEvidence("privileged-group-review", [], "Derived group review", ""),
+        ])
+        return {
+            "enabled_users": 10,
+            "groups": {
+                "Domain Admins": {
+                    "member_count": 1, "percentage": 10.0,
+                    "members": ["alice", "group1", "group2", "group3", "group4", "group5", "group6"],
+                    "group_count": 6, "computer_count": 0, "other_count": 0, "review": True,
+                },
+                "Enterprise Admins": {"member_count": 1, "percentage": 10.0, "members": ["bob"],
+                                      "group_count": 0, "computer_count": 0, "other_count": 0,
+                                      "review": True},
+            },
+            "admin_count": {"member_count": 1, "percentage": 25.0, "members": ["stale"]},
+        }, findings
+
+    monkeypatch.setattr(privileged, "privileged_excessive_check", check)
     monkeypatch.setattr(privileged, "builtin_accounts_check", lambda *_args: ({
         "administrator": {"enabled": False, "account_name": "administrator"},
         "guest": {"enabled": False, "account_name": "guest"},
@@ -1721,6 +1812,20 @@ def test_privileged_summary_omits_member_list(monkeypatch):
     assert "Accounts Requiring Review" not in text
     assert all(member not in text for member in ("alice", "bob", "stale"))
     assert findings in recorded_findings
+    steps = findings[0].screenshot_steps
+    assert len(steps) == 2 and len(screenshot_card_image_pages(findings[0])) == 2
+    assert all(step.table is None for step in steps)
+    assert "Enabled domain users: 10" in steps[0].output
+    assert "Enabled group users: 1 (10.0%)" in steps[0].output
+    assert "Group members (all returned object types):" in steps[0].output
+    assert "alice" in steps[0].output and "(+2 more members)" in steps[0].output
+    assert "group6" not in steps[0].output
+    assert "Membership requires validation" in steps[1].output
+    assert "`LDAPConnection`" in findings[0].technical_details
+    assert "do not establish that access is excessive" in findings[0].technical_details
+    assert len(findings[1].screenshot_steps) == 1
+    assert findings[1].screenshot_steps[0].table is None
+    assert "adminCount:" in findings[1].screenshot_steps[0].output
 
 
 @pytest.mark.parametrize(("admin_enabled", "guest_enabled"), [

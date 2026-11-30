@@ -9,11 +9,7 @@ from ad_kit.checks.ldap import domain_sid, sid_entries
 from ad_kit.core.checks import run_check
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding
-from ad_kit.core.findings import (
-    format_counted_commentary,
-    load_finding,
-    load_finding_definition,
-)
+from ad_kit.core.findings import load_finding, load_finding_definition
 from ad_kit.core.util import count_form
 from ad_kit.reporting.results import record_incomplete
 
@@ -318,14 +314,10 @@ def dcsync_findings(trustees: list[DCSyncTrustee]) -> list[Finding]:
     complete_trustees = [trustee for trustee in trustees if trustee["complete"]]
     if complete_trustees:
         finding = load_finding("privileged_excessive", "PRIV-005")
-        format_counted_commentary(finding, len(complete_trustees), "principal", "principals")
         trustee_form = count_form(len(complete_trustees), "principal was", "principals were")
         has_generic_all = any("GenericAll" in trustee["rights"] for trustee in complete_trustees)
         if has_generic_all:
             definition = load_finding_definition("privileged_excessive", "PRIV-005")
-            finding.commentary = (
-                finding.commentary.strip() + "\n\n" + definition["generic_all_commentary"].strip()
-            )
             finding.remediation = (
                 finding.remediation.strip() + "\n\n" + definition["generic_all_remediation"].strip()
             )
@@ -338,20 +330,23 @@ def dcsync_findings(trustees: list[DCSyncTrustee]) -> list[Finding]:
                 f"The following {trustee_form} found to have the complete core DCSync right set:"
             )
 
-        rows = []
-        for trustee in complete_trustees:
-            rights = ", ".join(trustee["rights"])
-            rows.append((
-                trustee["name"],
-                trustee["sid"],
-                rights,
-                trustee.get("account_status", "unknown").capitalize(),
-            ))
         finding.evidence_table = EvidenceTable(
             finding.evidence_introduction,
-            ("Trustee", "SID", "Rights", "Status"),
-            rows,
+            ("Principal",),
+            [(
+                f"{trustee['name']} ({trustee['sid']})"
+                + (" (GenericAll)" if "GenericAll" in trustee["rights"] else ""),
+            ) for trustee in complete_trustees],
         )
+        unknown_sids = [
+            trustee["sid"] for trustee in complete_trustees
+            if trustee.get("account_status", "unknown") == "unknown"
+        ]
+        if unknown_sids:
+            finding.technical_details = (
+                "- Account status could not be verified for: "
+                + ", ".join(f"`{sid}`" for sid in unknown_sids) + "."
+            )
         finding.evidence_introduction = ""
         finding.evidence_in_commentary = True
         finding.show_evidence_heading = False

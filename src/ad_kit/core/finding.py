@@ -40,11 +40,11 @@ class ScreenshotStep:
     """Render this step's card with a wider max-width, for evidence whose
     lines wrap heavily in the default card width."""
     wrap: bool = True
-    """Whether this step's output and table cells wrap at the card width.
-    Set to False for evidence that should stay on one line."""
+    """Whether this step's output wraps at the card width.
+    Screenshot table cells do not wrap."""
     width: int | None = None
-    """Force the card to an exact pixel width instead of sizing to content,
-    for evidence whose natural content width is too narrow for its height."""
+    """Set the card width in pixels for narrow evidence. Image cards with
+    tables may expand beyond this width to keep table cells unwrapped."""
     table: EvidenceTable | None = None
     highlighted_rows: tuple[int, ...] = ()
 

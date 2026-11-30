@@ -121,19 +121,30 @@ def test_screenshot_table_escapes_and_highlights_rows_in_image_pages():
     assert '<mark class="screenshot-proof">&lt;value&gt;&amp;</mark>' in page
 
 
-def test_unwrapped_screenshot_table_expands_only_in_image_capture():
+@pytest.mark.parametrize("wrap", [True, False])
+def test_screenshot_table_expands_only_in_image_capture(wrap):
     finding = Finding("T-001", "T", "", "", screenshot_steps=[
         ScreenshotStep(
-            "DNS", wrap=False,
+            "Policy", wrap=wrap,
             table=EvidenceTable("", ("Field", "Value"), [("Response", "long response")]),
         ),
     ])
     preview = html._screenshot_preview(finding)
     page = html.screenshot_card_image_pages(finding)[0]
-    assert 'class="screenshot-table screenshot-table--nowrap"' in preview
+    assert 'class="screenshot-table"' in preview
     assert 'style="max-width:100%"' in preview
     assert 'style="max-width:none"' in page
     assert "white-space: nowrap; overflow-wrap: normal;" in page
+
+
+def test_fixed_width_screenshot_table_can_expand_in_image_capture():
+    finding = Finding("T-001", "T", "", "", screenshot_steps=[
+        ScreenshotStep("Policy", width=900, table=EvidenceTable("", ("Field",), [("Value",)])),
+    ])
+    preview = html._screenshot_preview(finding)
+    page = html.screenshot_card_image_pages(finding)[0]
+    assert 'style="width:900px;max-width:none"' in preview
+    assert 'style="width:900px;max-width:none;min-width:min-content"' in page
 
 
 def test_screenshot_highlight_marks_only_named_part_of_line():
