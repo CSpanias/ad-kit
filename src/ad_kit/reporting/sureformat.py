@@ -9,7 +9,7 @@ import dns.resolver
 
 from ad_kit.core.console import console, print_warning
 from ad_kit.core.finding import Finding
-from ad_kit.core.util import parallel_items
+from ad_kit.core.util import count_form, parallel_items
 from ad_kit.reporting.json import integration_finding
 
 FINDING_MAP = {
@@ -69,6 +69,10 @@ HOST_FINDING_SERVICES = {
 
 class DCExportError(ValueError):
     """A DC finding cannot be reliably assigned to an IP address."""
+
+
+class MultipleDNSAddressesError(ValueError):
+    """A hostname resolves to more than one IP address."""
 
 
 def dc_inventory(session: dict[str, object]) -> list[tuple[str, str]]:
@@ -167,8 +171,10 @@ def _resolve_host(hostname: str, domain: str, dns_server: str | None) -> str:
         except dns.resolver.NoAnswer:
             continue
         addresses.update(str(ipaddress.ip_address(record.address)) for record in answer)
-    if len(addresses) != 1:
-        raise ValueError(f"DNS returned {len(addresses)} IP addresses")
+    if len(addresses) > 1:
+        raise MultipleDNSAddressesError(f"DNS returned {len(addresses)} IP addresses")
+    if not addresses:
+        raise ValueError("DNS returned 0 IP addresses")
     return next(iter(addresses))
 
 
@@ -227,35 +233,54 @@ def write_findings(
             for key in matched:
                 hosts[key][2].append(integration_finding(finding))
 
-        def resolve(key: str) -> tuple[str, str]:
+        def resolve(key: str) -> tuple[str, str, bool]:
             try:
-                return _resolve_host(key, hostname, dns_server), ""
+                return _resolve_host(key, hostname, dns_server), "", False
+            except MultipleDNSAddressesError as exc:
+                return "", str(exc), True
             except (dns.exception.DNSException, ValueError, OSError) as exc:
-                return "", str(exc)
+                return "", str(exc), False
 
         if to_resolve:
             resolved = parallel_items(to_resolve, "Resolving report hosts", resolve)
-            for key, (ip, reason) in zip(to_resolve, resolved):
+            multiple_address_hosts = 0
+            for key, (ip, reason, multiple_addresses) in zip(to_resolve, resolved):
                 host, _, host_items = hosts[key]
-                if not ip:
+                if multiple_addresses:
+                    multiple_address_hosts += 1
+                elif not ip:
                     print_warning(f"Cannot determine IP for host '{host}': {reason}.")
                 hosts[key] = (host, ip, host_items)
+            if multiple_address_hosts:
+                noun = count_form(multiple_address_hosts, "host", "hosts")
+                print_warning(
+                    f"Cannot determine IP for {multiple_address_hosts} {noun}: "
+                    "DNS returned multiple IP addresses; exporting by hostname."
+                )
 
         by_ip: dict[str, list[str]] = {}
         for key, (_, ip, _) in hosts.items():
             if ip:
                 by_ip.setdefault(ip, []).append(key)
-        for ip, keys in by_ip.items():
+        shared_ip_count = 0
+        for keys in by_ip.values():
             if len(keys) > 1:
                 known = {dc.casefold().rstrip(".") for dc, _ in controllers}
                 authoritative = [key for key in keys if key in known or not hosts[key][0]]
+                exported_by_name = False
                 for key in keys:
                     host, _, host_items = hosts[key]
                     if host and (len(authoritative) != 1 or key != authoritative[0]):
-                        print_warning(
-                            f"IP {ip} matches multiple hosts; exporting '{host}' by name."
-                        )
                         hosts[key] = (host, "", host_items)
+                        exported_by_name = True
+                if exported_by_name:
+                    shared_ip_count += 1
+        if shared_ip_count:
+            noun = count_form(shared_ip_count, "IP address matches", "IP addresses match")
+            print_warning(
+                f"{shared_ip_count} {noun} multiple hosts; "
+                "exporting affected hosts by hostname."
+            )
         for host, ip, host_items in sorted(
             hosts.values(), key=lambda item: (item[0].casefold(), item[1])
         ):

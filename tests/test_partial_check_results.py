@@ -7,9 +7,10 @@ from rich.console import Console
 from ad_kit.checks import kerberoast, ldap, nopac
 from ad_kit.commands import check
 from ad_kit.commands.checks import policy, privileged, unauthenticated
+from ad_kit.core import console as console_helpers
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
-from ad_kit.reporting import results
+from ad_kit.reporting import results, sureformat
 
 
 @contextmanager
@@ -21,16 +22,44 @@ def failure(name):
     return CheckExecutionError(name, [], returncode=2, stderr="command failed")
 
 
-def test_final_incomplete_warning_is_separated_from_evidence(monkeypatch, tmp_path):
+@pytest.mark.parametrize("export_images", [False, True])
+def test_final_incomplete_warning_is_separated_from_evidence(monkeypatch, tmp_path, export_images):
     results.reset()
     output = io.StringIO()
     monkeypatch.setattr(results, "console", Console(file=output, width=160))
     monkeypatch.setattr(results, "print_warning", lambda message: print(message, file=output))
+    monkeypatch.setattr(results.screenshots, "export_screenshot_images", lambda *_args: 0)
     results.record_incomplete("Coercion", "DC", "probe failed", notify=False)
     print("SPOOLER service enabled", file=output)
-    results.write_reports(tmp_path)
+    results.write_reports(tmp_path, export_images=export_images)
     assert "SPOOLER service enabled\n\nAssessment incomplete: 1 coverage gap." in output.getvalue()
     results.reset()
+
+
+def test_image_success_and_incomplete_warning_are_adjacent_before_mapping_warning(
+    monkeypatch, tmp_path,
+):
+    results.reset()
+    output = io.StringIO()
+    console = Console(file=output, color_system=None, width=200)
+    monkeypatch.setattr(results, "console", console)
+    monkeypatch.setattr(console_helpers, "console", console)
+    monkeypatch.setattr(sureformat, "console", console)
+    monkeypatch.setattr(results.screenshots, "export_screenshot_images", lambda *_args: 25)
+    results.record_findings([Finding("DELEG-003", "Delegation", "Details.", "")])
+    results.record_incomplete("Coercion", "DC", "probe failed", notify=False)
+    console.print("Running coercion")
+
+    try:
+        results.write_reports(tmp_path, domain="example.test", export_images=True)
+        assert output.getvalue() == (
+            "Running coercion\n\n"
+            f"[+] Wrote 25 screenshot-evidence images to {tmp_path / 'images'}\n"
+            "[!] Assessment incomplete: 1 coverage gap. See the HTML report for details.\n"
+            "\n[!] No SureFormat mapping found for finding: DELEG-003\n"
+        )
+    finally:
+        results.reset()
 
 
 def test_html_folds_base_finding_into_privileged_variant(tmp_path):

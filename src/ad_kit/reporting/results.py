@@ -3,7 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 
-from ad_kit.core.console import console, print_warning
+from ad_kit.core.console import console, print_success, print_warning
 from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.util import count_form
 from ad_kit.reporting import html, json, screenshots, sureformat
@@ -120,16 +120,18 @@ def write_reports(
     basename = f"ad-kit_findings_{run_name}"
     folded = _fold_base_findings(_findings)
     html.write_report(folded, directory / f"{basename}.html", _incomplete)
+    written = 0
     if export_images:
         written = screenshots.export_screenshot_images(folded, directory)
         if written:
             console.print()
-            console.print(
+            print_success(
                 f"Wrote {written} screenshot-evidence {count_form(written, 'image', 'images')} "
                 f"to {directory / 'images'}"
             )
     if _incomplete:
-        console.print()
+        if not written:
+            console.print()
         print_warning(
             f"Assessment incomplete: {len(_incomplete)} coverage "
             f"{count_form(len(_incomplete), 'gap', 'gaps')}. "

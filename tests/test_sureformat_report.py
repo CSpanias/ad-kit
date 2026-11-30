@@ -269,10 +269,26 @@ def test_host_resolution_uses_dc_dns_and_rejects_multiple_addresses(
 
     monkeypatch.setattr(sureformat.dns.resolver, "Resolver", FakeResolver)
     if expected is None:
-        with pytest.raises(ValueError, match="DNS returned 2 IP addresses"):
+        with pytest.raises(
+            sureformat.MultipleDNSAddressesError, match="DNS returned 2 IP addresses"
+        ):
             sureformat._resolve_host("host", "example.com", "192.0.2.1")
     else:
         assert sureformat._resolve_host("host", "example.com", "192.0.2.1") == expected
+
+
+def test_host_resolution_does_not_classify_no_addresses_as_multiple(monkeypatch):
+    class FakeResolver:
+        def __init__(self, *, configure):
+            pass
+
+        def resolve(self, *_args, **_kwargs):
+            raise dns.resolver.NoAnswer
+
+    monkeypatch.setattr(sureformat.dns.resolver, "Resolver", FakeResolver)
+    with pytest.raises(ValueError, match="DNS returned 0 IP addresses") as exc:
+        sureformat._resolve_host("host", "example.com", "192.0.2.1")
+    assert not isinstance(exc.value, sureformat.MultipleDNSAddressesError)
 
 
 def test_host_export_does_not_assign_shared_ip_to_different_hosts(monkeypatch, tmp_path):
@@ -291,7 +307,77 @@ def test_host_export_does_not_assign_shared_ip_to_different_hosts(monkeypatch, t
     dc, host = ET.parse(path).getroot().findall("item")[1:]
     assert dc.attrib == {"hostname": "dc.example.com", "ipaddress": "192.0.2.1"}
     assert host.attrib == {"hostname": "host.example.com", "ipaddress": ""}
-    assert any("matches multiple hosts" in warning for warning in warnings)
+    assert warnings == [
+        "1 IP address matches multiple hosts; exporting affected hosts by hostname."
+    ]
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_multiple_dns_addresses_are_summarised_without_hiding_other_errors(
+    monkeypatch, tmp_path, count,
+):
+    warnings = []
+    monkeypatch.setattr(sureformat, "print_warning", warnings.append)
+
+    def resolve(host, *_args):
+        if host.startswith("multi"):
+            raise sureformat.MultipleDNSAddressesError("DNS returned 2 IP addresses")
+        raise ValueError("DNS lookup failed")
+
+    monkeypatch.setattr(sureformat, "_resolve_host", resolve)
+    assets = [f"multi{i}.example.com" for i in range(count)]
+    path = tmp_path / "report.xml"
+    sureformat.write_findings(
+        path, "example.com", [],
+        host_findings=[
+            Finding("SMB-001", "SMB", "", "", affected_assets=assets + ["error.example.com"]),
+            Finding("LDAP-001", "LDAP", "", "", affected_assets=[assets[0]]),
+        ],
+    )
+
+    noun = "host" if count == 1 else "hosts"
+    assert warnings == [
+        "Cannot determine IP for host 'error.example.com': DNS lookup failed.",
+        f"Cannot determine IP for {count} {noun}: "
+        "DNS returned multiple IP addresses; exporting by hostname.",
+    ]
+    items = ET.parse(path).getroot().findall("item")[1:]
+    assert {item.attrib["hostname"] for item in items} == {*assets, "error.example.com"}
+    assert all(item.attrib["ipaddress"] == "" for item in items)
+
+
+def test_shared_ips_are_counted_once_and_export_preserves_authoritative_dc(monkeypatch, tmp_path):
+    warnings = []
+    monkeypatch.setattr(sureformat, "print_warning", warnings.append)
+    ips = {
+        "a.example.com": "192.0.2.1",
+        "b.example.com": "192.0.2.1",
+        "c.example.com": "192.0.2.2",
+        "d.example.com": "192.0.2.2",
+    }
+    monkeypatch.setattr(sureformat, "_resolve_host", lambda host, *_args: ips[host])
+    path = tmp_path / "report.xml"
+    sureformat.write_findings(
+        path, "example.com", [],
+        controllers=[("dc.example.com", "192.0.2.1")],
+        host_findings=[
+            Finding("SMB-001", "SMB", "", "", affected_assets=[
+                "dc.example.com", *ips, "a.example.com",
+            ]),
+        ],
+    )
+
+    assert warnings == [
+        "2 IP addresses match multiple hosts; exporting affected hosts by hostname."
+    ]
+    items = ET.parse(path).getroot().findall("item")[1:]
+    assert {item.attrib["hostname"]: item.attrib["ipaddress"] for item in items} == {
+        "dc.example.com": "192.0.2.1",
+        "a.example.com": "",
+        "b.example.com": "",
+        "c.example.com": "",
+        "d.example.com": "",
+    }
 
 
 def test_host_finding_without_affected_hosts_warns_and_remains_in_domain(monkeypatch, tmp_path):
