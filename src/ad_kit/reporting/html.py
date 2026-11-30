@@ -271,7 +271,9 @@ def _technical_details_html(text: str) -> str:
     for paragraph in text.strip().split("\n\n"):
         lines = paragraph.splitlines()
         if lines and all(line.startswith("- ") for line in lines):
-            blocks.append("<ul>" + "".join(f"<li>{inline(line[2:])}</li>" for line in lines) + "</ul>")
+            blocks.append(
+                "<ul>" + "".join(f"<li>{inline(line[2:])}</li>" for line in lines) + "</ul>"
+            )
         elif paragraph:
             blocks.append(f'<div class="text">{inline(paragraph)}</div>')
     return '<div class="technical-details">' + "".join(blocks) + "</div>"
@@ -315,6 +317,11 @@ def _render_finding(finding: Finding) -> str:
                         finding.evidence or finding.evidence_table
                         or finding.additional_evidence_tables
                     ) else ""
+                )
+                + (
+                    "<h3>Technical details</h3>"
+                    + _technical_details_html(format_paragraphs(finding.technical_details))
+                    if finding.technical_details else ""
                 )
             )
         elif label == "Evidence":

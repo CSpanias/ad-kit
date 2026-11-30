@@ -26,6 +26,7 @@ from ad_kit.checks.pre2k import (
     validate_pre2k_ldap,
 )
 from ad_kit.core.checks import (
+    CheckEvidence,
     capture_check_evidence,
     cleanup_test_artifact,
     duration_to_minutes,
@@ -39,7 +40,6 @@ from ad_kit.core.console import (
     print_info,
     print_section,
 )
-from ad_kit.core.evidence_view import cap_listing
 from ad_kit.core.exceptions import ADKitError, CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.findings import (
@@ -168,13 +168,37 @@ def run_local_admin_checks(
             else local_admin_results["domain_controllers"]
         )
         names = {f"local-admin-{host}" for host in affected}
-        finding.screenshot_steps.extend(
-            ScreenshotStep(
-                "Local administrator access", format_check_evidence(record),
-                (r"^Result: ADMIN\$ share connection succeeded",),
+        for record in evidence:
+            if record.name not in names:
+                continue
+            lines = record.stdout.splitlines()
+            target = next((line[8:] for line in lines if line.startswith("Target: ")), "")
+            result = next((line[8:] for line in lines if line.startswith("Result: ")), "")
+            if (
+                not target
+                or not result.startswith("ADMIN$ share connection succeeded")
+                or record.stderr
+            ):
+                finding.screenshot_steps.append(ScreenshotStep(
+                    "Local administrator access", format_check_evidence(record),
+                    (r"^Result: ADMIN\$ share connection succeeded",),
+                ))
+                continue
+            finding.screenshot_steps.append(ScreenshotStep(
+                "Local administrator access",
+                "Source: Authenticated SMB probe",
+                new_card=True,
+                table=EvidenceTable("", ("Field", "Observed value"), [
+                    ("Host", target),
+                    ("ADMIN$ connection", result),
+                ]),
+                highlighted_rows=(1,),
+            ))
+        if finding.screenshot_steps:
+            finding.technical_details = (
+                "An authenticated SMB session attempted to connect to the `ADMIN$` share. "
+                "No files were created."
             )
-            for record in evidence if record.name in names
-        )
     record_findings(findings)
 
 def run_password_policy_checks(
@@ -636,7 +660,7 @@ def run_password_policy_checks(
             return value
         return ascii(decoded)[1:-1] if isinstance(decoded, str) else value
 
-    queries: list[tuple[str | None, str, str, list[str]]] = []
+    queries: list[tuple[str | None, str, list[str], list[str]]] = []
     for record in policy_evidence:
         if record.name not in subjects:
             continue
@@ -715,17 +739,19 @@ def run_password_policy_checks(
             lines.append("- msDS-ResultantPSO: not returned.")
         if lines or fields:
             intro = f"**{subjects[record.name]}**"
+            query_metadata = []
             if not fields.get("Search response", "").startswith("success;"):
-                intro += " (query attempted)"
+                query_metadata.append("query attempted")
             target = fields.get("Target")
-            account = ""
             identity = fields.get("Bind response", "")
             if identity.startswith("authenticated as "):
                 captured_identity = identity.removeprefix("authenticated as ")
                 try:
                     decoded_identity = ast.literal_eval(captured_identity)
                 except (SyntaxError, ValueError):
-                    account = f" — authenticated as {inline_code(captured_identity)} (unparsed)"
+                    query_metadata.append(
+                        f"authenticated as {inline_code(captured_identity)} (unparsed)"
+                    )
                 else:
                     if isinstance(decoded_identity, str):
                         if decoded_identity.startswith("u:"):
@@ -733,21 +759,24 @@ def run_password_policy_checks(
                                 decoded_identity[2:].rsplit("\\", 1)[-1].split("@", 1)[0]
                             )
                         captured_identity = ascii(decoded_identity)[1:-1]
-                    account = f" — authenticated as {inline_code(captured_identity)}"
-            queries.append((target, intro, account, lines))
+                    query_metadata.append(f"authenticated as {inline_code(captured_identity)}")
+            queries.append((target, intro, query_metadata, lines))
     if queries:
         targets = {target for target, _, _, _ in queries}
         shared_target = next(iter(targets)) if len(targets) == 1 else None
         technical_details = []
         if shared_target:
             technical_details.append(
-                f"The following LDAP queries targeted domain controller {inline_code(shared_target)}."
+                "The following LDAP queries targeted domain controller "
+                f"{inline_code(shared_target)}."
             )
-        for target, intro, account, lines in queries:
+        for target, intro, query_metadata, lines in queries:
             if target and not shared_target:
-                intro += f" — domain controller {inline_code(target)}"
+                query_metadata.insert(0, f"domain controller {inline_code(target)}")
+            if query_metadata:
+                intro += " (" + "; ".join(query_metadata) + ")"
             technical_details.append(
-                intro + account + ":" + ("\n\n" + "\n".join(lines) if lines else "")
+                intro + ":" + ("\n\n" + "\n".join(lines) if lines else "")
             )
         commentary.append("### Technical details\n\n" + "\n\n".join(technical_details))
 
@@ -906,7 +935,9 @@ def _password_account_groups(
             omitted = len(rows) - limit
             if omitted > 0:
                 display_limit = limit
-                omission_note = f"+{omitted} more {count_form(omitted, 'account', 'accounts')} not shown."
+                omission_note = (
+                    f"+{omitted} more {count_form(omitted, 'account', 'accounts')} not shown."
+                )
         finding.evidence_table = EvidenceTable(
             finding.evidence_table.introduction,
             columns,
@@ -917,6 +948,68 @@ def _password_account_groups(
         finding.evidence.clear()
         finding.evidence_in_commentary = True
     return groups
+
+
+def _password_account_screenshot(
+    finding: Finding, record_name: str, title: str, status: str,
+    evidence: list[CheckEvidence], dc_ip: str, password: str,
+) -> None:
+    record = next((item for item in evidence if item.name == record_name), None)
+    if record is None or finding.evidence_table is None:
+        return
+    table = finding.evidence_table
+    limit = min(table.display_limit or 5, 5)
+    rows = table.rows[:limit]
+    omitted = len(table.rows) - len(rows)
+
+    def safe(value: str) -> str:
+        return value.replace(password, "[REDACTED]") if password else value
+
+    def code(value: str) -> str:
+        value = safe(value)
+        fence = "`" * (max((len(m) for m in re.findall(r"`+", value)), default=0) + 1)
+        padding = " " if value.startswith("`") or value.endswith("`") else ""
+        return f"{fence}{padding}{value}{padding}{fence}"
+
+    detail_lines = []
+    identity = ""
+    for line in record.stdout.splitlines():
+        if line.startswith(("Filter: ", "Search response: ", "Error: ")):
+            label, _, value = line.partition(": ")
+            detail_lines.append(f"- {label}: {code(value)}")
+        elif line.startswith("Bind response: authenticated as "):
+            captured = line.removeprefix("Bind response: authenticated as ")
+            try:
+                decoded = ast.literal_eval(captured)
+            except (SyntaxError, ValueError):
+                identity = captured
+            else:
+                if isinstance(decoded, str):
+                    if decoded.startswith("u:"):
+                        decoded = decoded[2:].rsplit("\\", 1)[-1].split("@", 1)[0]
+                    identity = ascii(decoded)[1:-1]
+                else:
+                    identity = captured
+    if detail_lines:
+        heading = "**LDAP query**"
+        if identity:
+            heading += f" (authenticated as {code(identity)})"
+        finding.technical_details = (
+            f"The following LDAP query targeted domain controller {code(dc_ip)}.\n\n"
+            + heading + ":\n\n" + "\n".join(detail_lines)
+        )
+    output = f"Target: {safe(dc_ip)}\nSource: Authenticated LDAP query\nStatus: {status}"
+    if omitted:
+        output += f"\n+{omitted} more accounts not shown."
+    if record.stderr:
+        output += "\n\n" + safe(record.stderr)
+    finding.screenshot_steps.append(ScreenshotStep(
+        title, output, new_card=True,
+        table=EvidenceTable(
+            "", table.columns, [tuple(safe(value) for value in row) for row in rows]
+        ),
+        highlighted_rows=tuple(range(len(rows))),
+    ))
 
 
 def run_password_not_required_checks(
@@ -954,12 +1047,9 @@ def run_password_not_required_checks(
     ))
 
     for finding in findings:
-        finding.screenshot_steps.extend(
-            ScreenshotStep(
-                "Accounts with PASSWD_NOTREQD", format_check_evidence(record),
-                (r"^Filter:", r"^Search response:"),
-            )
-            for record in evidence if record.name == "password-not-required"
+        _password_account_screenshot(
+            finding, "password-not-required", "Accounts with PASSWD_NOTREQD",
+            "PASSWD_NOTREQD set", evidence, session_data["dc_ip"], std_pass,
         )
     record_findings(findings)
 
@@ -997,13 +1087,9 @@ def run_password_never_expires_checks(
     ))
 
     for finding in findings:
-        finding.screenshot_steps.extend(
-            ScreenshotStep(
-                "Accounts with non-expiring passwords", cap_listing(format_check_evidence(record)),
-                (r"^Filter:", r"^Search response:"),
-                wrap=False,
-            )
-            for record in evidence if record.name == "password-never-expires"
+        _password_account_screenshot(
+            finding, "password-never-expires", "Accounts with non-expiring passwords",
+            "Password never expires", evidence, session_data["dc_ip"], std_pass,
         )
     record_findings(findings)
 
@@ -1235,15 +1321,64 @@ def run_maq_checks(
             else:
                 if not screenshot_steps:
                     output = f"Target DC: {session_data['dc_ip']}\n{output}"
-                screenshot_steps.append(ScreenshotStep(
-                    title, output,
-                    (r"^(?:LDAP )?Result:",),
-                    wide=True,
-                    width=900,
-                ))
+                if record.name == "maq" and not record.stderr:
+                    target = session_data["dc_ip"]
+                    if std_pass:
+                        target = target.replace(std_pass, "[REDACTED]")
+                    screenshot_steps.append(ScreenshotStep(
+                        title, f"Target DC: {target}\n"
+                        "Source: Authenticated LDAP query",
+                        table=EvidenceTable("", ("Setting", "Observed value"), [
+                            ("Machine account quota", str(maq_value)),
+                        ]),
+                        highlighted_rows=(0,) if maq > 0 else (),
+                    ))
+                elif record.name in {
+                    "maq-create-machine", "maq-auth-machine",
+                    "maq-delete-machine", "maq-delete-machine-da",
+                } and not record.command and not record.stderr:
+                    entries = [line.partition(": ") for line in record.stdout.splitlines()]
+                    allowed = {
+                        "Target", "Method", "Account", "Distinguished name", "Password",
+                        "LDAP result", "Result", "Diagnostic", "Error",
+                    }
+                    if (
+                        any(key == "Method" for key, _, _ in entries)
+                        and all(separator and key in allowed for key, separator, _ in entries)
+                    ):
+                        rows: list[tuple[str, ...]] = [
+                            (key, value) for key, _, value in entries
+                            if key not in {"Target", "Method", "Distinguished name", "Password"}
+                        ]
+                        methods = [value for key, _, value in entries if key == "Method"]
+                        screenshot_steps.append(ScreenshotStep(
+                            title, "Source: " + "; ".join(methods),
+                            table=EvidenceTable("", ("Field", "Observed value"), rows),
+                            highlighted_rows=tuple(
+                                index for index, (key, value) in enumerate(rows)
+                                if key in {"LDAP result", "Result"}
+                                and value.casefold() in {"success", "authenticated"}
+                            ),
+                        ))
+                    else:
+                        screenshot_steps.append(ScreenshotStep(
+                            title, output, (r"^(?:LDAP )?Result:",), wide=True, width=900,
+                        ))
+                else:
+                    screenshot_steps.append(ScreenshotStep(
+                        title, output,
+                        (r"^(?:LDAP )?Result:",),
+                        wide=True,
+                        width=900,
+                    ))
             previous_title = title
         for finding in generated_findings:
             finding.screenshot_steps.extend(screenshot_steps)
+            finding.technical_details = (
+                "The domain's `ms-DS-MachineAccountQuota` attribute was queried over LDAP. "
+                "Machine-account creation was tested; cleanup was attempted if an account "
+                "was created."
+            )
 
     record_findings(generated_findings)
     if maq_results["cleanup_method"] == "Manual Intervention Required":
@@ -1396,10 +1531,68 @@ def run_dns_checks(
                 proof: tuple[str, ...] = (r"successfully added", r"^Result: confirmed")
                 if title.startswith("3."):
                     proof = (r"successfully removed",)
-                screenshot_steps.append(ScreenshotStep(title, output, proof, wide=True))
+                if (
+                    record.name in {
+                        "dns-record-create", "dns-record-remove", "dns-record-remove-da",
+                    }
+                    and record.command and record.stdout.strip() and not record.stderr
+                ):
+                    response = record.stdout.strip()
+                    name = dns_results["record_name"]
+                    address = dns_results["record_ip"]
+                    if std_pass:
+                        response = response.replace(std_pass, "[REDACTED]")
+                        name = name.replace(std_pass, "[REDACTED]")
+                        address = address.replace(std_pass, "[REDACTED]")
+                    screenshot_steps.append(ScreenshotStep(
+                        title, "Source: DNS record operation",
+                        table=EvidenceTable("", ("Field", "Observed value"), [
+                            ("DNS record", name), ("A address", address), ("Response", response),
+                        ]),
+                        highlighted_rows=(2,) if any(
+                            phrase in response.casefold()
+                            for phrase in ("successfully added", "successfully removed")
+                        ) else (),
+                    ))
+                elif record.name == "dns-record-confirm" and not record.stderr:
+                    fields = dict(
+                        line.split(": ", 1) for line in record.stdout.splitlines()
+                        if ": " in line
+                    )
+                    expected = {"Target DC", "Method", "Record", "A values", "Result"}
+                    if set(fields) == expected and len(record.stdout.splitlines()) == len(expected):
+                        confirmed = fields["Result"] == "confirmed"
+                        if std_pass:
+                            fields = {
+                                key: value.replace(std_pass, "[REDACTED]")
+                                for key, value in fields.items()
+                            }
+                        screenshot_steps.append(ScreenshotStep(
+                            title,
+                            f"Target DC: {fields['Target DC']}\nSource: {fields['Method']}",
+                            table=EvidenceTable("", ("Field", "Observed value"), [
+                                ("DNS record", fields["Record"]),
+                                ("A values", fields["A values"]),
+                                ("Result", fields["Result"]),
+                            ]),
+                            highlighted_rows=(2,) if confirmed else (),
+                        ))
+                    else:
+                        screenshot_steps.append(ScreenshotStep(title, output, proof, wide=True))
+                else:
+                    screenshot_steps.append(ScreenshotStep(title, output, proof, wide=True))
             previous_title = title
         for finding in findings:
             finding.screenshot_steps.extend(screenshot_steps)
+            details = []
+            if any(record.name == "dns-record-create" and record.command for record in evidence):
+                details.append("Record creation and removal were attempted with `bloodyAD`.")
+            if has_summary:
+                details.append(
+                    "The DNS node was checked using an authenticated LDAP base search "
+                    "for `(objectClass=dnsNode)`."
+                )
+            finding.technical_details = " ".join(details)
 
     record_findings(findings)
 
@@ -1542,7 +1735,48 @@ def run_pre2k_checks(
                 output = format_check_evidence(record)
                 console.print(Text(title, style="bold cyan"))
                 console.print(output, markup=False, highlight=False)
-                screenshot_steps.append(ScreenshotStep(title, output, _PRE2K_PROOF))
+                if record.stderr:
+                    screenshot_steps.append(ScreenshotStep(title, output, _PRE2K_PROOF))
+                    continue
+                accounts = sorted(
+                    pre2k_results["accounts"],
+                    key=lambda account: pre2k_results["account_tgts"].get(
+                        account.casefold().removesuffix("$")
+                    ) != "Successful",
+                )
+                rows: list[tuple[str, ...]] = []
+                for account in accounts[:5]:
+                    status = pre2k_results["account_tgts"].get(
+                        account.casefold().removesuffix("$"), "Unknown"
+                    )
+                    display_account = (
+                        account.replace(std_pass, "[REDACTED]") if std_pass else account
+                    )
+                    rows.append((display_account, status))
+                notes = [
+                    line for line in record.stdout.splitlines()
+                    if any(
+                        term in line.casefold()
+                        for term in ("error", "failed", "rejected", "could not")
+                    )
+                ]
+                if std_pass:
+                    notes = [line.replace(std_pass, "[REDACTED]") for line in notes]
+                target = session_data["dc_ip"]
+                if std_pass:
+                    target = target.replace(std_pass, "[REDACTED]")
+                summary = f"Target DC: {target}\nSource: LDAP search and Kerberos TGT requests"
+                if len(accounts) > len(rows):
+                    summary += f"\n+{len(accounts) - len(rows)} more accounts not shown."
+                if notes:
+                    summary += "\n\n" + "\n".join(notes)
+                screenshot_steps.append(ScreenshotStep(
+                    title, summary,
+                    table=EvidenceTable("", ("Computer account", "TGT request"), rows),
+                    highlighted_rows=tuple(
+                        index for index, row in enumerate(rows) if row[1] == "Successful"
+                    ),
+                ))
         for index, record in enumerate(validation_evidence):
             console.print()
             if index == 0:
@@ -1557,5 +1791,12 @@ def run_pre2k_checks(
                 screenshot_steps[-1].output += f"\n\n{output}"
         for finding in findings:
             finding.screenshot_steps.extend(screenshot_steps)
+            if any(record.name == "pre2k-query" for record in evidence):
+                finding.technical_details = (
+                    "The LDAP filter "
+                    "`(&(objectClass=computer)(userAccountControl=4128))` "
+                    "identified candidate computer accounts. Kerberos TGTs were requested "
+                    "for those candidates."
+                )
 
     record_findings(findings)

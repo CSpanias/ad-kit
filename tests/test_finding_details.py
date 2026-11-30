@@ -672,7 +672,9 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
     preview = preview.split("</details>")[0]
     assert preview.count('class="screenshot-card"') == 1
     assert "1. Finding pre-created accounts and requesting TGTs" in preview
-    assert "PC1$: TGT successfully obtained." in preview
+    step = recorded[0].screenshot_steps[0]
+    assert step.table is not None
+    assert ("PC1$", "Successful") in step.table.rows
     assert "2. Validating TGTs against LDAP" in preview
     assert "Bind response: authenticated as PC1$" in preview
     assert "LDAP failed" in preview
@@ -1475,6 +1477,39 @@ def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
     assert "<h3>Evidence</h3>" not in report
     assert "<li>WS01</li>" in report
     assert "<li>DC01</li>" in report
+
+
+def test_local_admin_screenshot_shows_share_connection(monkeypatch):
+    findings = []
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+        "domain_computers_exported": True,
+    })
+    monkeypatch.setattr(policy, "require_collected_data", lambda *_args: None)
+    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(policy, "record_findings", findings.extend)
+
+    def check(*_args):
+        append_captured_evidence([CheckEvidence(
+            "local-admin-WS01", [], "Target: WS01\n"
+            "Method: authenticated SMB login and ADMIN$ connection (no files created)\n"
+            "Result: ADMIN$ share connection succeeded (indicates local administrator access)",
+            "",
+        )])
+        return {"hosts": ["WS01"], "domain_controllers": []}
+
+    monkeypatch.setattr(policy, "local_admin_check", check)
+    policy.run_local_admin_checks("password")
+    step = findings[0].screenshot_steps[0]
+    assert step.table is not None
+    assert step.table.rows == [
+        ("Host", "WS01"),
+        (
+            "ADMIN$ connection",
+            "ADMIN$ share connection succeeded (indicates local administrator access)",
+        ),
+    ]
+    assert "`ADMIN$`" in findings[0].technical_details
 
 
 @pytest.mark.parametrize("kind", ["local_admin", "adcs", "pre2k", "tombstone"])

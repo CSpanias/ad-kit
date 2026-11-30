@@ -35,6 +35,10 @@ Screenshot images are produced per captured evidence card. Files from earlier
 runs that are not overwritten remain in the directory. See
 [Screenshot evidence](commands/check.md#screenshot-evidence) for details.
 
+Finding commentary may include concise technical details after the evidence.
+Screenshot cards can present a sample of the captured results rather than the
+complete output. The evidence files retain the underlying probe output.
+
 ## Retrieval
 
 `ad-kit enum` can generate a Secure Copy Protocol (SCP) command for the ZIP and NTDS files collected

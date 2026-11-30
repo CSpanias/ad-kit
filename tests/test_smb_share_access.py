@@ -374,13 +374,13 @@ def test_share_access_screenshot_shows_one_dc_and_one_host_sample(monkeypatch, t
         "on both domain controllers and hosts"
     assert host_step.title == ""
     assert "Target: dc-A" in dc_step.output or "Target: dc-B" in dc_step.output
-    assert "(+1 more DCs)" in dc_step.output
+    assert "+1 more DCs." in dc_step.table.omission_note
     assert "Target: host-A" in host_step.output or "Target: host-B" in host_step.output
-    assert "(+1 more hosts)" in host_step.output
+    assert "+1 more hosts." in host_step.table.omission_note
     for step in (dc_step, host_step):
-        rendered = html._highlight_output(step)
-        assert '<mark class="screenshot-proof">Target: ' in rendered
-        assert '<mark class="screenshot-proof">Share: Writable; permissions: READ, WRITE' in rendered
+        rendered = html._screenshot_table(step)
+        assert "<td>Writable</td>" in rendered
+        assert "<td>READ, WRITE</td>" in rendered
     results.reset()
 
 

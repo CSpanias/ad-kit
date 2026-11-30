@@ -1,0 +1,200 @@
+from ad_kit.commands.checks.privileged import (
+    _adcs_proof_excerpt,
+    _apply_finding_presentation,
+    _kerberoast_screenshot_sample,
+    _ldap_detail_lines,
+    _limit_ace_blocks,
+)
+from ad_kit.core.checks import CheckEvidence
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
+from ad_kit.reporting.html import render_html
+
+
+def test_finding_presentation_adds_table_and_captured_query_details():
+    finding = Finding(
+        "TEST-001", "Title", "Commentary", "Remediation",
+        evidence_table=EvidenceTable(
+            "Affected accounts:",
+            ("Account", "Status"),
+            [("alice", "Enabled")],
+        ),
+    )
+    records = [
+        CheckEvidence(
+            "ldap-check",
+            [],
+            "\n".join((
+                "Target: 192.0.2.10",
+                "Bind response: authenticated as 'EXAMPLE\\\\tester'",
+                "Filter: (sAMAccountName=alice)",
+                "Attributes: sAMAccountName, userAccountControl",
+                "Search response: success; 1 entries returned",
+                "  userAccountControl: 512",
+            )),
+            "",
+        ),
+        CheckEvidence(
+            "command-check",
+            [
+                "tool", "example/user:secret", "-dc-ip", "2001:db8::1",
+                "-p", "secret", "-outputfile", "C:\\\\pentest\\\\raw.txt",
+            ],
+            "result",
+            "",
+        ),
+    ]
+
+    _apply_finding_presentation(
+        finding, "Readable account table", records,
+        {"ldap-check", "command-check"},
+    )
+
+    assert finding.screenshot_steps[0].title == "Readable account table"
+    assert finding.screenshot_steps[0].table is not finding.evidence_table
+    assert finding.screenshot_steps[0].table.rows == finding.evidence_table.rows
+    assert "**ldap-check**:" in finding.technical_details
+    assert "- Filter: `(sAMAccountName=alice)`" in finding.technical_details
+    assert "success; 1 entries returned" not in finding.technical_details
+    assert "Attributes:" not in finding.technical_details
+    command = next(
+        line for line in finding.technical_details.splitlines()
+        if line.startswith("- Command:")
+    )
+    assert "example/user:[REDACTED]" in command
+    assert "-dc-ip 2001:db8::1" in command
+    assert "-p '[REDACTED]'" in command
+    assert "-outputfile '<captured output file>'" in command
+    assert "secret" not in finding.technical_details
+    assert "### Technical details" not in finding.technical_details
+
+
+def test_ldap_technical_details_keep_nondefault_base_and_material_errors():
+    lines = _ldap_detail_lines("\n".join((
+        "Target: 192.0.2.10",
+        "Bind response: authenticated as 'EXAMPLE\\\\tester'",
+        "Filter: (objectClass=user)",
+        "Attributes: sAMAccountName",
+        "Search scope: domain naming context",
+        "Search base: DC=example,DC=test",
+        "Search response: success; 10 entries returned",
+        "Search base: CN=Deleted Objects,DC=example,DC=test",
+        "Search response: size limit exceeded",
+        "Error: partial LDAP result",
+    )))
+
+    assert "Target: 192.0.2.10" in lines
+    assert "Bind response: authenticated as 'EXAMPLE\\\\tester'" in lines
+    assert "Filter: (objectClass=user)" in lines
+    assert "Search base: CN=Deleted Objects,DC=example,DC=test" in lines
+    assert "Search response: size limit exceeded" in lines
+    assert "Error: partial LDAP result" in lines
+    assert not any(line.startswith(("Attributes:", "Search scope:")) for line in lines)
+    assert not any("DC=example,DC=test" == line.removeprefix("Search base: ") for line in lines)
+    assert not any(line.startswith("Search response: success;") for line in lines)
+
+
+def test_screenshot_table_is_bounded_separate_and_does_not_change_finding_evidence():
+    rows = [(f"user-{index}", "Enabled") for index in range(12)]
+    source_table = EvidenceTable(
+        "Affected accounts:",
+        ("Account", "Status"),
+        rows,
+        omission_note="Existing evidence context.",
+    )
+    finding = Finding(
+        "TEST-002", "Title", "Commentary", "Remediation",
+        evidence_table=source_table,
+        screenshot_steps=[
+            ScreenshotStep("Raw proof", "Captured proof output."),
+            ScreenshotStep("Follow-up", "Captured error: [REDACTED]."),
+        ],
+    )
+
+    _apply_finding_presentation(finding, "Account sample", [], set())
+
+    screenshot_table = finding.screenshot_steps[0].table
+    assert screenshot_table is not None
+    assert screenshot_table.display_limit == 5
+    assert screenshot_table.rows == rows
+    assert screenshot_table.omission_note.startswith("Existing evidence context.")
+    assert "Showing 5 of 12 rows" in screenshot_table.omission_note
+    assert "7 additional rows are omitted" in screenshot_table.omission_note
+    assert source_table.display_limit is None
+    assert source_table.omission_note == "Existing evidence context."
+    assert source_table.rows == rows
+    assert finding.screenshot_steps[0].new_card
+    assert finding.screenshot_steps[1].new_card
+    assert not finding.screenshot_steps[2].new_card
+    assert render_html([finding]).count('class="screenshot-card"') == 2
+    assert "[REDACTED]" in finding.screenshot_steps[2].output
+
+
+def test_screenshot_table_preserves_lower_limit_and_existing_omission_text():
+    table = EvidenceTable(
+        "Affected accounts:",
+        ("Account",),
+        [(f"user-{index}",) for index in range(12)],
+        display_limit=3,
+        omission_note="Existing omission text.",
+    )
+    finding = Finding(
+        "TEST-003", "Title", "Commentary", "Remediation", evidence_table=table
+    )
+
+    _apply_finding_presentation(finding, "Account sample", [], set())
+
+    screenshot_table = finding.screenshot_steps[0].table
+    assert screenshot_table is not None
+    assert screenshot_table.display_limit == 3
+    assert screenshot_table.omission_note.startswith("Existing omission text.")
+    assert "Showing 3 of 12 rows" in screenshot_table.omission_note
+    assert "9 additional rows are omitted" in screenshot_table.omission_note
+    assert table.display_limit == 3
+    assert table.omission_note == "Existing omission text."
+
+
+def test_ace_screenshot_condensing_preserves_error_and_omission_count():
+    blocks = [
+        f"ACE[{index}] info\nTrustee (SID): user-{index}"
+        for index in range(8)
+    ]
+    output = "Header\n" + "\n".join(blocks) + "\nError: captured read warning"
+
+    excerpt = _limit_ace_blocks(output, limit=3)
+
+    assert "ACE[0] info" in excerpt
+    assert "ACE[2] info" in excerpt
+    assert "ACE[3] info" not in excerpt
+    assert "(+5 more matching ACE blocks)" in excerpt
+    assert "Error: captured read warning" in excerpt
+
+
+def test_kerberoast_excerpt_limits_rows_and_reports_omissions():
+    output = "\n".join(
+        f"HTTP/server{index}.example.test alice user{index} 2026-01-01"
+        for index in range(7)
+    )
+
+    excerpt = _kerberoast_screenshot_sample(output, ["alice"], limit=5)
+
+    assert excerpt.splitlines()[:5] == output.splitlines()[:5]
+    assert excerpt.splitlines()[-1] == "(+2 more SPN rows)"
+
+
+def test_adcs_excerpt_keeps_only_esc_specific_proof_fields():
+    output = "\n".join((
+        "Template Name : WebServer",
+        "Display Name : Web Server",
+        "Enrollee Supplies Subject : True",
+        "Client Authentication : True",
+        "Requires Manager Approval : False",
+        "Number of Authorized Signatures Required : 0",
+        "ESC1 : Vulnerable",
+    ))
+
+    excerpt = _adcs_proof_excerpt(output, "ADCS-ESC1")
+
+    assert "Template Name : WebServer" in excerpt
+    assert "Client Authentication : True" in excerpt
+    assert "ESC1 : Vulnerable" in excerpt
+    assert "Display Name" not in excerpt

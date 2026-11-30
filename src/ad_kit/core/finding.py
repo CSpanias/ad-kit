@@ -92,6 +92,9 @@ class Finding:
         commentary_note:
             Optional note displayed after the commentary.
 
+        technical_details:
+            Optional technical details displayed at the end of the commentary.
+
         references:
             External references and supporting
             documentation.
@@ -132,3 +135,4 @@ class Finding:
     screenshot_steps: list[ScreenshotStep] = field(default_factory=list)
     show_evidence_heading: bool = True
     additional_evidence_tables: list[EvidenceTable] = field(default_factory=list)
+    technical_details: str = ""

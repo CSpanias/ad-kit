@@ -14,8 +14,9 @@ from pyasn1.codec.ber import encoder
 
 from ad_kit.checks import ldap, password_never_expires, password_not_required, passwords, tombstone
 from ad_kit.commands.checks import policy
-from ad_kit.core.checks import capture_check_evidence
+from ad_kit.core.checks import CheckEvidence, capture_check_evidence
 from ad_kit.core.exceptions import CheckExecutionError
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.reporting import html, markdown
 from ad_kit.reporting import json as json_report
 
@@ -162,15 +163,40 @@ def test_non_expiring_password_screenshot_limits_accounts_only(monkeypatch, tmp_
     assert finding.id == "PASS-003"
     assert finding.evidence_table is not None
     assert finding.evidence_table.rows == [(account,) for account in accounts]
-    screenshot = finding.screenshot_steps[0].output
-    displayed = accounts if count <= 5 else accounts[:4]
-    for account in accounts:
-        assert (f"  '{account}'" in screenshot) is (account in displayed)
-    assert f"Search response: success; {count} enabled user accounts returned" in screenshot
-    assert (f"  (+{count - 4} more)" in screenshot) is (count > 5)
+    step = finding.screenshot_steps[0]
+    assert step.table is not None
+    assert step.table.rows == [(account,) for account in accounts[:5]]
+    assert f"Search response: `success; {count} enabled user accounts returned`" in (
+        finding.technical_details
+    )
+    assert "domain controller `dc`" in finding.technical_details
+    assert "**LDAP query** (authenticated as `user`):" in finding.technical_details
+    assert (f"+{count - 5} more accounts not shown." in step.output) is (count > 5)
     saved = (tmp_path / "password-never-expires.txt").read_text(encoding="utf-8")
     assert all(f"  '{account}'" in saved for account in accounts)
     assert "(+" not in saved
+
+
+def test_password_account_evidence_redacts_values_in_table_and_details():
+    finding = Finding("PASS-002", "Title", "Commentary", "Fix")
+    finding.evidence_table = EvidenceTable("", ("Enabled account",), [("secret-user",)])
+    evidence = [CheckEvidence(
+        "password-not-required", [],
+        "Bind response: authenticated as 'u:EXAMPLE\\\\secret-user'\n"
+        "Filter: (name=secret-user)\nSearch response: success; 1 enabled user accounts returned",
+        "Error containing secret",
+    )]
+
+    policy._password_account_screenshot(
+        finding, "password-not-required", "Accounts", "PASSWD_NOTREQD set",
+        evidence, "secret-dc", "secret",
+    )
+
+    step = finding.screenshot_steps[0]
+    assert step.table is not None
+    assert step.table.rows == [("[REDACTED]-user",)]
+    assert "secret" not in step.output + finding.technical_details
+    assert "(name=[REDACTED]-user)" in finding.technical_details
 
 
 @pytest.mark.parametrize(("check", "status"), [

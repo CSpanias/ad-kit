@@ -88,7 +88,9 @@ def test_smb_empty_credentials_use_actual_session_flags(
 
 @pytest.mark.parametrize(("error", "expected", "evidence_label"), [
     (
-        smb.NetBIOSError("Error occurs while reading from remote", smb.ERRCLASS_OS, errno.ECONNRESET),
+        smb.NetBIOSError(
+            "Error occurs while reading from remote", smb.ERRCLASS_OS, errno.ECONNRESET
+        ),
         "[green]✓ Disabled[/green]",
         "SMBv1 negotiation reset:",
     ),
@@ -1100,23 +1102,26 @@ def test_smb_anonymous_screenshot_highlights_only_successful_enumeration(
     monkeypatch.setattr(unauthenticated, "smb_configuration_check", configuration)
     unauthenticated.run_smb_checks()
     finding = next(finding for finding in results._findings if finding.id == "SMB-003")
-    rendered = html._highlight_output(finding.screenshot_steps[0])
-    assert '<mark class="screenshot-proof">Target: DC</mark>' in rendered
-    assert '<mark class="screenshot-proof">Session: SMB login' in rendered
+    step = finding.screenshot_steps[0]
+    rendered = html._screenshot_table(step)
+    assert ("Target", "DC") in step.table.rows
+    assert any(label == "Session" for label, _ in step.table.rows)
     for label, item, successful in (
         ("SRVS RPC share-name", "public", shares),
         ("SAMR RPC account", "alice", users),
     ):
-        assert (
-            f'<mark class="screenshot-proof">Method: {label} enumeration</mark>' in rendered
-        ) is successful
-        assert f'<mark class="screenshot-proof">  {item}</mark>' not in rendered
-        assert (f"  {item}" in rendered) is successful
-        assert (f"Method: {label} enumeration" in rendered) is successful
-    assert '<mark class="screenshot-proof">Users:</mark>' not in rendered
-    assert '<mark class="screenshot-proof">Shares:</mark>' not in rendered
-    assert "enumeration denied" not in rendered
-    assert '<mark class="screenshot-proof">Result:' not in rendered
+        method = next(
+            (row for row in step.table.rows if row[0].startswith(label)),
+            None,
+        )
+        assert method is not None
+        if successful:
+            assert item in method[1]
+        else:
+            assert "enumeration denied" in method[1]
+    assert rendered.count('<mark class="screenshot-proof">') == 2 * (
+        int(shares) + int(users)
+    )
     results.reset()
 
 

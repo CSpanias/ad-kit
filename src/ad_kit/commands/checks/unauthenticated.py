@@ -1,3 +1,5 @@
+import re
+from ast import literal_eval
 from collections.abc import Mapping, Sequence
 
 from rich.table import Table
@@ -19,7 +21,6 @@ from ad_kit.core.checks import (
     CheckEvidence,
     append_captured_evidence,
     capture_check_evidence,
-    format_check_evidence,
     load_dc_hostnames,
     load_domain_computers,
 )
@@ -30,11 +31,6 @@ from ad_kit.core.console import (
     print_info,
     print_section,
     print_warning,
-)
-from ad_kit.core.evidence_view import (
-    cap_listing,
-    omit_denied_smb_enumeration,
-    sample_ldap_objects,
 )
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
@@ -53,6 +49,90 @@ from ad_kit.core.util import (
 from ad_kit.reporting.results import record_findings, record_incomplete
 
 from .credentials import authenticate_standard_user
+
+_SCREENSHOT_LIMIT = 5
+
+
+def _inline_code(value: str) -> str:
+    value = value.replace("\r", " ").replace("\n", " ")
+    fence = "`" * (max((len(match) for match in re.findall(r"`+", value)), default=0) + 1)
+    padding = " " if value.startswith("`") or value.endswith("`") else ""
+    return f"{fence}{padding}{value}{padding}{fence}"
+
+
+def _set_technical_details(finding: Finding, details: list[tuple[str, str]]) -> None:
+    finding.technical_details = "\n".join(
+        f"- **{label}:** {_inline_code(value)}" for label, value in details if value
+    )
+
+
+def _lines_with_prefixes(output: str, prefixes: tuple[str, ...]) -> list[tuple[str, str]]:
+    details = []
+    for line in output.splitlines():
+        for prefix in prefixes:
+            if line.startswith(prefix):
+                details.append((prefix.rstrip(": "), line[len(prefix):].strip()))
+                break
+    return details
+
+
+def _screenshot_table(
+    title: str,
+    columns: tuple[str, ...],
+    rows: Sequence[tuple[str, str]],
+    *,
+    output: str = "",
+    highlighted_rows: tuple[int, ...] = (),
+    omission_note: str = "",
+) -> ScreenshotStep:
+    note = omission_note
+    if len(rows) > _SCREENSHOT_LIMIT:
+        row_note = f"+{len(rows) - _SCREENSHOT_LIMIT} more rows not shown."
+        note = " ".join(part for part in (row_note, omission_note) if part)
+    return ScreenshotStep(
+        title,
+        output,
+        highlighted_rows=highlighted_rows,
+        table=EvidenceTable(
+            "",
+            columns,
+            [tuple(row) for row in rows],
+            display_limit=_SCREENSHOT_LIMIT,
+            omission_note=note,
+        ),
+    )
+
+
+def _unquote_evidence(value: str) -> str:
+    try:
+        parsed = literal_eval(value)
+    except (SyntaxError, ValueError):
+        return value
+    return parsed if isinstance(parsed, str) else value
+
+
+def _ldap_objects(output: str) -> tuple[list[str], list[dict[str, str]]]:
+    context: list[str] = []
+    objects: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    for line in output.splitlines():
+        if line.startswith("Object: "):
+            current = {"Object": _unquote_evidence(line[len("Object: "):])}
+            objects.append(current)
+        elif current is not None and line.startswith("  ") and ": " in line:
+            key, value = line.strip().split(": ", 1)
+            current[key] = _unquote_evidence(value)
+        else:
+            context.append(line)
+    return context, objects
+
+
+def _shown_values(values: list[str], noun: str) -> str:
+    shown = values[:_SCREENSHOT_LIMIT]
+    if len(values) > _SCREENSHOT_LIMIT:
+        shown = values[:_SCREENSHOT_LIMIT - 1]
+        shown.append(f"(+{len(values) - len(shown)} more {noun})")
+    return "\n".join(shown) if shown else "None returned"
 
 
 def _show_anonymous_evidence(
@@ -182,21 +262,132 @@ def run_ldap_checks() -> None:
     for finding in ldap_findings:
         prefix = "ldap-anonymous-users-" if finding.id == "LDAP-003" else "ldap-"
         names = {f"{prefix}{host}" for host in finding.affected_assets}
-        proof = {
-            "LDAP-001": (
-                r"(?<=empty username and password\n)Response: bind succeeded",
-            ),
-            "LDAP-002": (r"^Channel binding result: Never",),
-            "LDAP-003": (r"^Bind response: success", r"^Search response: success"),
-        }.get(finding.id, ())
         matching = [record for record in evidence if record.name in names]
         if matching:
-            output = format_check_evidence(matching[0])
+            record = matching[0]
+            target = next(
+                (line for line in record.stdout.splitlines() if line.startswith("Target: ")),
+                "",
+            )
+            extra_dcs = len(finding.affected_assets) - 1
+            screenshot_context = target
+            if extra_dcs > 0:
+                screenshot_context += f"\n(+{extra_dcs} more DCs)"
             if finding.id == "LDAP-003":
-                output = cap_listing(output)
-            if len(finding.affected_assets) > 1:
-                output += f"\n\n(+{len(finding.affected_assets) - 1} more DCs)"
-            finding.screenshot_steps.append(ScreenshotStep(finding.title, output, proof))
+                lines = record.stdout.splitlines()
+                users_index = next(
+                    (index for index, line in enumerate(lines) if line == "Users:"), None
+                )
+                users = []
+                if users_index is not None:
+                    users = [
+                        line.strip() for line in lines[users_index + 1:]
+                        if line.startswith("  ")
+                    ]
+                row_values = _lines_with_prefixes(
+                    record.stdout,
+                    ("Target: ", "Bind: ", "Bind response: ", "Filter: ",
+                     "Search response: ", "Response: "),
+                )
+                result_rows = [
+                    pair for pair in row_values if pair[0] in {"Bind response", "Search response"}
+                ]
+                screenshot_rows = [(label, value) for label, value in result_rows]
+                user_row = len(screenshot_rows)
+                screenshot_rows.append(("Returned accounts", _shown_values(users, "accounts")))
+                if extra_dcs > 0:
+                    screenshot_rows.append(("Additional affected DCs", str(extra_dcs)))
+                finding.screenshot_steps.append(_screenshot_table(
+                    finding.title,
+                    ("Evidence", "Observed value"),
+                    screenshot_rows,
+                    output="\n".join(filter(None, (
+                        screenshot_context,
+                        *(
+                            line for line in lines
+                        if line.startswith(("Bind: ", "Filter: "))
+                        ),
+                    ))),
+                    highlighted_rows=tuple(
+                        index for index, (label, _) in enumerate(screenshot_rows)
+                        if label in {"Bind response", "Search response"}
+                    ) + (user_row,),
+                ))
+                details = row_values
+                if users:
+                    details.append(("Returned accounts", _shown_values(users, "accounts")))
+                if extra_dcs > 0:
+                    details.append(("Additional affected DCs", str(extra_dcs)))
+                details.extend(
+                    ("Error", line[len("Error: "):])
+                    for line in lines if line.startswith("Error: ")
+                )
+            else:
+                if finding.id == "LDAP-001":
+                    record_lines = record.stdout.splitlines()
+                    signing_index = next(
+                        (
+                            index for index, line in enumerate(record_lines)
+                            if line.startswith("LDAP signing: ")
+                        ),
+                        None,
+                    )
+                    screenshot_rows = []
+                    if signing_index is not None:
+                        screenshot_rows.append((
+                            "LDAP signing",
+                            record_lines[signing_index][len("LDAP signing: "):],
+                        ))
+                        if (
+                            signing_index + 1 < len(record_lines)
+                            and record_lines[signing_index + 1].startswith("Response: ")
+                        ):
+                            screenshot_rows.append((
+                                "Response",
+                                record_lines[signing_index + 1][len("Response: "):],
+                            ))
+                else:
+                    lines = record.stdout.splitlines()
+                    screenshot_rows = []
+                    for index, line in enumerate(lines):
+                        if line.startswith("Channel binding: "):
+                            screenshot_rows.append((
+                                "Channel binding test", line[len("Channel binding: "):]
+                            ))
+                            if index + 1 < len(lines) and lines[index + 1].startswith("Response: "):
+                                screenshot_rows.append((
+                                    "Response",
+                                    lines[index + 1][len("Response: "):],
+                                ))
+                    screenshot_rows.extend(_lines_with_prefixes(
+                        record.stdout,
+                        ("Channel binding result: ",
+                         "Channel binding responses were inconclusive: "),
+                    ))
+                finding.screenshot_steps.append(_screenshot_table(
+                    finding.title,
+                    ("Evidence", "Observed value"),
+                    screenshot_rows,
+                    output=screenshot_context,
+                    highlighted_rows=tuple(
+                        index for index, (label, value) in enumerate(screenshot_rows)
+                        if (
+                            (finding.id == "LDAP-001" and label == "Response")
+                            or (
+                                finding.id == "LDAP-002"
+                                and label == "Channel binding result"
+                                and value.casefold() in {"never", "not enforced"}
+                            )
+                        ) and (
+                            "succeeded" in value.casefold()
+                            or value.casefold() in {"never", "not enforced"}
+                        )
+                    ),
+                ))
+                details = [("Target", target[len("Target: "):])] + screenshot_rows
+                if extra_dcs > 0:
+                    details.append(("Additional affected DCs", str(extra_dcs)))
+            _set_technical_details(finding, details)
     record_findings(ldap_findings)
 
 def run_tombstone_checks(
@@ -290,7 +481,7 @@ def run_tombstone_checks(
             finding, len(affected), "Domain Controller (DC)", "Domain Controllers (DCs)"
         )
 
-        rows = []
+        rows: list[tuple[str, ...]] = []
         for result in accessible_objects:
             dc_hostname = result["dc_hostname"]
             deleted_objects = result["deleted_objects"]
@@ -306,7 +497,8 @@ def run_tombstone_checks(
             finding.affected_assets.append(dc_hostname)
         finding.evidence_table = EvidenceTable(
             f"The Standard User `{standard_user}` enumerated deleted objects on the "
-            f"following {count_form(len(rows), 'Domain Controller (DC)', 'Domain Controllers (DCs)')}:",
+            "following "
+            f"{count_form(len(rows), 'Domain Controller (DC)', 'Domain Controllers (DCs)')}:",
             ("Host", "Deleted Objects", "sAMAccountNames"),
             rows,
         )
@@ -314,6 +506,7 @@ def run_tombstone_checks(
         finding.show_affected_assets = False
 
         finding.affected_assets = sorted(set(finding.affected_assets))
+        technical_details = []
         for dc_ip, result in zip(dc_ips, results, strict=True):
             name = f"tombstone-{dc_ip.replace(':', '-')}"
             for record in tombstone_evidence:
@@ -324,14 +517,51 @@ def run_tombstone_checks(
                     if line.lstrip().lower().startswith("description:") else line
                     for line in record.stdout.splitlines()
                 )
+                context, objects = _ldap_objects(output)
+                object_rows: list[tuple[str, ...]] = [
+                    (
+                        item.get("Object", "-"),
+                        item.get("sAMAccountName", "-"),
+                        item.get("lastKnownParent", "-"),
+                    )
+                    for item in objects
+                    if not item.get("Object", "").casefold().startswith("cn=deleted objects,")
+                ]
+                record_errors = [
+                    ("Error", line[len("Error: "):])
+                    for line in context if line.startswith("Error: ")
+                ]
+                technical = _lines_with_prefixes(
+                    "\n".join(context),
+                    ("Target: ", "Bind: ", "Bind response: ", "Search base: ", "Filter: ",
+                     "Control: ", "Search response: "),
+                ) + record_errors
+                technical_details.extend(technical)
                 finding.screenshot_steps.append(ScreenshotStep(
                     "Deleted object access",
-                    format_check_evidence(record, sample_ldap_objects(output)),
-                    (
-                        r"^Control: show deleted objects", r"^Search response: success",
-                        r"^  sAMAccountName:",
+                    "\n".join(
+                        line for line in context if line.startswith((
+                            "Target: ", "Bind: ", "Bind response: ", "Search base: ",
+                            "Filter: ", "Control: ",
+                            "Search response: ", "Error: ",
+                        ))
                     ),
+                    table=EvidenceTable(
+                        "",
+                        ("Object", "sAMAccountName", "Last known parent"),
+                        object_rows,
+                        display_limit=_SCREENSHOT_LIMIT,
+                        omission_note=(
+                            f"+{len(object_rows) - _SCREENSHOT_LIMIT} more objects not shown."
+                            if len(object_rows) > _SCREENSHOT_LIMIT else ""
+                        ),
+                    ),
+                    highlighted_rows=(0,) if object_rows else (),
                 ))
+        finding.technical_details = "\n".join(
+            f"- **{label}:** {_inline_code(value)}"
+            for label, value in technical_details
+        )
         findings.append(finding)
 
     record_findings(findings)
@@ -399,6 +629,104 @@ def _smb_result_value(value: str) -> str:
         "[green]✓ Disabled[/green]": "Disabled",
         "[yellow]⚠ Unknown[/yellow]": "Unknown",
     }.get(value, "Unknown")
+
+
+def _smb_configuration_rows(output: str, finding_id: str) -> list[tuple[str, str]]:
+    prefixes: tuple[str, ...]
+    if finding_id == "SMB-001":
+        prefixes = (
+            "Target: ", "Method: ", "SMB signing required: ",
+            "SMB signing assessment failed: ", "Error: ", "SMB connection close failed: ",
+        )
+    else:
+        prefixes = (
+            "Target: ", "Method: ", "SMBv1 negotiation: ", "SMBv1 negotiation rejected: ",
+            "SMBv1 negotiation reset: ", "SMBv1 negotiation inconclusive: ",
+            "SMBv1 connection close failed: ", "Error: ",
+        )
+    return _lines_with_prefixes(output, prefixes)
+
+
+def _anonymous_smb_rows(output: str) -> tuple[list[tuple[str, str]], tuple[int, ...]]:
+    lines = output.splitlines()
+    rows = []
+    highlighted = []
+    for prefix in ("Target: ", "Session: "):
+        rows.extend(_lines_with_prefixes(output, (prefix,)))
+    index = 0
+    while index < len(lines):
+        if not lines[index].startswith("Method: "):
+            index += 1
+            continue
+        method = lines[index][len("Method: "):]
+        index += 1
+        section = None
+        names = []
+        section_results = []
+        while index < len(lines) and not lines[index].startswith("Method: "):
+            line = lines[index]
+            if line in {"Shares:", "Users:"}:
+                section = line[:-1]
+            elif line.startswith("  ") and section:
+                names.append(line.strip())
+            elif line.startswith(("Result: ", "Error: ")):
+                section_results.append(line)
+            index += 1
+        value = _shown_values(names, "entries") if names else "No entries returned"
+        if section_results:
+            value += "\n" + "\n".join(section_results)
+        rows.append((method, value))
+        if names:
+            highlighted.append(len(rows) - 1)
+    return rows, tuple(highlighted)
+
+
+def _writable_share_rows(output: str) -> list[tuple[str, str]]:
+    rows = []
+    for line in output.splitlines():
+        if line.startswith("Share: ") and "permissions:" in line:
+            name, _, permissions = line[len("Share: "):].partition("; permissions:")
+            if "WRITE" in permissions:
+                rows.append((name, permissions.strip()))
+        elif line.startswith("Error: "):
+            rows.append(("Error", line[len("Error: "):]))
+    return rows
+
+
+def _bounded_writable_share_rows(
+    rows: list[tuple[str, str]],
+) -> tuple[list[tuple[str, str]], list[str]]:
+    shares = [row for row in rows if row[0] != "Error"]
+    errors = [row for row in rows if row[0] == "Error"]
+    share_limit = 2 if errors else _SCREENSHOT_LIMIT - 1
+    displayed = shares[:share_limit]
+    omissions = []
+    if len(shares) > len(displayed):
+        omitted = len(shares) - len(displayed)
+        displayed.append((f"+{omitted} more shares", "not shown"))
+        omissions.append(f"+{omitted} more shares not shown")
+    if errors:
+        displayed.append(errors[0])
+        if len(errors) > 1:
+            omitted = len(errors) - 1
+            displayed.append((f"+{omitted} more errors", "not shown"))
+            omissions.append(f"+{omitted} more errors not shown")
+    return displayed, omissions
+
+
+def _asrep_evidence_rows(finding: Finding, output: str) -> list[tuple[str, str]]:
+    accounts = (
+        {row[0].casefold() for row in finding.evidence_table.rows if row}
+        if finding.evidence_table is not None else set()
+    )
+    rows = []
+    for line in output.splitlines():
+        principal = line.partition(":")[0]
+        account = principal.rsplit("$", 1)[-1].partition("@")[0]
+        if not account or (finding.id == "ASREP-002" and account.casefold() not in accounts):
+            continue
+        rows.append((principal.rsplit("$", 1)[-1], "[REDACTED]"))
+    return rows
 
 
 def _smb_system_lists(finding: Finding, dcs: set[str]) -> None:
@@ -1003,18 +1331,8 @@ def run_smb_checks(
         else:
             continue
         matching = [record for record in records if record.name in record_names]
-        proof = {
-            "SMB-001": (r"^SMB signing required: no",),
-            "SMB-002": (r"^SMBv1 negotiation: accepted",),
-            "SMB-003": (
-                r"^Target:.*",
-                r"^Session:.*",
-                r"^Method: (?:SRVS RPC share-name|SAMR RPC account) enumeration"
-                r"(?=\n(?:Shares|Users):\n  \S)",
-            ),
-            "SMB-004": (r"^Target:.*", r"^Share: .*permissions:.*\bWRITE\b"),
-        }.get(finding.id, ())
         if finding.id == "SMB-004":
+            technical_details = []
             dc_matches = [
                 record for record in matching
                 if record.name.removeprefix("smb-share-access-").rstrip(".").casefold() in dcs
@@ -1026,18 +1344,81 @@ def run_smb_checks(
             for group, noun in ((dc_matches, "DCs"), (host_matches, "hosts")):
                 if not group:
                     continue
-                output = format_check_evidence(group[0])
+                record = group[0]
+                rows, omissions = _bounded_writable_share_rows(
+                    _writable_share_rows(record.stdout)
+                )
+                omission_note = list(omissions)
                 if len(group) > 1:
-                    output += f"\n\n(+{len(group) - 1} more {noun})"
-                finding.screenshot_steps.append(ScreenshotStep("", output, proof))
+                    omission_note.append(f"+{len(group) - 1} more {noun}.")
+                finding.screenshot_steps.append(_screenshot_table(
+                    "",
+                    ("Share", "Reported permissions"),
+                    rows,
+                    output="\n".join(
+                        line for line in record.stdout.splitlines()
+                        if line.startswith(("Target: ", "Method: "))
+                    ),
+                    omission_note="; ".join(omission_note),
+                ))
+                details = _lines_with_prefixes(
+                    record.stdout, ("Target: ", "Method: ")
+                ) + [
+                    ("Share", f"{share}; permissions: {permissions}")
+                    for share, permissions in rows
+                    if share != "Error" and not share.startswith("+")
+                ] + [
+                    ("Error", message) for label, message in rows if label == "Error"
+                ]
+                details.extend(
+                    ("Additional evidence", omission)
+                    for omission in omissions
+                )
+                if len(group) > 1:
+                    details.append((f"Additional affected {noun}", str(len(group) - 1)))
+                technical_details.extend(details)
+            finding.technical_details = "\n".join(
+                f"- **{label}:** {_inline_code(value)}" for label, value in technical_details
+            )
         else:
             for record in matching[:1]:
-                output = format_check_evidence(record)
                 if finding.id == "SMB-003":
-                    output = cap_listing(omit_denied_smb_enumeration(output))
+                    rows, highlighted = _anonymous_smb_rows(record.stdout)
+                    finding.screenshot_steps.append(_screenshot_table(
+                        "",
+                        ("Probe", "Observed result"),
+                        rows,
+                        highlighted_rows=highlighted,
+                        omission_note=(
+                            f"+{len(matching) - 1} more hosts."
+                            if len(matching) > 1 else ""
+                        ),
+                    ))
+                    details = rows
+                else:
+                    rows = _smb_configuration_rows(record.stdout, finding.id)
+                    finding.screenshot_steps.append(_screenshot_table(
+                        "",
+                        ("Probe", "Observed result"),
+                        rows,
+                        highlighted_rows=tuple(
+                            index for index, (label, value) in enumerate(rows)
+                            if (
+                                (finding.id == "SMB-001" and label == "SMB signing required")
+                                or (finding.id == "SMB-002" and label == "SMBv1 negotiation")
+                            ) and value.casefold() in {"no", "accepted"}
+                        ),
+                        omission_note=(
+                            f"+{len(matching) - 1} more hosts."
+                            if len(matching) > 1 else ""
+                        ),
+                    ))
+                    details = rows
                 if len(matching) > 1:
-                    output += f"\n\n(+{len(matching) - 1} more hosts)"
-                finding.screenshot_steps.append(ScreenshotStep("", output, proof))
+                    details.append(("Additional affected hosts", str(len(matching) - 1)))
+                finding.technical_details = "\n".join(
+                    f"- **{label}:** {_inline_code(value)}" for label, value in details
+                )
         if finding.screenshot_steps:
             affected_dcs = any(
                 host.rstrip(".").casefold() in dcs for host in finding.affected_assets
@@ -1085,10 +1466,26 @@ def run_asreproast_checks(
         )
 
     for finding in findings:
-        finding.screenshot_steps.extend(
-            ScreenshotStep("AS-REP responses", format_check_evidence(record))
-            for record in asrep_evidence if record.name == "asreproast-hashes"
-        )
+        for record in asrep_evidence:
+            if record.name != "asreproast-hashes":
+                continue
+            rows = _asrep_evidence_rows(finding, record.stdout)
+            finding.screenshot_steps.append(_screenshot_table(
+                "AS-REP responses",
+                ("Account principal", "Captured response"),
+                rows,
+                output="Captured AS-REP responses; response values are redacted.",
+            ))
+            finding.technical_details = "\n".join(
+                f"- **Account principal:** {_inline_code(account)}\n"
+                f"  **Captured response:** {_inline_code(response)}"
+                for account, response in rows[:_SCREENSHOT_LIMIT]
+            )
+            if len(rows) > _SCREENSHOT_LIMIT:
+                finding.technical_details += (
+                    f"\n- **Additional accounts:** "
+                    f"{_inline_code(str(len(rows) - _SCREENSHOT_LIMIT) + ' not shown')}"
+                )
     record_findings(findings)
     groups: dict[str, list[str]] | None = {}
     if asrep_results["accounts"]:
@@ -1110,10 +1507,26 @@ def run_asreproast_checks(
                     )
                 )
             for finding in privileged_findings:
-                finding.screenshot_steps.extend(
-                    ScreenshotStep("AS-REP responses", format_check_evidence(record))
-                    for record in asrep_evidence if record.name == "asreproast-hashes"
-                )
+                for record in asrep_evidence:
+                    if record.name != "asreproast-hashes":
+                        continue
+                    rows = _asrep_evidence_rows(finding, record.stdout)
+                    finding.screenshot_steps.append(_screenshot_table(
+                        "AS-REP responses",
+                        ("Account principal", "Captured response"),
+                        rows,
+                        output="Captured AS-REP responses; response values are redacted.",
+                    ))
+                    finding.technical_details = "\n".join(
+                        f"- **Account principal:** {_inline_code(account)}\n"
+                        f"  **Captured response:** {_inline_code(response)}"
+                        for account, response in rows[:_SCREENSHOT_LIMIT]
+                    )
+                    if len(rows) > _SCREENSHOT_LIMIT:
+                        finding.technical_details += (
+                            f"\n- **Additional accounts:** "
+                            f"{_inline_code(str(len(rows) - _SCREENSHOT_LIMIT) + ' not shown')}"
+                        )
             record_findings(privileged_findings)
         except CheckExecutionError as exc:
             record_incomplete("AS-REP privileged membership", "", str(exc))

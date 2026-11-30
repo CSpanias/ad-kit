@@ -171,11 +171,13 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert text.endswith("\n") and not text.endswith("\n\n")
     assert len(recorded) == 1
     sections = format_finding_sections(recorded[0])
-    assert "The following steps were performed to validate that a DNS record" in sections["Commentary"]
+    assert "The following steps were performed to test DNS record creation and cleanup" in (
+        sections["Commentary"]
+    )
     assert "Evidence" not in sections["Commentary"]
     assert "Evidence" not in sections
     html = render_html(recorded)
-    assert "The following steps were performed to validate that a DNS record" in html
+    assert "The following steps were performed to test DNS record creation and cleanup" in html
     assert "<h3>Evidence</h3>" not in html
     preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
     preview = preview.split("</details>")[0]
@@ -183,7 +185,17 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert "2. Checking the DNS record via LDAP" in preview
     assert "successfully added" in preview and "successfully removed" in preview
     assert "standard-secret" not in preview and "admin-secret" not in preview
-    assert "[REDACTED]" in preview
+    creation = recorded[0].screenshot_steps[0]
+    assert creation.table is not None
+    assert ("Response", "successfully added") in creation.table.rows
+    step = next(step for step in recorded[0].screenshot_steps if step.title.startswith("2."))
+    assert step.table is not None
+    assert step.table.rows == [
+        ("DNS record", "ad-kit-ffff.example.test"),
+        ("A values", "192.0.2.1"),
+        ("Result", "confirmed"),
+    ]
+    assert "`(objectClass=dnsNode)`" in recorded[0].technical_details
 
 
 def test_maq_without_finding_does_not_display_evidence(monkeypatch, tmp_path):
@@ -576,6 +588,7 @@ def test_policy_commentary_contains_captured_technical_details(
     assert commentary.count("authenticated as `admin`") == 2
     if resultant_target == "dc":
         assert "The following LDAP queries targeted domain controller `dc`." in commentary
+        assert "**Default domain policy** (authenticated as `user`):" in commentary
         assert commentary.count("domain controller `dc`") == 1
     else:
         assert "The following LDAP queries targeted" not in commentary
@@ -602,7 +615,7 @@ def test_policy_commentary_contains_captured_technical_details(
     assert ("msDS-ResultantPSO: not returned." in commentary) != resultant_fails
     if resultant_fails:
         assert "Query error: `LDAP query failed`" in commentary
-        assert "**Testing account's resultant policy** (query attempted)" in commentary
+        assert "query attempted; authenticated as `admin`" in commentary
         assert incomplete
     assert "### Technical details" in format_finding_sections(findings[0])["Commentary"]
     report = render_html(findings)

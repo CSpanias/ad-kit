@@ -340,6 +340,32 @@ def test_scriptpath_acl_failure_is_recorded_as_incomplete(monkeypatch, tmp_path)
     assert "WRITE_DATA" in (tmp_path / "scriptpath-permissions.txt").read_text()
 
 
+def test_scriptpath_screenshot_retains_acl_and_incomplete_notes(monkeypatch, tmp_path):
+    finding = Finding("SCRIPT-001", "Title", "Commentary", "Fix")
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
+    })
+    monkeypatch.setattr(hosts, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(hosts, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "record_incomplete", lambda *_args, **_kwargs: None)
+    recorded = []
+    monkeypatch.setattr(hosts, "record_findings", recorded.extend)
+    monkeypatch.setattr(hosts, "scriptpath_check", lambda *_args: ([{
+        "username": "alice", "script_path": "test.ps1",
+        "resolved_path": r"\\dc\NETLOGON\test.ps1",
+        "acl_entries": ["ALLOW S-1-1-0: WRITE_DATA"],
+        "standard_user_writable": "Yes", "error": "ACL query partly failed",
+    }], [finding]))
+
+    hosts.run_scriptpath_checks("password")
+    step = recorded[0].screenshot_steps[0]
+    assert step.table is not None
+    assert ("Standard user write access", "Yes") in step.table.rows
+    assert "ALLOW S-1-1-0: WRITE_DATA" in step.output
+    assert "ACL query partly failed" in step.output
+    assert "`(scriptPath=*)`" in recorded[0].technical_details
+
+
 @pytest.mark.parametrize("with_result", [False, True])
 def test_scriptpath_omits_empty_notes_column(monkeypatch, tmp_path, with_result):
     output = io.StringIO()

@@ -86,11 +86,14 @@ def _fold_base_findings(findings: list[Finding]) -> list[Finding]:
         merged.affected_assets = sorted(
             set(variant.affected_assets) | set(base.affected_assets)
         )
-        known = {(step.title, step.output) for step in merged.screenshot_steps}
         merged.screenshot_steps = merged.screenshot_steps + [
             step for step in base.screenshot_steps
-            if (step.title, step.output) not in known
+            if step not in variant.screenshot_steps
         ]
+        if base.technical_details and base.technical_details != variant.technical_details:
+            merged.technical_details = "\n\n".join(
+                detail for detail in (variant.technical_details, base.technical_details) if detail
+            )
         folded[variant_id] = merged
     return [
         folded.get(finding.id, finding)

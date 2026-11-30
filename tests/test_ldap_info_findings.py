@@ -124,7 +124,7 @@ def test_ldap_info_screenshot_redacts_all_sensitive_attribute_values(monkeypatch
 
     monkeypatch.setattr(privileged, "ldap_info_check", check)
     privileged.run_ldap_info_checks("password")
-    output = findings[0].screenshot_steps[0].output
+    output = next(step.output for step in findings[0].screenshot_steps if step.output)
     assert "sAMAccountName: 'alice'" in output
     assert output.count("[REDACTED]") == 4
     assert all(value not in output for value in ("password=secret", "token=abc", "fake-hash"))

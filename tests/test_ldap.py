@@ -643,12 +643,20 @@ def test_ldap_screenshot_shows_one_controller_and_count(monkeypatch, count, find
 
     assert finding.affected_assets == hosts
     assert len(finding.screenshot_steps) == 1
-    output = finding.screenshot_steps[0].output
+    step = finding.screenshot_steps[0]
+    output = step.output
     assert f"Target: {hosts[0]}" in output
     assert all(f"Target: {host}" not in output for host in hosts[1:])
-    assert (f"(+{count - 1} more DCs)" in output) is (count > 1)
+    if count > 1:
+        assert f"(+{count - 1} more DCs)" in output
+    assert step.table is not None
+    table_text = repr(step.table.rows)
+    assert proof.split(": ", 1)[-1] in table_text
+    if count > 1:
+        assert f"(+{count - 1} more DCs)" in output
     page, = screenshot_card_image_pages(finding)
-    assert f'<mark class="screenshot-proof">{proof}</mark>' in page
+    highlighted = "bind succeeded" if finding_id == "LDAP-001" else "Never"
+    assert f'<mark class="screenshot-proof">{highlighted}</mark>' in page
     assert all(f"Target: {host}" in record.stdout for host, record in zip(hosts, evidence))
 
 
@@ -678,16 +686,20 @@ def test_ldap_anonymous_screenshot_limits_users_and_controllers(monkeypatch, use
     monkeypatch.setattr(unauthenticated, "record_findings", lambda *_args: None)
     unauthenticated.run_ldap_checks()
 
-    output = finding.screenshot_steps[0].output
+    step = finding.screenshot_steps[0]
+    output = step.output
     assert len(finding.screenshot_steps) == 1
     assert f"Target: {hosts[0]}" in output and f"Target: {hosts[1]}" not in output
     assert "(+1 more DCs)" in output
+    assert step.table is not None
+    displayed_accounts = dict(step.table.rows)["Returned accounts"].splitlines()
     displayed = users if user_count <= 5 else users[:4]
-    assert [line.strip() for line in output.splitlines() if line.startswith("  user")] == displayed
+    assert displayed_accounts[:len(displayed)] == displayed
     if user_count > 5:
-        assert f"(+{user_count - 4} more)" in output
+        assert f"(+{user_count - 4} more accounts)" in displayed_accounts
     else:
-        assert "  (+1 more)" not in output
+        assert not any("more accounts" in line for line in displayed_accounts)
     page, = screenshot_card_image_pages(finding)
-    assert '<mark class="screenshot-proof">Bind response: success</mark>' in page
+    assert '<mark class="screenshot-proof">success</mark>' in page
+    assert f'<mark class="screenshot-proof">{displayed[0]}' in page
     assert all(f"  {users[-1]}" in record.stdout for record in evidence)

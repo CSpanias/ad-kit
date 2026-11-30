@@ -1,4 +1,5 @@
 import re
+import shlex
 
 from rich.table import Table
 
@@ -41,7 +42,7 @@ from ad_kit.core.evidence_view import (
     trim_repeated_attribute,
 )
 from ad_kit.core.exceptions import ADKitError
-from ad_kit.core.finding import EvidenceTable, ScreenshotStep
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.findings import (
     format_counted_commentary,
     load_finding,
@@ -51,6 +52,217 @@ from ad_kit.core.util import count_form, progress, require_session
 from ad_kit.reporting.results import record_findings
 
 from .credentials import authenticate_standard_user
+
+_SCREENSHOT_TABLE_LIMIT = 5
+
+def _inline_code(value: str) -> str:
+    value = " ".join(value.split())
+    ticks = "`" * (max((len(match) for match in re.findall(r"`+", value)), default=0) + 1)
+    padding = " " if value.startswith("`") or value.endswith("`") else ""
+    return f"{ticks}{padding}{value}{padding}{ticks}"
+
+
+def _safe_command(record: CheckEvidence) -> str:
+    arguments: list[str] = []
+    skip_next = False
+    for argument in record.command:
+        if skip_next:
+            skip_next = False
+            continue
+        if argument in {"-p", "--password"}:
+            arguments.extend((argument, "[REDACTED]"))
+            skip_next = True
+            continue
+        if argument.startswith(("--password=", "password=")):
+            option = argument.partition("=")[0]
+            arguments.append(f"{option}=[REDACTED]")
+            continue
+        if argument == "-outputfile":
+            arguments.extend((argument, "<captured output file>"))
+            skip_next = True
+            continue
+        credential = re.match(r"^([^/\s]+/[^:\s]+):", argument)
+        if credential:
+            arguments.append(f"{credential.group(1)}:[REDACTED]")
+            continue
+        if argument == "[REDACTED]":
+            continue
+        if argument.casefold().endswith("dc-hostnames.txt"):
+            arguments.append("<domain controller inventory>")
+        else:
+            arguments.append(argument)
+    return shlex.join(arguments)
+
+
+def _screenshot_table_limit(table: EvidenceTable) -> int:
+    limit = _SCREENSHOT_TABLE_LIMIT
+    if table.display_limit is not None:
+        limit = min(limit, max(0, table.display_limit))
+    return min(limit, len(table.rows))
+
+
+def _bounded_screenshot_table(table: EvidenceTable) -> EvidenceTable:
+    shown = _screenshot_table_limit(table)
+    omitted = len(table.rows) - shown
+    note = table.omission_note
+    if omitted:
+        screenshot_note = (
+            f"Showing {shown} of {len(table.rows)} rows in this screenshot; "
+            f"{omitted} additional rows are omitted. Full finding evidence is unchanged."
+        )
+        note = f"{note}\n\n{screenshot_note}" if note else screenshot_note
+    return EvidenceTable(
+        table.introduction,
+        table.columns,
+        list(table.rows),
+        display_limit=shown,
+        omission_note=note,
+    )
+
+
+def _limit_ace_blocks(text: str, limit: int = _SCREENSHOT_TABLE_LIMIT) -> str:
+    start = re.compile(r"ACE\[\s*\d+\s*\]\s+info", re.IGNORECASE)
+    lines = text.splitlines()
+    starts = [index for index, line in enumerate(lines) if start.search(line)]
+    if len(starts) <= limit:
+        return text
+
+    shown = lines[:starts[0]]
+    for position in range(limit):
+        first = starts[position]
+        last = starts[position + 1]
+        shown.extend(lines[first:last])
+    omitted = len(starts) - limit
+    shown.append(f"(+{omitted} more matching ACE blocks)")
+    diagnostics = [
+        line for line in lines
+        if re.match(
+            r"^\s*(?:(?:\[\*\]|\[!\])\s*)?(?:Error|Warning|Failure|Result|Incomplete)\b",
+            line,
+            re.IGNORECASE,
+        )
+        and line not in shown
+    ]
+    shown.extend(diagnostics)
+    return "\n".join(shown)
+
+
+def _is_default_search_base(value: str) -> bool:
+    return bool(re.fullmatch(r"DC=[^,]+(?:,\s*DC=[^,]+)*", value, re.IGNORECASE))
+
+
+def _ldap_detail_lines(text: str) -> list[str]:
+    fields = []
+    for line in text.splitlines():
+        if line.startswith(("Target:", "Bind response:", "Filter:", "Error:")):
+            fields.append(line)
+        elif line.startswith("Search base:"):
+            if not _is_default_search_base(line.split(":", 1)[1].strip()):
+                fields.append(line)
+        elif line.startswith("Search response:"):
+            response = line.partition(":")[2].strip().casefold()
+            if not response.startswith("success;"):
+                fields.append(line)
+    return fields
+
+
+def _apply_finding_presentation(
+    finding: Finding,
+    title: str,
+    records: list[CheckEvidence],
+    record_names: set[str],
+    *,
+    screenshot_table: EvidenceTable | None = None,
+    record_prefixes: tuple[str, ...] = (),
+    notes: tuple[str, ...] = (),
+) -> None:
+    """Add a readable evidence-table screenshot and concise captured details."""
+    table = screenshot_table or finding.evidence_table
+    if table is not None and table.rows:
+        if finding.screenshot_steps:
+            finding.screenshot_steps[0].new_card = True
+        finding.screenshot_steps.insert(
+            0,
+            ScreenshotStep(
+                title, new_card=True, table=_bounded_screenshot_table(table)
+            ),
+        )
+
+    details: list[str] = []
+    for record in records:
+        if record.name not in record_names and not record.name.startswith(record_prefixes):
+            continue
+        fields = _ldap_detail_lines(record.stdout)
+        if record.command:
+            command = _safe_command(record)
+            if command:
+                fields.insert(0, f"Command: {command}")
+        if record.stderr.strip():
+            fields.append(f"Command error: {record.stderr.strip()}")
+        if not fields:
+            continue
+        details.append(
+            f"**{record.name}**:\n\n"
+            + "\n".join(
+                f"- {line.split(':', 1)[0]}: {_inline_code(line.split(':', 1)[1].strip())}"
+                for line in fields
+            )
+        )
+    details.extend(notes)
+    if not details:
+        details.append(
+            "**Captured technical evidence**:\n\n"
+            "- Query or command details were not available in the captured check output."
+        )
+    finding.technical_details = "\n\n".join(details)
+
+
+def _kerberoast_screenshot_sample(text: str, names: list[str], limit: int = 5) -> str:
+    rows = [
+        line for line in text.splitlines()
+        if any(
+            re.match(r"^\S+/\S+\s+" + re.escape(name) + r"\s", line, re.IGNORECASE)
+            for name in names
+        )
+    ]
+    shown = rows[:limit]
+    if len(rows) > limit:
+        shown.append(f"(+{len(rows) - limit} more SPN rows)")
+    return "\n".join(shown)
+
+
+def _adcs_proof_excerpt(text: str, finding_id: str) -> str:
+    patterns = {
+        "ADCS-ESC1": re.compile(
+            r"^(?:Template Name|Enrollee Supplies Subject|Client Authentication|"
+            r"Requires Manager Approval|(?:Authorized|Number of Authorized) Signatures"
+            r"(?: Required)?|ESC1)\s*:",
+            re.IGNORECASE,
+        ),
+        "ADCS-ESC8": re.compile(
+            r"^(?:CA Name|Web Enrollment|HTTP|ESC8)\s*:", re.IGNORECASE
+        ),
+        "ADCS-ESC15": re.compile(
+            r"^(?:Template Name|Schema Version|Enrollee Supplies Subject|ESC15)\s*:",
+            re.IGNORECASE,
+        ),
+    }
+    pattern = patterns.get(finding_id)
+    if pattern is None:
+        return text
+    lines = [line for line in text.splitlines() if pattern.search(line.strip())]
+    if not lines:
+        return text
+    lines.extend(
+        line for line in text.splitlines()
+        if re.match(
+            r"^\s*(?:(?:\[\*\]|\[!\])\s*)?(?:Error|Warning|Failure|Incomplete)\b",
+            line,
+            re.IGNORECASE,
+        )
+        and line not in lines
+    )
+    return "\n".join(lines)
 
 
 def _expected_dcsync_sids(session_data: dict) -> set[str]:
@@ -121,6 +333,16 @@ def run_privileged_group_checks(
                         wide=finding.id == "PRIV-002", wrap=finding.id != "PRIV-002",
                     )
                 )
+            _apply_finding_presentation(
+                finding,
+                "Privileged group review",
+                privilege_evidence,
+                (
+                    {"privileged-enabled-users", "privileged-groups"}
+                    if finding.id == "PRIV-001"
+                    else {"privileged-enabled-users"}
+                ),
+            )
         record_findings(findings)
         with capture_check_evidence() as builtin_evidence:
             builtin_accounts, builtin_account_findings = builtin_accounts_check(
@@ -145,6 +367,10 @@ def run_privileged_group_checks(
                     wrap=False,
                 )
                 for record in builtin_evidence if record.name == "builtin-account-status"
+            )
+            _apply_finding_presentation(
+                finding, "Built-in account status", builtin_evidence,
+                {"builtin-account-status"},
             )
         record_findings(builtin_account_findings)
         administrative_accounts = {
@@ -196,8 +422,11 @@ def run_privileged_group_checks(
                 "DCSync access control",
                 format_check_evidence(
                     record,
-                    select_aces(
-                        record.stdout, lambda block: is_dcsync_ace_for_trustees(block, sids)
+                    _limit_ace_blocks(
+                        select_aces(
+                            record.stdout,
+                            lambda block: is_dcsync_ace_for_trustees(block, sids),
+                        )
                     ),
                 ),
                 (
@@ -209,6 +438,18 @@ def run_privileged_group_checks(
                 wrap=False,
             )
             for record in dcsync_evidence if record.name == "dcsync-rights"
+        )
+        confirmed_principals = (
+            len(finding.evidence_table.rows) if finding.evidence_table else 0
+        )
+        _apply_finding_presentation(
+            finding, "DCSync rights", dcsync_evidence, {"dcsync-rights"},
+            record_prefixes=("dcsync-account-status-",),
+            notes=(
+                "**Result**:\n\n"
+                "- Confirmed principals: "
+                f"{_inline_code(str(confirmed_principals))}",
+            ),
         )
     record_findings(replication_findings)
 
@@ -424,6 +665,18 @@ def run_delegation_checks(
             finding.screenshot_steps.append(
                 ScreenshotStep(title, format_check_evidence(record, view), proof)
             )
+        notes: tuple[str, ...] = ()
+        if finding.id == "DELEG-003" and finding.evidence_table is not None:
+            if any(row[-1] == "Unknown" for row in finding.evidence_table.rows):
+                notes = (
+                    "**Privileged membership check**:\n\n"
+                    "- Membership lookup was incomplete for one or more accounts.",
+                )
+        _apply_finding_presentation(
+            finding, "Delegation findings", evidence,
+            {"delegation-find"}, record_prefixes=("delegation-principals-",),
+            notes=notes,
+        )
     record_findings(findings)
 
 def _table_names(finding) -> list[str]:
@@ -482,12 +735,18 @@ def run_kerberoast_checks(
                     record.name, record.command,
                     redact_hashes(record.stdout), redact_hashes(record.stderr),
                 )
+                names = _table_names(finding)
+                sample = _kerberoast_screenshot_sample(safe_record.stdout, names)
+                output = format_check_evidence(
+                    safe_record, sample if sample else safe_record.stdout
+                )
                 spn_rows = tuple(
-                    rf"^\S+/\S+ +{re.escape(name)} " for name in _table_names(finding)
+                    rf"^\S+/\S+ +{re.escape(name)} " for name in names
                 )
                 finding.screenshot_steps.append(
                     ScreenshotStep(
-                        "Kerberoastable accounts", format_check_evidence(safe_record), spn_rows,
+                        "Kerberoastable SPN rows", output,
+                        spn_rows,
                         wide=True, wrap=False,
                     )
                 )
@@ -504,6 +763,26 @@ def run_kerberoast_checks(
                     wide=True,
                     wrap=False,
                 ))
+        account_label = (
+            "Privileged accounts with SPNs" if finding.id == "KERB-002"
+            else "Accounts with SPNs"
+        )
+        account_count = (
+            str(len(finding.evidence_table.rows)) if finding.evidence_table else "not available"
+        )
+        notes = [
+            f"**Associated accounts**:\n\n- {account_label}: {_inline_code(account_count)}"
+        ]
+        if kerberoast_results["privileged_groups"] is None:
+            notes.append(
+                "**Privileged membership check**:\n\n"
+                "- The lookup was incomplete; see the assessment's incomplete-check results."
+            )
+        _apply_finding_presentation(
+            finding, "Kerberoast account evidence", evidence,
+            {"kerberoast", "privileged-groups"},
+            notes=tuple(notes),
+        )
     record_findings(findings)
 
 def run_adcs_checks(
@@ -577,6 +856,12 @@ def run_adcs_checks(
         return "\n".join(
             line for line in text.split("\n")
             if not line.lstrip().startswith(("[*]", "[!]"))
+            or re.match(
+                r"^\s*(?:(?:\[\*\]|\[!\])\s*)?"
+                r"(?:Error|Warning|Failure|Incomplete)\b",
+                line,
+                re.IGNORECASE,
+            )
         ).strip("\n")
 
     def drop_object_control_permissions(text: str) -> str:
@@ -602,6 +887,12 @@ def run_adcs_checks(
 
     for finding in findings:
         assets = _table_names(finding)
+        adcs_evidence_table = finding.evidence_table
+        screenshot_assets = (
+            assets[:_screenshot_table_limit(adcs_evidence_table)]
+            if adcs_evidence_table is not None else assets
+        )
+        omitted_assets = len(assets) - len(screenshot_assets)
         for record in evidence:
             if record.name != "adcs-find":
                 continue
@@ -612,11 +903,35 @@ def run_adcs_checks(
             )
             finding.screenshot_steps.append(ScreenshotStep(
                 "AD CS configuration",
-                format_check_evidence(quiet, select_certipy_blocks(quiet.stdout, assets)),
+                format_check_evidence(
+                    quiet,
+                    (
+                        _adcs_proof_excerpt(
+                            select_certipy_blocks(quiet.stdout, screenshot_assets),
+                            finding.id,
+                        )
+                        + (
+                            f"\n(+{omitted_assets} more affected objects; "
+                            "see finding evidence table)"
+                            if omitted_assets else ""
+                        )
+                    ),
+                ),
                 esc_proof.get(finding.id, ()),
                 wide=True,
                 wrap=False,
             ))
+        esc = finding.id.removeprefix("ADCS-")
+        affected_count = len(finding.evidence_table.rows) if finding.evidence_table else 0
+        _apply_finding_presentation(
+            finding, "AD CS affected objects", evidence, {"adcs-find"},
+            notes=(
+                "**Classification**:\n\n"
+                f"- Finding: {_inline_code(esc)}\n"
+                "- Affected objects: "
+                f"{_inline_code(str(affected_count))}",
+            ),
+        )
     record_findings(findings)
 
 def run_ldap_info_checks(
@@ -766,14 +1081,29 @@ def run_ldap_info_checks(
                 record.stdout,
             )
             output = trim_repeated_attribute(output, "objectClass")
+            account_names = [
+                row[0] for row in finding.evidence_table.rows
+                if row[0] != "Unparsed (see evidence)"
+            ]
+            selected = select_ldap_objects(
+                output, "sAMAccountName", account_names
+            ) if account_names else output
             finding.screenshot_steps.append(
                 ScreenshotStep(
-                    "LDAP information exposure", format_check_evidence(record, output),
+                    "LDAP information exposure", format_check_evidence(record, selected),
                     (r"^Filter:", r"^Object:", r"\[REDACTED\]"),
                     wide=True,
                     wrap=False,
                 )
             )
+        _apply_finding_presentation(
+            finding, "LDAP information exposure", evidence, {"ldap-info"},
+            notes=(
+                "**Exposed attributes**:\n\n"
+                f"- Attributes requiring review: {_inline_code(', '.join(sorted(attributes)))}\n"
+                "- Sensitive attribute values in screenshots and evidence tables remain redacted.",
+            ),
+        )
         findings.append(finding)
 
     record_findings(findings)
@@ -864,14 +1194,49 @@ def run_coercion_checks(
                 if method in coercible_dcs.get(host, []):
                     lines.append((host, line))
 
+        screenshot_table = None
         if record is not None and lines:
-            sample_host = lines[0][0]
             print_section("Authentication Coercion - Command Evidence")
-            sample = "\n".join(line for host, line in lines if host == sample_host)
+            sample_host = lines[0][0]
+            sample_lines = [line for host, line in lines if host == sample_host]
+            sample = "\n".join(sample_lines)
             output = format_check_evidence(record, sample)
             console.print(output, markup=False, highlight=False)
+            additional_hosts = len(coercible_dcs) - 1
+            omission_note = ""
+            if additional_hosts:
+                host_noun = count_form(
+                    additional_hosts,
+                    "additional Domain Controller",
+                    "additional Domain Controllers",
+                )
+                verb = "is" if additional_hosts == 1 else "are"
+                omission_note = (
+                    f"{additional_hosts} {host_noun} {verb} listed in the finding evidence."
+                )
+            screenshot_table = EvidenceTable(
+                "Example Domain Controller and reported methods:",
+                ("Hostname", "Coercion Methods"),
+                [(sample_host, ", ".join(coercible_dcs[sample_host]))],
+                omission_note=omission_note,
+            )
             findings[0].screenshot_steps.append(ScreenshotStep(
-                "Authentication coercion methods", output, (r"VULNERABLE",),
+                "Authentication coercion results", output, (r"VULNERABLE",),
             ))
+        methods = sorted({
+            method for techniques in coercible_dcs.values() for method in techniques
+        })
+        _apply_finding_presentation(
+            findings[0], "Domain Controllers and methods", evidence,
+            {"coercion-plus"},
+            screenshot_table=screenshot_table,
+            notes=(
+                "**Probe result**:\n\n"
+                "- Domain Controllers reporting reachable interfaces: "
+                f"{_inline_code(str(len(coercible_dcs)))}\n"
+                f"- Reported methods: {_inline_code(', '.join(methods))}\n"
+                "- No coercion request was sent.",
+            ),
+        )
 
     record_findings(findings)

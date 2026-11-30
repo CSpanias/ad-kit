@@ -8,7 +8,7 @@ from ad_kit.checks import kerberoast, ldap, nopac
 from ad_kit.commands import check
 from ad_kit.commands.checks import policy, privileged, unauthenticated
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import EvidenceTable, Finding
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.reporting import results
 
 
@@ -59,6 +59,28 @@ def test_html_folds_base_finding_into_privileged_variant(tmp_path):
     results.record_findings([base, variant])
     assert [f["id"] for f in json_report.get_findings()] == ["KERB-001", "KERB-002"]
     results.reset()
+
+
+def test_folding_preserves_distinct_screenshot_tables():
+    base = Finding("KERB-001", "Kerberoast", "", "")
+    variant = Finding("KERB-002", "Kerberoast", "", "")
+    base.technical_details = "All accounts query."
+    variant.technical_details = "Privileged accounts query."
+    base.screenshot_steps = [ScreenshotStep(
+        "Accounts", "Source: LDAP",
+        table=EvidenceTable("", ("Account",), [("ordinary",)]),
+    )]
+    variant.screenshot_steps = [ScreenshotStep(
+        "Accounts", "Source: LDAP",
+        table=EvidenceTable("", ("Account",), [("privileged",)]),
+    )]
+
+    folded = results._fold_base_findings([base, variant])
+
+    assert len(folded[0].screenshot_steps) == 2
+    assert folded[0].technical_details == "Privileged accounts query.\n\nAll accounts query."
+    variant.screenshot_steps = list(base.screenshot_steps)
+    assert results._fold_base_findings([base, variant])[0].screenshot_steps == base.screenshot_steps
 
 
 def test_smb_keeps_successes_and_reports_each_incomplete_host(monkeypatch, tmp_path):

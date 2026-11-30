@@ -137,8 +137,7 @@ def dns_record_creation_check(
         finding = load_finding("dns_records", "DNS-001")
         finding.evidence_in_commentary = True
         finding.evidence_introduction = (
-            "The following steps were performed to validate that a DNS record could be "
-            "created, resolved, and removed:"
+            "The following steps were performed to test DNS record creation and cleanup:"
         )
         finding.show_evidence_heading = False
 

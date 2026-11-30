@@ -371,7 +371,9 @@ def test_generic_all_is_not_suppressed_by_expected_dcsync_exclusions(monkeypatch
     finding = next(finding for finding in findings if finding.id == "PRIV-005")
     assert len(finding.evidence_table.rows) == 2
     assert all("GenericAll" in row[2] for row in finding.evidence_table.rows)
-    screenshot = finding.screenshot_steps[0].output
+    screenshot = next(
+        step.output for step in finding.screenshot_steps if "ACE[0] info" in step.output
+    )
     assert all(f"ACE[{index}] info" in screenshot for index in (0, 1, 7))
     assert all(f"ACE[{index}] info" not in screenshot for index in (2, 3, 4, 5, 6))
 

@@ -2,9 +2,9 @@ from rich.table import Table
 
 from ad_kit.checks.nopac import nopac_check
 from ad_kit.checks.scriptpath import scriptpath_check
-from ad_kit.core.checks import capture_check_evidence, format_check_evidence, get_evidence_dir
+from ad_kit.core.checks import capture_check_evidence, get_evidence_dir
 from ad_kit.core.console import console, print_info, print_section
-from ad_kit.core.finding import ScreenshotStep
+from ad_kit.core.finding import EvidenceTable, ScreenshotStep
 from ad_kit.core.util import progress, require_session
 from ad_kit.reporting.results import record_findings, record_incomplete
 
@@ -77,10 +77,48 @@ def run_nopac_checks(
     console.print(table)
     for finding in findings:
         names = {f"nopac-{host.replace(':', '-')}" for host in finding.affected_assets}
-        finding.screenshot_steps.extend(
-            ScreenshotStep("NoPAC ticket comparison", format_check_evidence(record), (r"^TGT (with|without) PAC size", r"^Result: Vulnerable"))
-            for record in evidence if record.name in names
-        )
+        for result in results:
+            if f"nopac-{result['dc_ip'].replace(':', '-')}" not in names:
+                continue
+            name = f"nopac-{result['dc_ip'].replace(':', '-')}"
+            record = next((record for record in evidence if record.name == name), None)
+            if record is None:
+                continue
+            if result["with_pac_size"] is None or result["without_pac_size"] is None:
+                continue
+            target = (
+                result["dc_ip"].replace(std_pass, "[REDACTED]")
+                if std_pass else result["dc_ip"]
+            )
+            notes = [
+                line for line in record.stdout.splitlines()
+                if line.startswith(("Error:", "Skipped:"))
+            ]
+            if record.stderr:
+                notes.append(record.stderr)
+            if std_pass:
+                notes = [line.replace(std_pass, "[REDACTED]") for line in notes]
+            summary = (
+                f"Domain controller: {target}\n"
+                "Source: Kerberos ticket requests with and without a requested PAC\n"
+                f"Assessment: {result['status']}"
+            )
+            if notes:
+                summary += "\n\n" + "\n".join(notes)
+            finding.screenshot_steps.append(ScreenshotStep(
+                "NoPAC ticket comparison", summary,
+                new_card=True,
+                table=EvidenceTable("", ("Ticket request", "Observed size"), [
+                    ("PAC requested", f"{result['with_pac_size']} bytes"),
+                    ("PAC not requested", f"{result['without_pac_size']} bytes"),
+                ]),
+                highlighted_rows=(1,),
+            ))
+        if finding.screenshot_steps:
+            finding.technical_details = (
+                "Kerberos AS-REQ ticket sizes were compared using Impacket "
+                "`getKerberosTGT` with and without requesting a PAC."
+            )
     record_findings(findings)
 
 def run_scriptpath_checks(
@@ -178,15 +216,24 @@ def run_scriptpath_checks(
             "",
         ])
         if result["standard_user_writable"] == "Yes":
-            output = "\n".join(lines)
+            output = "\n".join(lines[4:])
             if std_pass:
                 output = output.replace(std_pass, "[REDACTED]")
+            def safe(value: str) -> str:
+                return value.replace(std_pass, "[REDACTED]") if std_pass else value
+
             screenshot_steps.append(ScreenshotStep(
                 "Writable logon script", output,
                 (
-                    r"^User:", r"^ScriptPath:", r"^Standard User Write Access: Yes",
                     r"^  ALLOW S-1-1-0:", r"^  ALLOW S-1-5-11:", r"^  ALLOW S-1-5-32-545:",
                 ),
+                table=EvidenceTable("", ("Field", "Observed value"), [
+                    ("Assigned user", safe(result["username"])),
+                    ("Script path", safe(result["script_path"])),
+                    ("Resolved path", safe(result["resolved_path"])),
+                    ("Standard user write access", safe(result["standard_user_writable"])),
+                ]),
+                highlighted_rows=(3,),
             ))
     if len(screenshot_steps) > 1:
         screenshot_steps[0].output += f"\n\n(+{len(screenshot_steps) - 1} more scripts)"
@@ -201,4 +248,9 @@ def run_scriptpath_checks(
 
     for finding in findings:
         finding.screenshot_steps.extend(screenshot_steps)
+        if screenshot_steps:
+            finding.technical_details = (
+                "The LDAP filter `(scriptPath=*)` was used to enumerate script paths. "
+                "Write access and available ACL entries were checked over SMB."
+            )
     record_findings(findings)

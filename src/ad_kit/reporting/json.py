@@ -28,6 +28,9 @@ def integration_finding(finding: Finding) -> dict[str, str]:
     if finding.evidence_in_commentary:
         evidence = format_evidence(finding, "")
         description = "\n\n".join(part for part in (description, evidence) if part)
+    if finding.technical_details:
+        details = "### Technical details\n\n" + format_paragraphs(finding.technical_details)
+        description = "\n\n".join(part for part in (description, details) if part)
     return {"id": finding.id, "description": description}
 
 

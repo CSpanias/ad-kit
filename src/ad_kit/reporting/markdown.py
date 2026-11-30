@@ -114,7 +114,7 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
     evidence = format_evidence(
         finding, evidence_heading if finding.show_evidence_heading else ""
     )
-    if finding.commentary or finding.commentary_note or (
+    if finding.commentary or finding.commentary_note or finding.technical_details or (
         finding.show_affected_assets and finding.affected_assets
     ) or (finding.evidence_in_commentary and evidence):
         parts = [f"{heading} Commentary", format_paragraphs(finding.commentary)]
@@ -130,6 +130,8 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
             ])
         if finding.evidence_in_commentary and evidence:
             parts.append(evidence)
+        if finding.technical_details:
+            parts.append("### Technical details\n\n" + format_paragraphs(finding.technical_details))
         sections["Commentary"] = "\n\n".join(part for part in parts if part)
 
     if evidence and not finding.evidence_in_commentary:

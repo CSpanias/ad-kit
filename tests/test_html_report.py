@@ -243,7 +243,7 @@ def test_technical_details_render_lists_and_preserve_copyable_markdown():
     commentary = (
         "Summary.\n\n### Technical details\n\n"
         "The queries targeted `dc`.\n\n"
-        "**Default domain policy** - authenticated as `user`:\n\n"
+        "**Default domain policy** (authenticated as `user`):\n\n"
         "- Filter: `(name=<script>&x)`\n"
         "- Returned: `` value=a`b ``"
     )
@@ -253,12 +253,34 @@ def test_technical_details_render_lists_and_preserve_copyable_markdown():
     parser.feed(report)
 
     assert "<h3>Technical details</h3>" in report
-    assert "<strong>Default domain policy</strong> - authenticated as <code>user</code>:" in report
+    assert "<strong>Default domain policy</strong> (authenticated as <code>user</code>):" in report
     assert "<li>Filter: <code>(name=&lt;script&gt;&amp;x)</code></li>" in report
     assert "<li>Returned: <code>value=a`b</code></li>" in report
     assert "<script>&x" not in report
     assert parser.copy_texts[1] == commentary
     assert json_report.integration_finding(finding)["description"] == commentary
+
+
+def test_technical_details_follow_commentary_evidence_in_all_exports():
+    finding = Finding(
+        "TEST-001", "Title", "Summary.", "",
+        evidence=["Evidence."],
+        evidence_in_commentary=True,
+        show_evidence_heading=False,
+        technical_details="**Query**:\n\n- Filter: `(name=user)`",
+    )
+    report = html.render_html([finding])
+    parser = ReportParser()
+    parser.feed(report)
+    expected = (
+        "Summary.\n\n1. Evidence.\n\n### Technical details\n\n"
+        "**Query**:\n\n- Filter: `(name=user)`"
+    )
+
+    assert parser.copy_texts[1] == expected
+    assert json_report.integration_finding(finding)["description"] == expected
+    assert report.index("<li>Evidence.</li>") < report.index("<h3>Technical details</h3>")
+    assert "<li>Filter: <code>(name=user)</code></li>" in report
 
 
 def test_html_evidence_copy_retains_table_and_list_without_heading():

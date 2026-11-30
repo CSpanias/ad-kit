@@ -222,7 +222,8 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
                 "Result: Unknown", "",
             ),
             CheckEvidence("maq-create-machine", [],
-                          "Target: dc\nAccount: ADKIT-TEST$\nDistinguished name: CN=ADKIT-TEST\n"
+                          "Target: dc\nMethod: authenticated NTLM/SASL LDAP add\n"
+                          "Account: ADKIT-TEST$\nDistinguished name: CN=ADKIT-TEST\n"
                           "LDAP result: insufficientAccessRights", ""),
         ])
         return {
@@ -263,9 +264,12 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     assert not findings[0].show_evidence_heading
     steps = findings[0].screenshot_steps
     assert [step.title for step in steps] == ["1. Checking MAQ", "2. Creating a machine account"]
-    assert "Target DC: dc\nms-DS-MachineAccountQuota: 10" in steps[0].output
+    assert "Target DC: dc\nSource: Authenticated LDAP query" in steps[0].output
+    assert steps[0].table is not None
+    assert steps[0].table.rows == [("Machine account quota", "10")]
     assert "Method: authenticated SMB read of linked policy templates" in steps[0].output
-    assert "insufficientAccessRights" in steps[1].output
+    assert steps[1].table is not None
+    assert ("LDAP result", "insufficientAccessRights") in steps[1].table.rows
     assert "Object: container" not in "".join(step.output for step in steps)
 
 

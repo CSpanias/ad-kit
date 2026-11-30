@@ -1,4 +1,9 @@
+from contextlib import nullcontext
+
 from ad_kit.checks import nopac
+from ad_kit.commands.checks import hosts
+from ad_kit.core.checks import CheckEvidence, append_captured_evidence
+from ad_kit.core.finding import Finding
 
 
 def _tgt(length):
@@ -84,3 +89,31 @@ def test_nopac_stops_all_requests_after_auth_failure(monkeypatch, tmp_path):
     assert "Skipped" in skipped
     assert "no request was sent" in skipped
     assert "request failed" not in skipped
+
+
+def test_nopac_screenshot_preserves_ticket_sizes_and_result(monkeypatch):
+    finding = Finding("NOPAC-001", "Title", "Commentary", "Fix")
+    finding.affected_assets.append("192.0.2.1")
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "192.0.2.1", "standard_user": "user", "domain": "example.test",
+    })
+    monkeypatch.setattr(hosts, "progress", lambda *_args: nullcontext())
+    recorded = []
+    monkeypatch.setattr(hosts, "record_findings", recorded.extend)
+
+    def check(*_args):
+        append_captured_evidence([CheckEvidence(
+            "nopac-192.0.2.1", [], "Result: Vulnerable", "",
+        )])
+        return ([{
+            "dc_ip": "192.0.2.1", "with_pac_size": 1800,
+            "without_pac_size": 1700, "status": "Vulnerable",
+        }], [finding])
+
+    monkeypatch.setattr(hosts, "nopac_check", check)
+    hosts.run_nopac_checks("secret")
+    step = recorded[0].screenshot_steps[0]
+    assert step.table is not None
+    assert step.table.rows == [("PAC requested", "1800 bytes"), ("PAC not requested", "1700 bytes")]
+    assert "Assessment: Vulnerable" in step.output
+    assert "`getKerberosTGT`" in recorded[0].technical_details
