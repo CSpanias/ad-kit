@@ -248,12 +248,42 @@ def screenshot_card_image_pages(finding: Finding) -> list[str]:
     ]
 
 
+def _technical_details_html(text: str) -> str:
+    inline_pattern = re.compile(r"(?P<fence>`+)(?P<code>.*?)(?P=fence)|\*\*(?P<bold>[^*\n]+)\*\*")
+
+    def inline(value: str) -> str:
+        parts = []
+        end = 0
+        for match in inline_pattern.finditer(value):
+            parts.append(escape(value[end:match.start()]))
+            code = match.group("code")
+            if code is not None:
+                if code.startswith(" ") and code.endswith(" "):
+                    code = code[1:-1]
+                parts.append(f"<code>{escape(code)}</code>")
+            else:
+                parts.append(f"<strong>{escape(match.group('bold'))}</strong>")
+            end = match.end()
+        parts.append(escape(value[end:]))
+        return "".join(parts)
+
+    blocks = []
+    for paragraph in text.strip().split("\n\n"):
+        lines = paragraph.splitlines()
+        if lines and all(line.startswith("- ") for line in lines):
+            blocks.append("<ul>" + "".join(f"<li>{inline(line[2:])}</li>" for line in lines) + "</ul>")
+        elif paragraph:
+            blocks.append(f'<div class="text">{inline(paragraph)}</div>')
+    return '<div class="technical-details">' + "".join(blocks) + "</div>"
+
+
 def _commentary_html(commentary: str) -> str:
     parts = re.split(r"(?m)^### ([^\n]+)$", format_paragraphs(commentary))
     if len(parts) == 1:
         return f'<div class="text">{escape(parts[0])}</div>'
     return "".join(
         f"<h3>{escape(part)}</h3>" if index % 2 else
+        _technical_details_html(part) if index and parts[index - 1] == "Technical details" else
         f'<div class="text">{escape(part.strip())}</div>' if part.strip() else ""
         for index, part in enumerate(parts)
     )
@@ -422,6 +452,7 @@ def render_html(findings: list[Finding], incomplete: list[str] | None = None) ->
     {_SCREENSHOT_CSS}
     .copy-controls {{ margin: .75rem 0; }}
     .text {{ white-space: pre-wrap; line-height: 1.55; }}
+    .technical-details code {{ overflow-wrap: anywhere; }}
     .table-container {{ overflow-x: auto; margin-top: 1rem; }}
     table {{ border-collapse: collapse; width: 100%; }}
     th, td {{ border: 1px solid #dce3ed; padding: .5rem; text-align: left; }}

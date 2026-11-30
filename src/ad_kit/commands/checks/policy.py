@@ -616,9 +616,9 @@ def run_password_policy_checks(
         "password-policy-resultant": {"msds-resultantpso"},
     }
     subjects = {
-        "password-policy": "the default domain policy",
-        "password-policy-fine-grained": "fine-grained password policies",
-        "password-policy-resultant": "the testing account's resultant policy",
+        "password-policy": "Default domain policy",
+        "password-policy-fine-grained": "Fine-grained password policies",
+        "password-policy-resultant": "Testing account's resultant policy",
     }
 
     def inline_code(value: str) -> str:
@@ -629,14 +629,21 @@ def run_password_policy_checks(
         padding = " " if value.startswith("`") or value.endswith("`") else ""
         return f"{fence}{padding}{value}{padding}{fence}"
 
-    technical_details = []
-    previous_target = None
+    def captured_text(value: str) -> str:
+        try:
+            decoded = ast.literal_eval(value)
+        except (SyntaxError, ValueError):
+            return value
+        return ascii(decoded)[1:-1] if isinstance(decoded, str) else value
+
+    queries: list[tuple[str | None, str, str, list[str]]] = []
     for record in policy_evidence:
         if record.name not in subjects:
             continue
         captured_lines = record.stdout.splitlines()
         fields = {}
         lines: list[str] = []
+        returned: list[str] = []
         unassigned_object = False
         for index, line in enumerate(captured_lines):
             name, separator, value = line.partition(": ")
@@ -645,7 +652,7 @@ def run_password_policy_checks(
             if name in {"Target", "Bind response", "Search response"}:
                 fields[name] = value
             elif name == "Filter":
-                lines.append(f"- LDAP filter: {inline_code(value)}")
+                lines.append(f"- Filter: {inline_code(value)}")
             elif name == "Object" and record.name == "password-policy-fine-grained":
                 object_lines = []
                 next_index = index + 1
@@ -674,16 +681,24 @@ def run_password_policy_checks(
                     len(matches) == 1 and matches[0].assignments_seen
                     and not matches[0].applies_to and matches[0] is not resultant_pso
                 )
-                lines.append(f"- Policy object: {inline_code(value)}")
+                lines.append(f"- Policy object: {inline_code(captured_text(value))}")
             elif name == "Error":
                 lines.append(f"- Query error: {inline_code(value)}")
             elif (
                 name.startswith("  ")
                 and name.strip().partition(";")[0].casefold() in attribute_sets[record.name]
             ):
-                if unassigned_object and name.strip().casefold() != "name":
+                attribute = name.strip()
+                if record.name == "password-policy-fine-grained" and (
+                    attribute.casefold() == "name" or unassigned_object
+                ):
                     continue
-                lines.append(f"- {name.strip()}: {inline_code(value)}")
+                if record.name == "password-policy":
+                    returned.append(inline_code(f"{attribute}={captured_text(value)}"))
+                else:
+                    lines.append(f"- {attribute}: {inline_code(captured_text(value))}")
+        if returned:
+            lines.append("- Returned: " + "; ".join(returned) + ".")
         if record.name == "password-policy-fine-grained" and any(
             line.startswith("Search response: success;") for line in captured_lines
         ):
@@ -699,22 +714,18 @@ def run_password_policy_checks(
         if record.name == "password-policy-resultant" and resultant_checked and not resultant_dn:
             lines.append("- msDS-ResultantPSO: not returned.")
         if lines or fields:
-            action = (
-                "was performed" if fields.get("Search response", "").startswith("success;")
-                else "was attempted"
-            )
-            intro = f"An LDAP query for {subjects[record.name]} {action}"
+            intro = f"**{subjects[record.name]}**"
+            if not fields.get("Search response", "").startswith("success;"):
+                intro += " (query attempted)"
             target = fields.get("Target")
-            if target and target != previous_target:
-                intro += f" against domain controller {inline_code(target)}"
-            previous_target = target
+            account = ""
             identity = fields.get("Bind response", "")
             if identity.startswith("authenticated as "):
                 captured_identity = identity.removeprefix("authenticated as ")
                 try:
                     decoded_identity = ast.literal_eval(captured_identity)
                 except (SyntaxError, ValueError):
-                    intro += f", authenticated as {inline_code(captured_identity)} (unparsed)"
+                    account = f" — authenticated as {inline_code(captured_identity)} (unparsed)"
                 else:
                     if isinstance(decoded_identity, str):
                         if decoded_identity.startswith("u:"):
@@ -722,9 +733,22 @@ def run_password_policy_checks(
                                 decoded_identity[2:].rsplit("\\", 1)[-1].split("@", 1)[0]
                             )
                         captured_identity = ascii(decoded_identity)[1:-1]
-                    intro += f", authenticated as {inline_code(captured_identity)}"
-            technical_details.append(intro + "." + ("\n\n" + "\n".join(lines) if lines else ""))
-    if technical_details:
+                    account = f" — authenticated as {inline_code(captured_identity)}"
+            queries.append((target, intro, account, lines))
+    if queries:
+        targets = {target for target, _, _, _ in queries}
+        shared_target = next(iter(targets)) if len(targets) == 1 else None
+        technical_details = []
+        if shared_target:
+            technical_details.append(
+                f"The following LDAP queries targeted domain controller {inline_code(shared_target)}."
+            )
+        for target, intro, account, lines in queries:
+            if target and not shared_target:
+                intro += f" — domain controller {inline_code(target)}"
+            technical_details.append(
+                intro + account + ":" + ("\n\n" + "\n".join(lines) if lines else "")
+            )
         commentary.append("### Technical details\n\n" + "\n\n".join(technical_details))
 
     finding.commentary = "\n\n".join(commentary)

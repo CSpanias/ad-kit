@@ -507,7 +507,7 @@ def test_nonzero_minimum_age_does_not_claim_immediate_changes(monkeypatch):
 
 @pytest.mark.parametrize("resultant_fails", [False, True])
 @pytest.mark.parametrize("assigned", [False, True])
-@pytest.mark.parametrize("resultant_target", ["dc", "dc2"])
+@pytest.mark.parametrize("resultant_target", ["dc", "dc2", None])
 def test_policy_commentary_contains_captured_technical_details(
     monkeypatch, resultant_fails, assigned, resultant_target,
 ):
@@ -547,7 +547,8 @@ def test_policy_commentary_contains_captured_technical_details(
 
     def resultant(*_args):
         captured("password-policy-resultant", "\n".join([
-            f"Target: {resultant_target}", "Filter: (sAMAccountName=user)",
+            *([f"Target: {resultant_target}"] if resultant_target else []),
+            "Filter: (sAMAccountName=user)",
             f"Bind response: authenticated as {admin_identity}",
             "Error: LDAP query failed" if resultant_fails else
             "Search response: success; 1 entries returned",
@@ -570,24 +571,30 @@ def test_policy_commentary_contains_captured_technical_details(
 
     commentary = findings[0].commentary
     assert "### Technical details" in commentary
-    assert "An LDAP query for the default domain policy was performed" in commentary
-    assert "domain controller `dc`, authenticated as `user`" in commentary
+    assert "**Default domain policy**" in commentary
+    assert "authenticated as `user`" in commentary
     assert commentary.count("authenticated as `admin`") == 2
-    assert commentary.count("domain controller `dc`") == 1
-    assert ("domain controller `dc2`" in commentary) == (resultant_target == "dc2")
+    if resultant_target == "dc":
+        assert "The following LDAP queries targeted domain controller `dc`." in commentary
+        assert commentary.count("domain controller `dc`") == 1
+    else:
+        assert "The following LDAP queries targeted" not in commentary
+        assert commentary.count("domain controller `dc`") == 2
+        assert ("domain controller `dc2`" in commentary) == (resultant_target == "dc2")
     assert "u:EXAMPLE" not in commentary
-    assert "LDAP filter: `(objectClass=domainDNS)`" in commentary
+    assert "- Filter: `(objectClass=domainDNS)`" in commentary
     assert "Search base:" not in commentary
     assert "Search response:" not in commentary
     assert "DC=password" not in commentary
-    assert "minPwdAge: `'0'`" in commentary
-    assert "pwdHistoryLength: `'4'`" in commentary
+    assert "- Returned: `minPwdAge=0`; `pwdHistoryLength=4`." in commentary
     assert "maxPwdAge" not in commentary
     assert "sAMAccountName: `'user'`" not in commentary
     assert "userPrincipalName:" not in commentary
+    assert "- name:" not in commentary
+    assert "- Policy object: `CN=Staff,DC=example,DC=test`" in commentary
     if assigned:
-        assert "msDS-MinimumPasswordAge: `'0'`" in commentary
-        assert "msDS-PSOAppliesTo: `'CN=Staff,DC=example,DC=test'`" in commentary
+        assert "msDS-MinimumPasswordAge: `0`" in commentary
+        assert "msDS-PSOAppliesTo: `CN=Staff,DC=example,DC=test`" in commentary
     else:
         assert "msDS-MinimumPasswordAge" not in commentary
         assert "msDS-PasswordSettingsPrecedence" not in commentary
@@ -595,9 +602,13 @@ def test_policy_commentary_contains_captured_technical_details(
     assert ("msDS-ResultantPSO: not returned." in commentary) != resultant_fails
     if resultant_fails:
         assert "Query error: `LDAP query failed`" in commentary
+        assert "**Testing account's resultant policy** (query attempted)" in commentary
         assert incomplete
     assert "### Technical details" in format_finding_sections(findings[0])["Commentary"]
-    assert "<h3>Technical details</h3>" in render_html(findings)
+    report = render_html(findings)
+    assert "<h3>Technical details</h3>" in report
+    assert "<strong>Default domain policy</strong>" in report
+    assert "<li>Filter: <code>(objectClass=domainDNS)</code></li>" in report
 
 
 def test_password_policy_screenshots_show_readable_observations_per_policy(monkeypatch):
