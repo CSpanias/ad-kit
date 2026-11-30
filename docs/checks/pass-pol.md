@@ -76,9 +76,10 @@ cycling in the context of that policy's reported password history. Review the
 baseline and each finding in the context of the organisation's requirements
 and other password controls.
 
-The finding's technical details include the captured LDAP target, authenticated
-identity, search filter, and relevant returned attributes for the
-default policy, fine-grained policies, and testing account where queried.
+The finding's technical details include the captured LDAP target, the account
+name derived from the authenticated identity, the search filter, and relevant
+returned attributes for the default policy, fine-grained policies, and testing
+account where queried.
 Intervals in the LDAP response are shown as returned; the readable policy
 settings are shown separately in the screenshot evidence.
 

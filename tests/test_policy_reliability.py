@@ -507,11 +507,16 @@ def test_nonzero_minimum_age_does_not_claim_immediate_changes(monkeypatch):
 
 @pytest.mark.parametrize("resultant_fails", [False, True])
 @pytest.mark.parametrize("assigned", [False, True])
-def test_policy_commentary_contains_captured_technical_details(monkeypatch, resultant_fails, assigned):
+@pytest.mark.parametrize("resultant_target", ["dc", "dc2"])
+def test_policy_commentary_contains_captured_technical_details(
+    monkeypatch, resultant_fails, assigned, resultant_target,
+):
     values, _ = _assess_policy(minimum_age="0 minutes", password_history="4")
     groups = ["CN=Staff,DC=example,DC=test"] if assigned else None
     _patch_ldap_search(monkeypatch, [_pso_entry(name="Staff", minimum_age="0", applies_to=groups)])
     policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
+    user_identity = ascii("u:EXAMPLE\\user")
+    admin_identity = ascii("u:EXAMPLE\\admin")
 
     def captured(name, output):
         checks.append_captured_evidence([checks.CheckEvidence(name, [], output, "")])
@@ -520,7 +525,8 @@ def test_policy_commentary_contains_captured_technical_details(monkeypatch, resu
         captured("password-policy", "\n".join([
             "Target: dc", "Bind: authenticated NTLM/SASL; password not recorded",
             "Filter: (objectClass=domainDNS)", "Search base: DC=example,DC=test",
-            "Bind response: authenticated as 'user'", "Search response: success; 1 entries returned",
+            f"Bind response: authenticated as {user_identity}",
+            "Search response: success; 1 entries returned",
             "Object: 'DC=password,DC=test'", "  minPwdAge: '0'", "  pwdHistoryLength: '4'",
             "  maxPwdAge: '-999'", "  pwdProperties: '1'",
         ]))
@@ -529,7 +535,7 @@ def test_policy_commentary_contains_captured_technical_details(monkeypatch, resu
     def fine_grained(*_args):
         lines = [
             "Target: dc", "Filter: (objectClass=msDS-PasswordSettings)",
-            "Bind response: authenticated as 'admin'",
+            f"Bind response: authenticated as {ascii('u:admin@example.test')}",
             "Search response: success; 1 entries returned",
             "Object: 'CN=Staff,DC=example,DC=test'", "  name: 'Staff'",
             "  msDS-PasswordSettingsPrecedence: '1'", "  msDS-MinimumPasswordAge: '0'",
@@ -541,11 +547,12 @@ def test_policy_commentary_contains_captured_technical_details(monkeypatch, resu
 
     def resultant(*_args):
         captured("password-policy-resultant", "\n".join([
-            "Target: dc", "Filter: (sAMAccountName=user)",
-            "Bind response: authenticated as 'admin'",
+            f"Target: {resultant_target}", "Filter: (sAMAccountName=user)",
+            f"Bind response: authenticated as {admin_identity}",
             "Error: LDAP query failed" if resultant_fails else
             "Search response: success; 1 entries returned",
             "Object: 'CN=user,DC=example,DC=test'", "  sAMAccountName: 'user'",
+            "  userPrincipalName: 'user@example.test'",
         ]))
         if resultant_fails:
             raise CheckExecutionError("password-policy-resultant", [], stderr="LDAP query failed")
@@ -564,7 +571,11 @@ def test_policy_commentary_contains_captured_technical_details(monkeypatch, resu
     commentary = findings[0].commentary
     assert "### Technical details" in commentary
     assert "An LDAP query for the default domain policy was performed" in commentary
-    assert "domain controller `dc`, authenticated as `'user'`" in commentary
+    assert "domain controller `dc`, authenticated as `user`" in commentary
+    assert commentary.count("authenticated as `admin`") == 2
+    assert commentary.count("domain controller `dc`") == 1
+    assert ("domain controller `dc2`" in commentary) == (resultant_target == "dc2")
+    assert "u:EXAMPLE" not in commentary
     assert "LDAP filter: `(objectClass=domainDNS)`" in commentary
     assert "Search base:" not in commentary
     assert "Search response:" not in commentary
@@ -572,6 +583,8 @@ def test_policy_commentary_contains_captured_technical_details(monkeypatch, resu
     assert "minPwdAge: `'0'`" in commentary
     assert "pwdHistoryLength: `'4'`" in commentary
     assert "maxPwdAge" not in commentary
+    assert "sAMAccountName: `'user'`" not in commentary
+    assert "userPrincipalName:" not in commentary
     if assigned:
         assert "msDS-MinimumPasswordAge: `'0'`" in commentary
         assert "msDS-PSOAppliesTo: `'CN=Staff,DC=example,DC=test'`" in commentary
@@ -583,8 +596,6 @@ def test_policy_commentary_contains_captured_technical_details(monkeypatch, resu
     if resultant_fails:
         assert "Query error: `LDAP query failed`" in commentary
         assert incomplete
-    else:
-        assert "An omitted attribute can also reflect directory read permissions." in commentary
     assert "### Technical details" in format_finding_sections(findings[0])["Commentary"]
     assert "<h3>Technical details</h3>" in render_html(findings)
 
@@ -801,7 +812,7 @@ def test_default_policy_presumption_is_reported_for_testing_account(monkeypatch)
     assert "No `msDS-ResultantPSO` attribute was returned for testing account `user`" in (
         findings[0].commentary
     )
-    assert "default domain password policy is used for this assessment" in (
+    assert "default domain password policy applied to that account" in (
         findings[0].commentary
     )
     assert "No msDS-ResultantPSO attribute was returned for Standard User 'user';" in (
@@ -821,7 +832,7 @@ def test_missing_resultant_policy_qualifies_expected_assignment(monkeypatch):
 
     findings, _ = _run_policy(monkeypatch, values)
 
-    assert "default domain password policy is used for this assessment" in (
+    assert "default domain password policy applied to that account" in (
         findings[0].commentary
     )
     assert "If a fine-grained policy is expected for this account" in findings[0].commentary
@@ -1044,7 +1055,7 @@ def test_unassigned_policy_is_not_reported_as_mitigating_default_weakness(monkey
         if "No assigned users or groups were reported" in paragraph
     )
     assert "No `msDS-ResultantPSO` attribute was returned for testing account `user`" in paragraph
-    assert "default domain password policy is used for this assessment" in paragraph
+    assert "default domain password policy applied to that account" in paragraph
     assert "confirmed" not in paragraph
     assert "precedence" not in commentary
     assert "Verify" not in commentary

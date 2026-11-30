@@ -1,3 +1,4 @@
+import ast
 import re
 
 import typer
@@ -471,8 +472,7 @@ def run_password_policy_checks(
         if not resultant_dn:
             resultant_detail = (
                 f"No `msDS-ResultantPSO` attribute was returned for testing account `{user}`, "
-                "so the default domain password policy is used for this assessment. "
-                "An omitted attribute can also reflect directory read permissions."
+                "indicating that the default domain password policy applied to that account."
             )
             if any(pso.applies_to for pso in fine_grained):
                 resultant_detail += (
@@ -613,7 +613,7 @@ def run_password_policy_checks(
             *(pso_attributes[setting].casefold()
               for setting in relevant_settings if setting in pso_attributes),
         },
-        "password-policy-resultant": {"samaccountname", "userprincipalname", "msds-resultantpso"},
+        "password-policy-resultant": {"msds-resultantpso"},
     }
     subjects = {
         "password-policy": "the default domain policy",
@@ -630,6 +630,7 @@ def run_password_policy_checks(
         return f"{fence}{padding}{value}{padding}{fence}"
 
     technical_details = []
+    previous_target = None
     for record in policy_evidence:
         if record.name not in subjects:
             continue
@@ -703,11 +704,25 @@ def run_password_policy_checks(
                 else "was attempted"
             )
             intro = f"An LDAP query for {subjects[record.name]} {action}"
-            if "Target" in fields:
-                intro += f" against domain controller {inline_code(fields['Target'])}"
+            target = fields.get("Target")
+            if target and target != previous_target:
+                intro += f" against domain controller {inline_code(target)}"
+            previous_target = target
             identity = fields.get("Bind response", "")
             if identity.startswith("authenticated as "):
-                intro += f", authenticated as {inline_code(identity.removeprefix('authenticated as '))}"
+                captured_identity = identity.removeprefix("authenticated as ")
+                try:
+                    decoded_identity = ast.literal_eval(captured_identity)
+                except (SyntaxError, ValueError):
+                    intro += f", authenticated as {inline_code(captured_identity)} (unparsed)"
+                else:
+                    if isinstance(decoded_identity, str):
+                        if decoded_identity.startswith("u:"):
+                            decoded_identity = (
+                                decoded_identity[2:].rsplit("\\", 1)[-1].split("@", 1)[0]
+                            )
+                        captured_identity = ascii(decoded_identity)[1:-1]
+                    intro += f", authenticated as {inline_code(captured_identity)}"
             technical_details.append(intro + "." + ("\n\n" + "\n".join(lines) if lines else ""))
     if technical_details:
         commentary.append("### Technical details\n\n" + "\n\n".join(technical_details))
