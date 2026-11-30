@@ -22,6 +22,7 @@ AD security reviews and generating consistent assessment output.
 - SCP command generation for artefact retrieval
 - Automated Active Directory security assessment checks
 - Offline HTML and JSON findings reports with supporting evidence
+- Optional PNG exports of screenshot evidence
 
 ## Installation
 
@@ -103,6 +104,7 @@ $ ad-kit -h
      ad-kit check ldap
      ad-kit check ldap smb pass-pol
      ad-kit check all --exclude maq dns
+     ad-kit check all --screenshot-images
 ```
 
 `tools` displays all tools registered in AD-Kit and their installation source:
@@ -150,6 +152,7 @@ $ ad-kit check -h
 ╭─Options──────────────────────────────────────────────────────────────────────╮
 │ --workers   Parallel check workers (1-16; default: 4).                       │
 │ --exclude   Exclude space-separated checks; place this option last.          │
+│ --screenshot-images   Export screenshot evidence as PNG images.              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
 ╭─Commands─────────────────────────────────────────────────────────────────────╮
@@ -176,3 +179,18 @@ $ ad-kit check -h
 │ script-path            Execute user logon script path checks (alias).         │
 ╰─────────────────────────────────────────────────────────────────────────────╯
 ```
+
+### Screenshot evidence
+
+The HTML report includes a collapsed **Screenshot evidence** view for each
+finding. To also export the captured evidence as PNG images, run:
+
+```bash
+ad-kit check all --screenshot-images
+```
+
+Before checks start, ad-kit offers to install any missing Playwright and
+Chromium dependencies. Images are written to `ad-kit/images/` after the checks.
+They can contain sensitive assessment data; review them before sharing.
+See the [check documentation](docs/commands/check.md#screenshot-evidence)
+for filenames, installation details, and limitations.

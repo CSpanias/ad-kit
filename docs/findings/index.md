@@ -15,6 +15,8 @@ screenshot-ready output is unavailable, the view says so rather than presenting
 report prose as probe output. These views contain assessment data and should be
 handled like the rest of the report. Other report sections and saved evidence
 files may contain sensitive data and must also be protected.
+Captured cards can optionally be exported as PNG images with
+[`--screenshot-images`](../commands/check.md#screenshot-evidence).
 
 ## Finding Categories
 
