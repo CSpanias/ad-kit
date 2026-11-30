@@ -518,6 +518,26 @@ def test_smb_introduction_covers_all_observed_findings_without_assuming_dc_scope
     assert "widespread" not in intro
 
 
+@pytest.mark.parametrize("prefix", ["ASREP", "KERB"])
+def test_fold_roast_findings_keeps_privileged_screenshot_and_all_account_list(prefix):
+    base = Finding(
+        f"{prefix}-001", "Base", "", "",
+        evidence_table=EvidenceTable("", ("Account",), [("alice",), ("bob",)]),
+        screenshot_steps=[ScreenshotStep("base")], technical_details="base details",
+    )
+    variant = Finding(
+        f"{prefix}-002", "Privileged", "", "",
+        evidence_table=EvidenceTable("", ("Account", "Group"), [("alice", "Domain Admins")]),
+        screenshot_steps=[ScreenshotStep("privileged")], technical_details="privileged details",
+    )
+    merged = results._fold_base_findings([base, variant])
+    assert len(merged) == 1
+    assert merged[0].evidence_table.list_items() == ["alice (Domain Admins)", "bob"]
+    assert [step.title for step in merged[0].screenshot_steps] == ["privileged"]
+    assert merged[0].technical_details == "privileged details"
+    assert "<li>alice (Domain Admins)</li>" in html._evidence_table(merged[0].evidence_table)
+
+
 @pytest.mark.parametrize(("category", "ids", "expanded"), [
     ("smb", ["SMB-002", "SMB-003"], "Server Message Block (SMB)"),
     ("ldap", ["LDAP-002", "LDAP-003"], "Lightweight Directory Access Protocol (LDAP)"),

@@ -153,6 +153,7 @@ def kerberoast_check(
                     (account, ", ".join(groups.get(account.casefold(), [])) or "-")
                     for account in accounts
                 ],
+                list_pairs=True,
             )
 
         privileged_accounts = [
@@ -173,6 +174,7 @@ def kerberoast_check(
                     (account, ", ".join(groups[account.casefold()]))
                     for account in sorted(privileged_accounts)
                 ],
+                list_pairs=True,
             )
             finding.evidence_in_commentary = True
 

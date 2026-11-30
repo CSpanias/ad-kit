@@ -617,7 +617,8 @@ def test_policy_commentary_contains_captured_technical_details(
     assert "Search base:" not in commentary
     assert "Search response:" not in commentary
     assert "DC=password" not in commentary
-    assert "- Returned: `minPwdAge=0`; `pwdHistoryLength=4`." in commentary
+    assert "- minPwdAge: `0`" in commentary
+    assert "- pwdHistoryLength: `4`" in commentary
     assert "maxPwdAge" not in commentary
     assert "sAMAccountName: `'user'`" not in commentary
     assert "userPrincipalName:" not in commentary
@@ -682,10 +683,11 @@ def test_password_policy_screenshots_show_readable_observations_per_policy(monke
     assert ("Lockout Duration", "30 minutes (not applicable while lockout is disabled)") in (
         unassigned.table.rows
     )
-    assert "Assignments: None reported" in unassigned.output
+    assert ("Precedence", "1") in unassigned.table.rows
+    assert ("Assignments", "None reported") in unassigned.table.rows
     assert "Full evidence:" not in unassigned.output
     assert not unassigned.highlighted_rows
-    assert "Reported assignments:\n  CN=Staff,DC=example,DC=test" in assigned.output
+    assert ("Reported assignments", "CN=Staff,DC=example,DC=test") in assigned.table.rows
     assert "Assignments do not establish the effective policy" in assigned.output
     assert assigned.table.rows.index(("Lockout Threshold", "0 (lockout disabled)")) in (
         assigned.highlighted_rows
@@ -723,8 +725,8 @@ def test_password_policy_screenshot_preserves_unknown_and_partial_assignments(mo
     assert "[REDACTED]-policy" in step.title
     assert "Policy enumeration: Incomplete" in step.output
     assert ("Complexity", "Unknown") in step.table.rows
-    assert "Reported assignments (incomplete):" in step.output
-    assert "CN=[REDACTED]-group" in step.output
+    assert any(label == "Reported assignments (incomplete)" and "CN=[REDACTED]-group" in value
+               for label, value in step.table.rows)
     assert gaps
 
 
@@ -745,8 +747,9 @@ def test_screenshot_identifies_resultant_policy_only_for_testing_account(monkeyp
     monkeypatch.setattr(policy, "resultant_policy_name", lambda *_args: "Strong policy")
     findings, _ = _run_policy(monkeypatch, values)
 
-    output = findings[0].screenshot_steps[0].output
-    assert "Assignments: None reported" in output
+    step = findings[0].screenshot_steps[0]
+    output = step.output
+    assert ("Assignments", "None reported") in step.table.rows
     assert "Resultant policy for testing account: user" in output
     assert "Resultant evidence:" not in output
 

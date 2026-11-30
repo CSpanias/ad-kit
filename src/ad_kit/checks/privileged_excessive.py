@@ -200,9 +200,9 @@ def privileged_excessive_check(
             f"The domain contained {count_text(enabled_users)} enabled user "
             f"{count_form(enabled_users, 'account', 'accounts')} "
             "following exclusion of testing accounts used during the assessment. "
-            "The following privileged groups met AD-Kit's review criteria. "
-            "Other members include disabled or unmatched user accounts and other object types. "
-            "Temporary or otherwise approved access requires confirmation:",
+            "In the table, Other includes disabled or unmatched user accounts and "
+            "other object types. Temporary or otherwise approved access requires "
+            "confirmation. The following groups met AD-Kit's review criteria:",
             ("Group", "Enabled Users", "% Enabled Users", "Groups", "Computers", "Other", "Reason"),
             review_groups,
         )

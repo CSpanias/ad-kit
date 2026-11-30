@@ -179,6 +179,7 @@ def asreproast_privileged_check(
                 (account, ", ".join(groups[account.casefold()]))
                 for account in privileged_accounts
             ],
+            list_pairs=True,
         )
         finding.evidence_in_commentary = True
         findings.append(finding)

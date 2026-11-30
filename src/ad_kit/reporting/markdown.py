@@ -93,6 +93,8 @@ def format_evidence(finding: Finding, heading: str) -> str:
         for table in tables:
             parts.extend(filter(None, [
                 table.introduction,
+                _format_table(("Item",), [(item,) for item in table.list_items()])
+                if table.list_pairs else
                 _format_table(table.columns, table.rows[:table.display_limit]),
                 f"**Note:** {table.omission_note}" if table.omission_note else "",
             ]))

@@ -155,6 +155,16 @@ def test_anonymous_smb_table_keeps_partial_errors_and_omission_count():
         "SAMR RPC account enumeration", "No entries returned\nResult: user enumeration denied"
     )
     assert highlighted == (2,)
+    assert unauthenticated._anonymous_smb_detail(*rows[1]) == (
+        "- Session: SMB login with empty username and password (null)"
+    )
+    assert unauthenticated._anonymous_smb_detail(*rows[2]) == (
+        "- SRVS RPC share-name enumeration: `share-0`, `share-1`, `share-2`, `share-3`, "
+        "(+2 more entries), Error: connection interrupted"
+    )
+    assert unauthenticated._anonymous_smb_detail("SAMR", "alice\nbob") == (
+        "- SAMR: `alice`, `bob`"
+    )
 
 
 def test_writable_smb_screenshot_budgets_rows_and_counts_hidden_shares_and_errors():
@@ -194,8 +204,8 @@ def test_asrep_details_only_include_relevant_accounts_and_redacted_response():
 
     rows = unauthenticated._asrep_evidence_rows(finding, output)
 
-    assert rows == [("alice@example.test", "[REDACTED]")]
-    assert "abc" not in repr(rows) and "bob" not in repr(rows)
+    assert rows == [("alice@example.test", "abc[REDACTED]")]
+    assert "bob" not in repr(rows)
 
 
 def test_asrep_findings_show_only_redacted_responses_for_relevant_accounts(monkeypatch):
@@ -247,13 +257,14 @@ def test_asrep_findings_show_only_redacted_responses_for_relevant_accounts(monke
     assert [row[0] for row in privileged.screenshot_steps[0].table.rows] == [
         "alice@example.test",
     ]
-    assert all(
-        "[REDACTED]" in step.table.rows[0][1]
-        and "abc" not in repr(step.table.rows)
-        and "def" not in repr(step.table.rows)
-        for finding in (base, privileged)
-        for step in finding.screenshot_steps
-    )
+    assert base.screenshot_steps[0].table.rows == [
+        ("alice@example.test", "abc[REDACTED]"),
+        ("bob@example.test", "def[REDACTED]"),
+    ]
+    assert privileged.screenshot_steps[0].table.rows == [
+        ("alice@example.test", "abc[REDACTED]", "Domain Admins"),
+    ]
+    assert "GetNPUsers.py" in privileged.technical_details
     assert "bob@example.test" not in privileged.technical_details
 
 

@@ -90,7 +90,7 @@ def test_html_folds_base_finding_into_privileged_variant(tmp_path):
     results.reset()
 
 
-def test_folding_preserves_distinct_screenshot_tables():
+def test_folding_keeps_only_privileged_screenshot():
     base = Finding("KERB-001", "Kerberoast", "", "")
     variant = Finding("KERB-002", "Kerberoast", "", "")
     base.technical_details = "All accounts query."
@@ -106,8 +106,8 @@ def test_folding_preserves_distinct_screenshot_tables():
 
     folded = results._fold_base_findings([base, variant])
 
-    assert len(folded[0].screenshot_steps) == 2
-    assert folded[0].technical_details == "Privileged accounts query.\n\nAll accounts query."
+    assert folded[0].screenshot_steps == variant.screenshot_steps
+    assert folded[0].technical_details == "Privileged accounts query."
     variant.screenshot_steps = list(base.screenshot_steps)
     assert results._fold_base_findings([base, variant])[0].screenshot_steps == base.screenshot_steps
 

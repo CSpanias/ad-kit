@@ -40,7 +40,6 @@ from ad_kit.core.evidence_view import (
     select_certipy_blocks,
     select_ldap_flag_objects,
     select_ldap_objects,
-    trim_repeated_attribute,
 )
 from ad_kit.core.exceptions import ADKitError
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
@@ -220,8 +219,9 @@ def _apply_finding_presentation(
 
 
 def _kerberoast_screenshot_sample(text: str, names: list[str], limit: int = 5) -> str:
+    lines = text.splitlines()
     rows = [
-        line for line in text.splitlines()
+        line for line in lines
         if any(
             re.match(r"^\S+/\S+\s+" + re.escape(name) + r"\s", line, re.IGNORECASE)
             for name in names
@@ -230,6 +230,13 @@ def _kerberoast_screenshot_sample(text: str, names: list[str], limit: int = 5) -
     shown = rows[:limit]
     if len(rows) > limit:
         shown.append(f"(+{len(rows) - limit} more SPN rows)")
+    header = next((index for index, line in enumerate(lines)
+                   if line.startswith("ServicePrincipalName ")), None)
+    if header is not None and shown:
+        prefix = [lines[header]]
+        if header + 1 < len(lines) and lines[header + 1].startswith("-"):
+            prefix.append(lines[header + 1])
+        shown = prefix + shown
     return "\n".join(shown)
 
 
@@ -310,36 +317,32 @@ def run_privileged_group_checks(
                 finding.id == "PRIV-001" and finding.evidence_table is not None
                 and any(record.name == "privileged-group-review" for record in privilege_evidence)
             ):
-                for group, users, percentage, groups, computers, other, reason in (
-                    finding.evidence_table.rows
-                ):
-                    members = privileged_results["groups"][group]["members"]
-                    sample = [
-                        "  " + escape_evidence_value(
-                            member.replace(std_pass, "[REDACTED]") if std_pass else member
-                        )
-                        for member in members[:5]
+                review_rows: list[tuple[str, ...]] = [
+                    (
+                        group, f"{users} ({percentage})",
+                        f"{groups} {count_form(int(groups), 'group', 'groups')}, "
+                        f"{computers} {count_form(int(computers), 'computer', 'computers')}, "
+                        f"{other} other",
+                        reason,
+                    )
+                    for group, users, percentage, groups, computers, other, reason
+                    in finding.evidence_table.rows
+                ]
+                if std_pass:
+                    review_rows = [
+                        tuple(value.replace(std_pass, "[REDACTED]") for value in row)
+                        for row in review_rows
                     ]
-                    if len(members) > 5:
-                        sample.append(f"  (+{len(members) - 5} more members)")
-                    output = "\n".join([
-                        f"Target: {session_data['dc_ip']}",
-                        "Source: authenticated LDAP searches",
-                        f"Enabled domain users: {privileged_results['enabled_users']}",
-                        f"Enabled group users: {users} ({percentage})",
-                        f"Other objects: {groups} groups, {computers} computers, {other} other",
-                        f"Review criterion: {reason}",
-                        "Group members (all returned object types):",
-                        *(sample or ["  None returned"]),
-                    ])
-                    if std_pass:
-                        output = output.replace(std_pass, "[REDACTED]")
-                    group_label = group.replace(std_pass, "[REDACTED]") if std_pass else group
-                    finding.screenshot_steps.append(ScreenshotStep(
-                        f"Privileged group review: {escape_evidence_value(group_label)}",
-                        output, (r"^Enabled group users:", r"^Review criterion:"),
-                        new_card=True,
-                    ))
+                finding.screenshot_steps.append(ScreenshotStep(
+                    "Privileged group review",
+                    f"Target: {session_data['dc_ip']}\nSource: authenticated LDAP searches\n"
+                    f"Enabled domain users: {privileged_results['enabled_users']}",
+                    new_card=True,
+                    table=EvidenceTable(
+                        "", ("Group", "Enabled users", "Other members", "Review criterion"),
+                        review_rows,
+                    ),
+                ))
                 finding.technical_details = (
                     "- Privileged group membership and enabled user accounts were checked "
                     "using authenticated LDAP searches with Impacket's `LDAPConnection` "
@@ -349,6 +352,43 @@ def run_privileged_group_checks(
                     "testing-account exclusions were applied.\n"
                     "- Counts and review criteria were derived from the query results; "
                     "they do not establish that access is excessive."
+                )
+                continue
+            if finding.id == "PRIV-002" and any(
+                record.name == "privileged-enabled-users" for record in privilege_evidence
+            ):
+                result = privileged_results["admin_count"]
+                members = result["members"]
+                summary_rows: list[tuple[str, ...]] = [
+                    ("Enabled domain users", str(privileged_results["enabled_users"])),
+                    ("Accounts with adminCount=1", str(result["member_count"])),
+                    ("Percentage of enabled users", f"{result['percentage']:.1f}%"),
+                    ("Sample accounts", ", ".join(members[:5]) or "None returned"),
+                ]
+                if len(members) > 5:
+                    summary_rows[-1] = (
+                        summary_rows[-1][0], summary_rows[-1][1] + f" (+{len(members) - 5} more)"
+                    )
+                if std_pass:
+                    summary_rows = [
+                        tuple(value.replace(std_pass, "[REDACTED]") for value in row)
+                        for row in summary_rows
+                    ]
+                finding.screenshot_steps.append(ScreenshotStep(
+                    "Protected account review",
+                    f"Target: {session_data['dc_ip']}\nSource: authenticated LDAP search",
+                    new_card=True,
+                    table=EvidenceTable("", ("Field", "Observed value"), summary_rows),
+                ))
+                _apply_finding_presentation(
+                    finding, "Protected account review", privilege_evidence,
+                    {"privileged-enabled-users"}, include_screenshot_table=False,
+                )
+                finding.technical_details = "\n".join(
+                    "- " + line for record in privilege_evidence
+                    if record.name == "privileged-enabled-users"
+                    for line in _ldap_detail_lines(record.stdout)
+                    if not line.startswith("Bind response:")
                 )
                 continue
             for record in privilege_evidence:
@@ -428,12 +468,18 @@ def run_privileged_group_checks(
                 finding.screenshot_steps.append(ScreenshotStep(
                     f"Built-in {label} account",
                     screenshot_output,
-                    (r"^Status: Enabled.*",),
+                    (r"^Account:.*", r"^sAMAccountName:.*", r"^Status: Enabled.*"),
                 ))
             _apply_finding_presentation(
                 finding, "Built-in account status", builtin_evidence,
                 {"builtin-account-status"},
                 include_screenshot_table=False,
+            )
+            finding.technical_details = "\n".join(
+                "- " + line for record in builtin_evidence
+                if record.name == "builtin-account-status"
+                for line in _ldap_detail_lines(record.stdout)
+                if not line.startswith("Bind response:")
             )
         record_findings(builtin_account_findings)
         administrative_accounts = {
@@ -670,11 +716,6 @@ def run_delegation_checks(
 
     console.print(table)
 
-    _uac = r"\(userAccountControl:1\.2\.840\.113556\.1\.4\.803:={}\)"
-    unconstrained_filter = rf"(?P<hl>{_uac.format(524288)})"
-    transition_filter = rf"(?P<hl>{_uac.format(16777216)})"
-    rbcd_filter = r"(?P<hl>\(msDS-AllowedToActOnBehalfOfOtherIdentity=\*\))"
-
     for finding in findings:
         names = sorted({
             str(row[-1] if finding.id == "DELEG-004" else row[0]).rsplit("\\", 1)[-1]
@@ -685,24 +726,7 @@ def run_delegation_checks(
             "DELEG-002": "Constrained delegation (protocol transition) configuration",
             "DELEG-004": "Resource-based constrained delegation configuration",
         }.get(finding.id, "Delegation configuration")
-        proof = {
-            "DELEG-001": (
-                unconstrained_filter, r"^  sAMAccountName:", r"^  userAccountControl:",
-            ),
-            "DELEG-002": (
-                transition_filter, r"^  sAMAccountName:", r"^  msDS-AllowedToDelegateTo:",
-                r"^  userAccountControl:",
-            ),
-            "DELEG-004": (
-                rbcd_filter, r"^  sAMAccountName:", r"^  msDS-AllowedToActOnBehalfOfOtherIdentity:",
-            ),
-        }.get(finding.id, ())
         if finding.id == "DELEG-003":
-            # Privileged accounts here may be unconstrained, protocol-transition
-            # constrained, or both; reflect the actual type(s) present rather
-            # than a generic label, highlight only the filter clause(s) that
-            # actually apply, and only point at msDS-AllowedToDelegateTo when a
-            # protocol-transition account is actually shown.
             rows = finding.evidence_table.rows if finding.evidence_table else []
             types = [row[1] for row in rows]
             has_unconstrained = any("Unconstrained" in value for value in types)
@@ -716,12 +740,6 @@ def run_delegation_checks(
             ]
             if labels:
                 title = f"Delegation configuration ({', '.join(labels)})"
-            proof = (
-                *((unconstrained_filter,) if has_unconstrained else ()),
-                *((transition_filter,) if has_transition else ()),
-                r"^  sAMAccountName:", r"^  userAccountControl:",
-                *((r"^  msDS-AllowedToDelegateTo:",) if has_transition else ()),
-            )
         details = [
             "- Delegation attributes were checked using authenticated LDAP searches with "
             "Impacket's `LDAPConnection` "
@@ -731,13 +749,45 @@ def run_delegation_checks(
         for record in evidence:
             if record.name != "delegation-find":
                 continue
-            view = (
-                select_ldap_objects(record.stdout, "sAMAccountName", names)
-                if names else record.stdout
-            )
-            finding.screenshot_steps.append(
-                ScreenshotStep(title, format_check_evidence(record, view), proof)
-            )
+            if finding.evidence_table is not None:
+                evidence_table = _bounded_screenshot_table(finding.evidence_table)
+                evidence_table.introduction = ""
+                observations = {}
+                for name in names:
+                    selected = select_ldap_objects(
+                        record.stdout, "sAMAccountName", [name], limit=1, keep_header=False,
+                    )
+                    attributes = []
+                    for line in selected.splitlines():
+                        key, separator, value = line.strip().partition(": ")
+                        if not separator:
+                            continue
+                        if key in {"userAccountControl", "msDS-AllowedToDelegateTo"}:
+                            attributes.append(f"{key}: {value}")
+                        elif key == "msDS-AllowedToActOnBehalfOfOtherIdentity":
+                            attributes.append(f"{key}: returned")
+                    observations[name.casefold()] = "; ".join(attributes) or "Not available"
+                evidence_table.columns += ("LDAP attributes",)
+                evidence_table.rows = [
+                    (*row, observations.get(
+                        str(row[-1] if finding.id == "DELEG-004" else row[0])
+                        .rsplit("\\", 1)[-1].casefold(), "Not available",
+                    ))
+                    for row in evidence_table.rows
+                ]
+                if std_pass:
+                    evidence_table.rows = [
+                        tuple(value.replace(std_pass, "[REDACTED]") for value in row)
+                        for row in evidence_table.rows
+                    ]
+                finding.screenshot_steps.append(ScreenshotStep(
+                    title, f"Target: {session_data['dc_ip']}\nSource: authenticated LDAP search",
+                    table=evidence_table,
+                ))
+            for line in record.stdout.splitlines():
+                if line.startswith(("Filter: ", "Search response: ", "Error: ")):
+                    label, _, value = line.partition(": ")
+                    details.append(f"- {label}: {_inline_code(value)}")
             if names:
                 sample = select_ldap_objects(
                     record.stdout, "sAMAccountName", names, limit=1, keep_header=False,
@@ -836,7 +886,7 @@ def run_kerberoast_checks(
                     safe_record, sample if sample else safe_record.stdout
                 )
                 spn_rows = tuple(
-                    rf"^\S+/\S+ +{re.escape(name)} " for name in names
+                    rf"^\S+/\S+ +(?P<hl>{re.escape(name)})\s" for name in names
                 )
                 finding.screenshot_steps.append(
                     ScreenshotStep(
@@ -845,39 +895,23 @@ def run_kerberoast_checks(
                         wide=True, wrap=False,
                     )
                 )
-            elif finding.id == "KERB-002" and record.name == "privileged-groups":
-                names = _table_names(finding)
-                finding.screenshot_steps.append(ScreenshotStep(
-                    "Privileged group membership",
-                    format_check_evidence(record, condense_groups(
-                        record.stdout,
-                        re.findall(r"^Group: (.+?); members: \d+$", record.stdout, re.MULTILINE),
-                        names, only_with_members=True,
-                    )),
-                    tuple(rf"^  '{re.escape(name)}'$" for name in names) + (r"^Group:",),
-                    wide=True,
-                    wrap=False,
-                ))
-        account_label = (
-            "Privileged accounts with SPNs" if finding.id == "KERB-002"
-            else "Accounts with SPNs"
-        )
-        account_count = (
-            str(len(finding.evidence_table.rows)) if finding.evidence_table else "not available"
-        )
         notes = [
-            f"**Associated accounts**:\n\n- {account_label}: {_inline_code(account_count)}"
+            "- Impacket's `GetUserSPNs.py` "
+            "([https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py]"
+            "(https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py)) "
+            "queried accounts associated with SPNs using authenticated LDAP."
         ]
         if kerberoast_results["privileged_groups"] is None:
             notes.append(
-                "**Privileged membership check**:\n\n"
                 "- The lookup was incomplete; see the assessment's incomplete-check results."
             )
-        _apply_finding_presentation(
-            finding, "Kerberoast account evidence", evidence,
-            {"kerberoast", "privileged-groups"},
-            notes=tuple(notes),
+        elif finding.id == "KERB-002":
+            notes.append("- Privileged group membership was checked using authenticated LDAP.")
+        notes.extend(
+            f"- Command error: {_inline_code(record.stderr.strip())}"
+            for record in evidence if record.name == "kerberoast" and record.stderr.strip()
         )
+        finding.technical_details = "\n".join(notes)
     record_findings(findings)
 
 def run_adcs_checks(
@@ -1016,17 +1050,19 @@ def run_adcs_checks(
                 wide=True,
                 wrap=False,
             ))
-        esc = finding.id.removeprefix("ADCS-")
-        affected_count = len(finding.evidence_table.rows) if finding.evidence_table else 0
-        _apply_finding_presentation(
-            finding, "AD CS affected objects", evidence, {"adcs-find"},
-            notes=(
-                "**Classification**:\n\n"
-                f"- Finding: {_inline_code(esc)}\n"
-                "- Affected objects: "
-                f"{_inline_code(str(affected_count))}",
-            ),
+        finding.technical_details = (
+            "- Certipy's `find` command "
+            "([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy)) "
+            "enumerated certificate authorities and templates using authenticated access.\n"
+            f"- Certipy classified the reported configuration as "
+            f"{_inline_code(finding.id.removeprefix('ADCS-'))}; validate exploitability "
+            "and access before making changes."
         )
+        for record in evidence:
+            if record.name == "adcs-find" and record.stderr.strip():
+                finding.technical_details += (
+                    f"\n- Command error: {_inline_code(record.stderr.strip())}"
+                )
     record_findings(findings)
 
 def run_ldap_info_checks(
@@ -1168,37 +1204,34 @@ def run_ldap_info_checks(
         for record in evidence:
             if record.name != "ldap-info":
                 continue
-            output = re.sub(
-                r"(?im)^(  (?:description|info|userPassword|unixUserPassword): )(?P<value>.*)$",
-                lambda m: (
-                    m.group(1) + m.group("value").lstrip("'\"")[:3] + "[REDACTED]"
-                ),
-                record.stdout,
-            )
-            output = trim_repeated_attribute(output, "objectClass")
-            account_names = [
-                row[0] for row in finding.evidence_table.rows
-                if row[0] != "Unparsed (see evidence)"
-            ]
-            selected = select_ldap_objects(
-                output, "sAMAccountName", account_names
-            ) if account_names else output
+            table = _bounded_screenshot_table(finding.evidence_table)
+            table.introduction = ""
+            if std_pass:
+                table.rows = [
+                    tuple(value.replace(std_pass, "[REDACTED]") for value in row)
+                    for row in table.rows
+                ]
             finding.screenshot_steps.append(
                 ScreenshotStep(
-                    "LDAP information exposure", format_check_evidence(record, selected),
-                    (r"^Filter:", r"^Object:", r"\[REDACTED\]"),
-                    wide=True,
-                    wrap=False,
+                    "LDAP information exposure",
+                    f"Target: {session_data['dc_ip']}\nSource: authenticated LDAP search",
+                    table=table,
                 )
             )
-        _apply_finding_presentation(
-            finding, "LDAP information exposure", evidence, {"ldap-info"},
-            notes=(
-                "**Exposed attributes**:\n\n"
-                f"- Attributes requiring review: {_inline_code(', '.join(sorted(attributes)))}\n"
-                "- Sensitive attribute values in screenshots and evidence tables remain redacted.",
-            ),
-        )
+            details = [
+                f"- {line.split(':', 1)[0]}: {_inline_code(line.split(':', 1)[1].strip())}"
+                for line in _ldap_detail_lines(record.stdout)
+                if line.startswith(("Filter:", "Error:"))
+            ]
+            if record.stderr.strip():
+                details.append(f"- Query error: {_inline_code(record.stderr.strip())}")
+            finding.technical_details = "\n".join([
+                "- Attributes were queried with Impacket's `LDAPConnection` "
+                "([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py]"
+                "(https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)).",
+                *details,
+                "- Sensitive attribute values are redacted in the report.",
+            ])
         findings.append(finding)
 
     record_findings(findings)

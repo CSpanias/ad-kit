@@ -15,13 +15,13 @@ PRIV-001:
 
   commentary: |
     Privileged Active Directory (AD) group membership met AD-Kit's criteria for
-    review. These criteria are assessment heuristics, not official limits or
-    proof that access is excessive. Membership may be required, approved, or
-    temporary; confirm its operational purpose with the organisation.
+    membership review. Privileged groups can grant extensive administrative
+    access, so unnecessary membership increases the number of accounts whose
+    compromise could affect critical systems.
 
-    Privileged groups can grant extensive administrative access. Unnecessary
-    membership increases the number of credentials that could be used to
-    compromise critical systems if an account is compromised.
+    The criteria are assessment heuristics, not official limits or proof that
+    access is excessive. Membership may be required, approved, or temporary;
+    confirm its operational purpose with the organisation.
 
   remediation: |
     To review and reduce unnecessary privileged access, the following actions

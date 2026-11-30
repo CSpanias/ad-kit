@@ -367,7 +367,8 @@ def test_scriptpath_summary_distinguishes_denied_and_missing_files(monkeypatch, 
     assert gaps == [("scriptPath", "two", "File not found")]
 
 
-def test_scriptpath_screenshot_retains_acl_and_incomplete_notes(monkeypatch, tmp_path):
+@pytest.mark.parametrize("error", [None, "ACL query partly failed"])
+def test_scriptpath_screenshot_retains_acl_and_incomplete_notes(monkeypatch, tmp_path, error):
     finding = Finding("SCRIPT-001", "Title", "Commentary", "Fix")
     monkeypatch.setattr(hosts, "require_session", lambda: {
         "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
@@ -381,15 +382,16 @@ def test_scriptpath_screenshot_retains_acl_and_incomplete_notes(monkeypatch, tmp
         "username": "alice", "script_path": "test.ps1",
         "resolved_path": r"\\dc\NETLOGON\test.ps1",
         "acl_entries": ["ALLOW S-1-1-0: WRITE_DATA"],
-        "standard_user_writable": "Yes", "error": "ACL query partly failed",
+        "standard_user_writable": "Yes", "error": error,
     }], [finding]))
 
     hosts.run_scriptpath_checks("password")
     step = recorded[0].screenshot_steps[0]
     assert step.table is not None
     assert ("Standard user write access", "Yes") in step.table.rows
-    assert "ALLOW S-1-1-0: WRITE_DATA" in step.output
-    assert "ACL query partly failed" in step.output
+    assert "ALLOW S-1-1-0: WRITE_DATA" not in step.output
+    assert "ALLOW S-1-1-0: WRITE_DATA" in recorded[0].technical_details
+    assert ("ACL query partly failed" in recorded[0].technical_details) == bool(error)
     assert "`(scriptPath=*)`" in recorded[0].technical_details
 
 

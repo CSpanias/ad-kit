@@ -180,8 +180,7 @@ def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, co
     report = render_html([findings[0], privileged_findings[0]])
     assert "<summary>Evidence</summary>" not in report
     assert "<h3>Evidence</h3>" not in report
-    assert "<td>user0</td>" in report
-    assert "<td>Domain Admins</td>" in report
+    assert "<li>user0 (Domain Admins)</li>" in report
     assert f"A total of {count_word} {account_word} configured" in (
         privileged_findings[0].commentary
     )
@@ -881,8 +880,10 @@ def test_delegation_reports_ldap_method_and_returned_object_without_summary_scre
     assert recorded == findings
     for finding in recorded:
         assert len(finding.screenshot_steps) == 1
-        assert finding.screenshot_steps[0].table is None
-        assert "Object: 'CN=Alice,DC=example,DC=test'" in finding.screenshot_steps[0].output
+        assert finding.screenshot_steps[0].table is not None
+        assert finding.screenshot_steps[0].table.rows[0][-1] == "userAccountControl: '524800'"
+        assert "Filter:" not in finding.screenshot_steps[0].output
+        assert "- Filter: `(userAccountControl=*)`" in finding.technical_details
         assert "`LDAPConnection`" in finding.technical_details
         assert "- Returned object (sample): `CN=Alice,DC=example,DC=test`" in (
             finding.technical_details
@@ -1653,18 +1654,15 @@ def test_other_checks_show_known_affected_objects(monkeypatch, tmp_path, kind):
         assert recorded_findings[0].evidence == []
         assert recorded_findings[0].evidence_table is not None
         assert recorded_findings[0].evidence_table.introduction == (
-            "The following table summarises indicated local administrator access:"
+            "The following systems had indicated local administrator access:"
         )
         assert recorded_findings[0].evidence_table.rows == [("WS01",)]
         assert "<li>WS01</li>" in render_html(recorded_findings)
     if kind == "tombstone":
-        assert "on one Domain Controller" in recorded_findings[0].commentary
-        table = recorded_findings[0].evidence_table
+        assert "enumerated one deleted object" in recorded_findings[0].commentary
+        assert "on `DC1`" in recorded_findings[0].commentary
         assert recorded_findings[0].evidence == []
-        assert recorded_findings[0].evidence_in_commentary
-        assert "following Domain Controller (DC):" in table.introduction
-        assert table.columns == ("Host", "Deleted Objects", "sAMAccountNames")
-        assert table.rows == [("DC1", "1", "deleted-user")]
+        assert recorded_findings[0].evidence_table is None
 
 
 @pytest.mark.parametrize(("count", "names", "show_note"), [
@@ -1813,19 +1811,17 @@ def test_privileged_summary_omits_member_list(monkeypatch):
     assert all(member not in text for member in ("alice", "bob", "stale"))
     assert findings in recorded_findings
     steps = findings[0].screenshot_steps
-    assert len(steps) == 2 and len(screenshot_card_image_pages(findings[0])) == 2
-    assert all(step.table is None for step in steps)
+    assert len(steps) == 1 and len(screenshot_card_image_pages(findings[0])) == 1
+    assert steps[0].table is not None
     assert "Enabled domain users: 10" in steps[0].output
-    assert "Enabled group users: 1 (10.0%)" in steps[0].output
-    assert "Group members (all returned object types):" in steps[0].output
-    assert "alice" in steps[0].output and "(+2 more members)" in steps[0].output
-    assert "group6" not in steps[0].output
-    assert "Membership requires validation" in steps[1].output
+    assert ("Domain Admins", "1 (10.0%)", "6 groups, 0 computers, 0 other",
+            "10% or more enabled users") in steps[0].table.rows
+    assert steps[0].table.rows[1][-1] == "Membership requires validation"
     assert "`LDAPConnection`" in findings[0].technical_details
     assert "do not establish that access is excessive" in findings[0].technical_details
     assert len(findings[1].screenshot_steps) == 1
-    assert findings[1].screenshot_steps[0].table is None
-    assert "adminCount:" in findings[1].screenshot_steps[0].output
+    assert ("Accounts with adminCount=1", "1") in findings[1].screenshot_steps[0].table.rows
+    assert "Bind response" not in findings[1].technical_details
 
 
 @pytest.mark.parametrize(("admin_enabled", "guest_enabled"), [

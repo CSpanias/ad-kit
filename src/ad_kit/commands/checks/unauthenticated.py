@@ -34,7 +34,7 @@ from ad_kit.core.console import (
 )
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
-from ad_kit.core.findings import format_counted_commentary, load_finding
+from ad_kit.core.findings import load_finding
 from ad_kit.core.util import (
     count_form,
     count_text,
@@ -103,7 +103,7 @@ def _lines_with_prefixes(output: str, prefixes: tuple[str, ...]) -> list[tuple[s
 def _screenshot_table(
     title: str,
     columns: tuple[str, ...],
-    rows: Sequence[tuple[str, str]],
+    rows: Sequence[tuple[str, ...]],
     *,
     output: str = "",
     highlighted_rows: tuple[int, ...] = (),
@@ -496,33 +496,25 @@ def run_tombstone_checks(
 
     if accessible_objects:
         finding = load_finding("tombstone", "TOMB-001")
-        affected = {result["dc_hostname"].rstrip(".").casefold() for result in accessible_objects}
-        format_counted_commentary(
-            finding, len(affected), "Domain Controller (DC)", "Domain Controllers (DCs)"
-        )
-
-        rows: list[tuple[str, ...]] = []
+        sentences = []
         for result in accessible_objects:
             dc_hostname = result["dc_hostname"]
             deleted_objects = result["deleted_objects"]
-            names = result["sam_account_names"]
-            shown = ", ".join(names[:4])
-            if len(names) > 4:
-                shown += f" (+{len(names) - 4} more)"
-            rows.append((
-                dc_hostname,
-                str(deleted_objects),
-                shown or "-",
-            ))
+            if deleted_objects is None:
+                raise RuntimeError("Accessible deleted-object result has no object count.")
+            sentences.append(
+                f"The standard user {_inline_code(standard_user)} enumerated "
+                f"{count_text(deleted_objects)} deleted "
+                f"{count_form(deleted_objects, 'object', 'objects')} in the Active Directory "
+                f"Deleted Objects container on {_inline_code(dc_hostname)}."
+            )
             finding.affected_assets.append(dc_hostname)
-        finding.evidence_table = EvidenceTable(
-            f"The Standard User `{standard_user}` enumerated deleted objects on the "
-            "following "
-            f"{count_form(len(rows), 'Domain Controller (DC)', 'Domain Controllers (DCs)')}:",
-            ("Host", "Deleted Objects", "sAMAccountNames"),
-            rows,
+        finding.commentary = (
+            " ".join(sentences)
+            + "\n\nDeleted objects may retain directory attributes that disclose information "
+            "about the environment.\n\nThis finding is based on a read-only query. "
+            "No objects were restored or modified."
         )
-        finding.evidence_in_commentary = True
         finding.show_affected_assets = False
 
         finding.affected_assets = sorted(set(finding.affected_assets))
@@ -553,7 +545,7 @@ def run_tombstone_checks(
                 ]
                 technical = _lines_with_prefixes(
                     "\n".join(context),
-                    ("Target: ", "Bind: ", "Bind response: ", "Search base: ", "Filter: ",
+                    ("Target: ", "Bind: ", "Search base: ", "Filter: ",
                      "Control: ", "Search response: "),
                 ) + record_errors
                 technical_details.extend(technical)
@@ -561,7 +553,7 @@ def run_tombstone_checks(
                     "Deleted object access",
                     "\n".join(
                         line for line in context if line.startswith((
-                            "Target: ", "Bind: ", "Bind response: ", "Search base: ",
+                            "Target: ", "Bind: ", "Search base: ",
                             "Filter: ", "Control: ",
                             "Search response: ", "Error: ",
                         ))
@@ -579,7 +571,7 @@ def run_tombstone_checks(
                     highlighted_rows=(0,) if object_rows else (),
                 ))
         finding.technical_details = "\n".join(
-            f"- **{label}:** {_inline_code(value)}"
+            f"- {label}: {_inline_code(value)}"
             for label, value in technical_details
         )
         findings.append(finding)
@@ -701,6 +693,19 @@ def _anonymous_smb_rows(output: str) -> tuple[list[tuple[str, str]], tuple[int, 
     return rows, tuple(highlighted)
 
 
+def _anonymous_smb_detail(label: str, value: str) -> str:
+    if label == "Session":
+        return f"- {label}: {value}"
+    if label in {"Target", "Additional affected hosts"}:
+        return f"- {label}: {_inline_code(value)}"
+    values = [
+        line if line.startswith(("Result:", "Error:", "(+", "No entries"))
+        else _inline_code(line)
+        for line in value.splitlines()
+    ]
+    return f"- {label}: " + ", ".join(values)
+
+
 def _writable_share_rows(output: str) -> list[tuple[str, str]]:
     rows = []
     for line in output.splitlines():
@@ -745,7 +750,8 @@ def _asrep_evidence_rows(finding: Finding, output: str) -> list[tuple[str, str]]
         account = principal.rsplit("$", 1)[-1].partition("@")[0]
         if not account or (finding.id == "ASREP-002" and account.casefold() not in accounts):
             continue
-        rows.append((principal.rsplit("$", 1)[-1], "[REDACTED]"))
+        response = line.partition(":")[2]
+        rows.append((principal.rsplit("$", 1)[-1], response[:3] + "[REDACTED]"))
     return rows
 
 
@@ -1393,10 +1399,15 @@ def run_smb_checks(
                     details = rows
                 if len(matching) > 1:
                     details.append(("Additional affected hosts", str(len(matching) - 1)))
-                finding.technical_details = "\n".join(
-                    f"- {label}: {value if label == 'Method' else _inline_code(value)}"
-                    for label, value in details
-                )
+                if finding.id == "SMB-003":
+                    finding.technical_details = "\n".join(
+                        _anonymous_smb_detail(label, value) for label, value in details
+                    )
+                else:
+                    finding.technical_details = "\n".join(
+                        f"- {label}: {value if label == 'Method' else _inline_code(value)}"
+                        for label, value in details
+                    )
         if finding.screenshot_steps:
             affected_dcs = any(
                 host.rstrip(".").casefold() in dcs for host in finding.affected_assets
@@ -1443,27 +1454,46 @@ def run_asreproast_checks(
             )
         )
 
-    for finding in findings:
+    def add_asrep_evidence(finding: Finding) -> None:
         for record in asrep_evidence:
             if record.name != "asreproast-hashes":
                 continue
             rows = _asrep_evidence_rows(finding, record.stdout)
+            groups_by_account = {
+                row[0].casefold(): row[1]
+                for row in finding.evidence_table.rows if len(row) > 1
+            } if finding.evidence_table else {}
+            columns: tuple[str, ...] = ("Account principal", "Captured response")
+            screenshot_rows: list[tuple[str, ...]] = list(rows)
+            if finding.id == "ASREP-002":
+                columns += ("Privileged group",)
+                screenshot_rows = [
+                    (account, response, groups_by_account.get(
+                        account.partition("@")[0].casefold(), "Unknown"
+                    ))
+                    for account, response in rows
+                ]
             finding.screenshot_steps.append(_screenshot_table(
                 "AS-REP responses",
-                ("Account principal", "Captured response"),
-                rows,
+                columns,
+                screenshot_rows,
                 output="Captured AS-REP responses; response values are redacted.",
             ))
-            finding.technical_details = "\n".join(
-                f"- **Account principal:** {_inline_code(account)}\n"
-                f"  **Captured response:** {_inline_code(response)}"
-                for account, response in rows[:_SCREENSHOT_LIMIT]
+            finding.technical_details = (
+                "- Impacket's `GetNPUsers.py` "
+                "([https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py]"
+                "(https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py)) "
+                "requested AS-REP responses without authentication using the enumerated "
+                "user list.\n"
+                "- Captured response values are redacted; offline cracking was not performed."
             )
-            if len(rows) > _SCREENSHOT_LIMIT:
+            if finding.id == "ASREP-002":
                 finding.technical_details += (
-                    f"\n- **Additional accounts:** "
-                    f"{_inline_code(str(len(rows) - _SCREENSHOT_LIMIT) + ' not shown')}"
+                    "\n- Privileged group membership was checked using authenticated LDAP searches."
                 )
+
+    for finding in findings:
+        add_asrep_evidence(finding)
     record_findings(findings)
     groups: dict[str, list[str]] | None = {}
     if asrep_results["accounts"]:
@@ -1485,26 +1515,7 @@ def run_asreproast_checks(
                     )
                 )
             for finding in privileged_findings:
-                for record in asrep_evidence:
-                    if record.name != "asreproast-hashes":
-                        continue
-                    rows = _asrep_evidence_rows(finding, record.stdout)
-                    finding.screenshot_steps.append(_screenshot_table(
-                        "AS-REP responses",
-                        ("Account principal", "Captured response"),
-                        rows,
-                        output="Captured AS-REP responses; response values are redacted.",
-                    ))
-                    finding.technical_details = "\n".join(
-                        f"- **Account principal:** {_inline_code(account)}\n"
-                        f"  **Captured response:** {_inline_code(response)}"
-                        for account, response in rows[:_SCREENSHOT_LIMIT]
-                    )
-                    if len(rows) > _SCREENSHOT_LIMIT:
-                        finding.technical_details += (
-                            f"\n- **Additional accounts:** "
-                            f"{_inline_code(str(len(rows) - _SCREENSHOT_LIMIT) + ' not shown')}"
-                        )
+                add_asrep_evidence(finding)
             record_findings(privileged_findings)
         except CheckExecutionError as exc:
             record_incomplete("AS-REP privileged membership", "", str(exc))

@@ -505,6 +505,7 @@ def scriptpath_check(
                 (result["resolved_path"], result["username"])
                 for result in writable_results
             ],
+            list_pairs=True,
         )
         finding.evidence_in_commentary = True
         finding.show_affected_assets = False

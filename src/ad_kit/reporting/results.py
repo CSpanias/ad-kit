@@ -101,18 +101,11 @@ def _fold_base_findings(findings: list[Finding]) -> list[Finding]:
                     (row[0], groups.get(row[0].casefold(), "-"))
                     for row in base.evidence_table.rows
                 ],
+                list_pairs=True,
             )
         merged.affected_assets = sorted(
             set(variant.affected_assets) | set(base.affected_assets)
         )
-        merged.screenshot_steps = merged.screenshot_steps + [
-            step for step in base.screenshot_steps
-            if step not in variant.screenshot_steps
-        ]
-        if base.technical_details and base.technical_details != variant.technical_details:
-            merged.technical_details = "\n\n".join(
-                detail for detail in (variant.technical_details, base.technical_details) if detail
-            )
         folded[variant_id] = merged
     return [
         folded.get(finding.id, finding)

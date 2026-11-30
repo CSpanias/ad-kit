@@ -181,6 +181,15 @@ def test_kerberoast_excerpt_limits_rows_and_reports_omissions():
     assert excerpt.splitlines()[-1] == "(+2 more SPN rows)"
 
 
+def test_kerberoast_excerpt_keeps_column_headings():
+    output = (
+        "ServicePrincipalName Name MemberOf PasswordLastSet\n"
+        "-------------------- ---- -------- ---------------\n"
+        "HTTP/server alice DomainAdmins 2026-01-01\n"
+    )
+    assert _kerberoast_screenshot_sample(output, ["alice"]) == output.rstrip()
+
+
 def test_adcs_excerpt_keeps_only_esc_specific_proof_fields():
     output = "\n".join((
         "Template Name : WebServer",

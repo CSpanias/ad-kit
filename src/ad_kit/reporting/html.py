@@ -55,7 +55,9 @@ def _evidence_table(
         if include_introduction and table.introduction else ""
     )
     displayed = table.rows[:table.display_limit]
-    if len(table.columns) == 1:
+    if table.list_pairs:
+        content = _list_section("", table.list_items())
+    elif len(table.columns) == 1:
         content = _list_section("", [row[0] for row in displayed])
     else:
         headers = "".join(f"<th>{escape(value)}</th>" for value in table.columns)

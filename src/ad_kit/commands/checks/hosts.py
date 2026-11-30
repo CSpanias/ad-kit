@@ -1,3 +1,5 @@
+import re
+
 from rich.table import Table
 
 from ad_kit.checks.nopac import nopac_check
@@ -225,17 +227,11 @@ def run_scriptpath_checks(
             "",
         ])
         if result["standard_user_writable"] == "Yes":
-            output = "\n".join(lines[4:])
-            if std_pass:
-                output = output.replace(std_pass, "[REDACTED]")
             def safe(value: str) -> str:
                 return value.replace(std_pass, "[REDACTED]") if std_pass else value
 
             screenshot_steps.append(ScreenshotStep(
-                "Writable logon script", output,
-                (
-                    r"^  ALLOW S-1-1-0:", r"^  ALLOW S-1-5-11:", r"^  ALLOW S-1-5-32-545:",
-                ),
+                "Writable logon script",
                 table=EvidenceTable("", ("Field", "Observed value"), [
                     ("Assigned user", safe(result["username"])),
                     ("Script path", safe(result["script_path"])),
@@ -258,8 +254,22 @@ def run_scriptpath_checks(
     for finding in findings:
         finding.screenshot_steps.extend(screenshot_steps)
         if screenshot_steps:
+            sample = next(result for result in results if result["standard_user_writable"] == "Yes")
+            acl = "; ".join(sample["acl_entries"])
+            error = sample["error"] or ""
+            if std_pass:
+                acl = acl.replace(std_pass, "[REDACTED]")
+                error = error.replace(std_pass, "[REDACTED]")
+            def code(value: str) -> str:
+                value = value.replace("\r", " ").replace("\n", " ")
+                fence = "`" * (max((len(m) for m in re.findall(r"`+", value)), default=0) + 1)
+                return f"{fence}{' ' if value.startswith('`') else ''}{value}" \
+                    f"{' ' if value.endswith('`') else ''}{fence}"
+
             finding.technical_details = (
                 "The LDAP filter `(scriptPath=*)` was used to enumerate script paths. "
                 "Write access and available ACL entries were checked over SMB."
+                + (f"\n\n- Sample ACL entries: {code(acl)}" if acl else "")
+                + (f"\n- Sample lookup note: {code(error)}" if error else "")
             )
     record_findings(findings)

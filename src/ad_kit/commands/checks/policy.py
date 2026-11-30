@@ -136,7 +136,7 @@ def run_local_admin_checks(
         finding = load_finding("local_admin", "LA-001")
         format_counted_commentary(finding, len(local_admin_results["hosts"]), "system", "systems")
         finding.evidence_table = EvidenceTable(
-            "The following table summarises indicated local administrator access:",
+            "The following systems had indicated local administrator access:",
             ("Host",),
             [(host,) for host in local_admin_results["hosts"]],
         )
@@ -196,7 +196,8 @@ def run_local_admin_checks(
             ))
         if finding.screenshot_steps:
             finding.technical_details = (
-                "An authenticated SMB session attempted to connect to the `ADMIN$` share. "
+                f"An SMB session authenticated as `{session_data['standard_user']}` "
+                "attempted to connect to the `ADMIN$` share. "
                 "No files were created."
             )
     record_findings(findings)
@@ -667,7 +668,6 @@ def run_password_policy_checks(
         captured_lines = record.stdout.splitlines()
         fields = {}
         lines: list[str] = []
-        returned: list[str] = []
         unassigned_object = False
         for index, line in enumerate(captured_lines):
             name, separator, value = line.partition(": ")
@@ -717,12 +717,7 @@ def run_password_policy_checks(
                     attribute.casefold() == "name" or unassigned_object
                 ):
                     continue
-                if record.name == "password-policy":
-                    returned.append(inline_code(f"{attribute}={captured_text(value)}"))
-                else:
-                    lines.append(f"- {attribute}: {inline_code(captured_text(value))}")
-        if returned:
-            lines.append("- Returned: " + "; ".join(returned) + ".")
+                lines.append(f"- {attribute}: {inline_code(captured_text(value))}")
         if record.name == "password-policy-fine-grained" and any(
             line.startswith("Search response: success;") for line in captured_lines
         ):
@@ -843,20 +838,16 @@ def run_password_policy_checks(
         if highlights:
             lines.extend(["", "Highlighted settings may not align with common security practices."])
         if pso:
-            lines.extend(["", f"Precedence: {screenshot_text(pso.precedence)}"])
+            rows.append(("Precedence", screenshot_text(pso.precedence)))
             if pso.applies_to:
                 label = (
                     "Reported assignments" if pso.assignments_seen
                     else "Reported assignments (incomplete)"
                 )
-                lines.append(f"{label}:")
-                lines.extend(f"  {screenshot_text(entry)}" for entry in pso.applies_to)
+                rows.append((label, ", ".join(screenshot_text(entry) for entry in pso.applies_to)))
                 lines.append("Assignments do not establish the effective policy for every account.")
             else:
-                lines.append(
-                    "Assignments: None reported" if pso.assignments_seen
-                    else "Assignments: Unknown"
-                )
+                rows.append(("Assignments", "None reported" if pso.assignments_seen else "Unknown"))
             if pso is resultant_pso:
                 lines.append(
                     "Resultant policy for testing account: "
@@ -944,6 +935,7 @@ def _password_account_groups(
             rows,
             display_limit=display_limit,
             omission_note=omission_note,
+            list_pairs=finding.id == "PASS-002",
         )
         finding.evidence.clear()
         finding.evidence_in_commentary = True
@@ -991,13 +983,20 @@ def _password_account_screenshot(
                 else:
                     identity = captured
     if detail_lines:
-        heading = "**LDAP query**"
-        if identity:
-            heading += f" (authenticated as {code(identity)})"
-        finding.technical_details = (
-            f"The following LDAP query targeted domain controller {code(dc_ip)}.\n\n"
-            + heading + ":\n\n" + "\n".join(detail_lines)
-        )
+        if finding.id == "PASS-002":
+            heading = (
+                f"The following LDAP query targeted domain controller {code(dc_ip)}"
+                + (f" authenticated as {code(identity)}" if identity else "")
+                + ":"
+            )
+        else:
+            heading = (
+                f"The following LDAP query targeted domain controller {code(dc_ip)}.\n\n"
+                + "**LDAP query**"
+                + (f" (authenticated as {code(identity)})" if identity else "")
+                + ":"
+            )
+        finding.technical_details = heading + "\n\n" + "\n".join(detail_lines)
     output = f"Target: {safe(dc_ip)}\nSource: Authenticated LDAP query\nStatus: {status}"
     if omitted:
         output += f"\n+{omitted} more accounts not shown."
@@ -1008,7 +1007,6 @@ def _password_account_screenshot(
         table=EvidenceTable(
             "", table.columns, [tuple(safe(value) for value in row) for row in rows]
         ),
-        highlighted_rows=tuple(range(len(rows))),
     ))
 
 

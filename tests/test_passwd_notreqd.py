@@ -165,6 +165,7 @@ def test_non_expiring_password_screenshot_limits_accounts_only(monkeypatch, tmp_
     assert finding.evidence_table.rows == [(account,) for account in accounts]
     step = finding.screenshot_steps[0]
     assert step.table is not None
+    assert not step.highlighted_rows
     assert step.table.rows == [(account,) for account in accounts[:5]]
     assert f"Search response: `success; {count} enabled user accounts returned`" in (
         finding.technical_details
@@ -228,6 +229,10 @@ def test_password_account_table_matches_stdout_account_details(monkeypatch, chec
         ("alice", "Domain Admins"),
         ("bob", "-"),
     ]
+    if check == "Password not required":
+        assert table.list_items() == ["alice (Domain Admins)", "bob"]
+        assert table.list_pairs
+        assert "<li>alice (Domain Admins)</li>" in html._evidence_table(table)
 
 
 @pytest.mark.parametrize(("privileged", "ordinary", "shown_ordinary"), [

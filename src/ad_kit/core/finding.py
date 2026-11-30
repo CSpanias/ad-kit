@@ -16,6 +16,13 @@ class EvidenceTable:
     rows: list[tuple[str, ...]]
     display_limit: int | None = None
     omission_note: str = ""
+    list_pairs: bool = False
+
+    def list_items(self) -> list[str]:
+        return [
+            f"{row[0]} ({row[1]})" if len(row) > 1 and row[1] not in {"", "-"} else row[0]
+            for row in self.rows[:self.display_limit]
+        ]
 
 
 @dataclass
