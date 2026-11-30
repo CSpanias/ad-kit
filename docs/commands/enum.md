@@ -73,6 +73,9 @@ secretsdump.py '<domain>/<admin-username>:<password>@<dc-ip>' -debug -user-statu
 If Secure Copy Protocol (SCP) retrieval is selected and this run produced eligible files, ad-kit
 uses `ip -j address show` to list interface addresses. It then displays an
 `scp` command for the user to run locally; ad-kit does not execute it.
+After the summary, ad-kit also offers to generate an `scp -r` command to
+retrieve the entire `ad-kit/` directory, defaulting to yes. Select an interface
+address reachable from the local machine and run the displayed command there.
 
 !!! warning "Credentials in process arguments"
     The commands above pass passwords as process arguments. They may be visible
@@ -121,6 +124,12 @@ current OS username and absolute artefact path, and includes only ZIP and NTDS
 files created or updated by this run. If the SSH username differs (for
 example, when running ad-kit with `sudo`), adjust it before running the
 command. Linux's `ip` command is required to list addresses.
+
+The whole-directory command includes all files in `ad-kit/`, including
+artefacts from previous runs and potentially sensitive data such as NTDS
+hashes; recursive SCP follows symbolic links. It may overwrite files in an
+existing local `ad-kit/` directory. SCP requires SSH access to the machine
+running enumeration.
 
 ## Output
 

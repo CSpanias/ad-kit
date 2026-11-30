@@ -86,8 +86,10 @@ def save_session(
 
 def generate_scp_command(
     files: list[Path],
+    *,
+    recursive: bool = False,
 ) -> None:
-    """Generate an SCP command for artefacts collected in this run."""
+    """Generate an SCP retrieval command for the supplied paths."""
 
     print_section("Retrieval")
 
@@ -149,7 +151,7 @@ def generate_scp_command(
         f"{username}@{host}:{path.resolve()}"
         for path in files
     ]
-    command = shlex.join(["scp", *sources, "./"])
+    command = shlex.join(["scp", *(["-r"] if recursive else []), *sources, "./"])
 
     print_info(
         "From your local Kali VM, execute the following command to retrieve "

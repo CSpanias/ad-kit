@@ -886,6 +886,18 @@ def run_enumeration() -> bool:
             generate_scp_command(retrieval_files)
         
         print_summary(session_data)
+
+        console.print()
+        print_warning(
+            "The entire ad-kit directory may contain sensitive data and artefacts "
+            "from previous runs; SCP follows symbolic links."
+        )
+        console.print()
+        if typer.confirm(
+            "Generate SCP command to retrieve the entire ad-kit directory?", default=True
+        ):
+            generate_scp_command([get_artefacts_dir()], recursive=True)
+
         return completed
 
 
