@@ -253,8 +253,11 @@ def run_password_policy_checks(
             policy_evidence.extend(fgpp_evidence)
         except CheckExecutionError as exc:
             fgpp_incomplete = str(exc)
+        resultant_evidence = []
         try:
-            with progress("Checking the Standard User's effective password policy..."):
+            with capture_check_evidence() as resultant_evidence, progress(
+                "Checking the Standard User's effective password policy..."
+            ):
                 resultant_dn = resultant_password_policy(
                     session_data["dc_ip"], da_user, da_pass, session_data["standard_user"]
                 )
@@ -273,6 +276,8 @@ def run_password_policy_checks(
                 resultant_pso = matches[0]
         except CheckExecutionError as exc:
             record_incomplete("pass-pol", session_data["dc_ip"], str(exc))
+        finally:
+            policy_evidence.extend(resultant_evidence)
     else:
         fgpp_skipped = True
         record_incomplete(
@@ -405,17 +410,39 @@ def run_password_policy_checks(
             format_values["character_word"] = count_form(int(value), "character", "characters")
         elif setting == "password_history":
             format_values["password_word"] = count_form(int(value), "password", "passwords")
+        elif setting == "minimum_age":
+            history = values["password_history"]
+            if history.isdecimal() and int(history) > 0:
+                format_values["history_context"] = (
+                    " A short delay may permit password cycling: changing a password "
+                    "repeatedly until an earlier password is no longer retained in the "
+                    "history and can be used again. The policy retained "
+                    f"{prose_value(history)} previous "
+                    f"{count_form(int(history), 'password', 'passwords')}; cycling can "
+                    "reduce the effectiveness of that history."
+                )
+            elif history.isdecimal():
+                format_values["history_context"] = (
+                    " The policy did not retain previous passwords, so password history "
+                    "did not prevent reuse."
+                )
+            else:
+                format_values["history_context"] = (
+                    " When password history is enforced, a short delay may permit password "
+                    "cycling: changing a password repeatedly until an earlier password is "
+                    "no longer retained and can be used again. The password history setting "
+                    "was unknown."
+                )
         remediation.append("- " + content["remediation"])
         references.extend(content["references"])
         if fine_grained and setting == "minimum_age" and value.lower() == "0 days":
-            return (
-                "- The minimum password age was less than one day, "
-                "which may allow rapid password cycling to bypass password history."
-            )
+            format_values["value"] = "less than one day"
         if fine_grained and setting == "observation_window" and value.lower() == "0 minutes":
             return (
                 "- The lockout observation window was less than one minute, "
-                "which may allow failed attempts to be reset quickly."
+                "which may allow failed attempts to be reset quickly. This window controls "
+                "how long must pass without a failed attempt before the failed-attempt "
+                "counter is reset."
             )
         return "- " + content["commentary"].format(**format_values)
 
@@ -435,7 +462,8 @@ def run_password_policy_checks(
         if not resultant_dn:
             resultant_detail = (
                 f"No `msDS-ResultantPSO` attribute was returned for testing account `{user}`, "
-                "so the default domain password policy is used for this assessment."
+                "so the default domain password policy is used for this assessment. "
+                "An omitted attribute can also reflect directory read permissions."
             )
             if any(pso.applies_to for pso in fine_grained):
                 resultant_detail += (
@@ -540,6 +568,96 @@ def run_password_policy_checks(
             "The resultant password policy for the testing account could not be determined."
         )
 
+    default_attributes = {
+        "minimum_length": "minPwdLength", "password_history": "pwdHistoryLength",
+        "minimum_age": "minPwdAge", "complexity": "pwdProperties",
+        "observation_window": "lockoutObservationWindow",
+        "lockout_duration": "lockoutDuration", "lockout_threshold": "lockoutThreshold",
+    }
+    pso_attributes = {
+        "minimum_length": "msDS-MinimumPasswordLength",
+        "password_history": "msDS-PasswordHistoryLength",
+        "minimum_age": "msDS-MinimumPasswordAge",
+        "complexity": "msDS-PasswordComplexityEnabled",
+        "reversible_encryption": "msDS-PasswordReversibleEncryptionEnabled",
+        "observation_window": "msDS-LockoutObservationWindow",
+        "lockout_duration": "msDS-LockoutDuration",
+        "lockout_threshold": "msDS-LockoutThreshold",
+    }
+    relevant_settings = set(weak_settings)
+    relevant_settings.update(
+        setting
+        for pso in fine_grained
+        if pso.applies_to or pso is resultant_pso
+        for setting, status in password_policy_assessment(pso.settings).items()
+        if status.startswith("[red]")
+    )
+    if "minimum_age" in relevant_settings:
+        relevant_settings.add("password_history")
+    attribute_sets = {
+        "password-policy": {
+            default_attributes[setting].casefold()
+            for setting in relevant_settings if setting in default_attributes
+        },
+        "password-policy-fine-grained": {
+            "name", "msds-passwordsettingsprecedence", "msds-psoappliesto",
+            *(pso_attributes[setting].casefold()
+              for setting in relevant_settings if setting in pso_attributes),
+        },
+        "password-policy-resultant": {"samaccountname", "userprincipalname", "msds-resultantpso"},
+    }
+    titles = {
+        "password-policy": "Default domain policy",
+        "password-policy-fine-grained": "Fine-grained policies",
+        "password-policy-resultant": "Testing account's resultant policy",
+    }
+
+    def inline_code(value: str) -> str:
+        for secret in (std_pass, da_pass):
+            if secret:
+                value = value.replace(secret, "[REDACTED]")
+        fence = "`" * (max((len(match) for match in re.findall(r"`+", value)), default=0) + 1)
+        padding = " " if value.startswith("`") or value.endswith("`") else ""
+        return f"{fence}{padding}{value}{padding}{fence}"
+
+    technical_details = []
+    for record in policy_evidence:
+        if record.name not in titles:
+            continue
+        lines = []
+        for line in record.stdout.splitlines():
+            name, separator, value = line.partition(": ")
+            if not separator:
+                continue
+            if name == "Bind":
+                value = value.removesuffix("; password not recorded")
+            if name in {
+                "Target", "Bind", "Bind response", "Filter", "Search scope",
+                "Search base", "Search response", "Object", "Error",
+            } or (
+                name.startswith("  ")
+                and name.strip().partition(";")[0].casefold() in attribute_sets[record.name]
+            ):
+                lines.append(f"- {name.strip()}: {inline_code(value)}")
+        if record.name == "password-policy-fine-grained" and any(
+            line.startswith("Search response: success;") for line in record.stdout.splitlines()
+        ):
+            for pso in fine_grained:
+                if not pso.applies_to:
+                    status = (
+                        "no assignments reported" if pso.assignments_seen
+                        else "assignments could not be verified"
+                    )
+                    lines.append(
+                        f"- msDS-PSOAppliesTo for {inline_code(pso.name)}: {status}."
+                    )
+        if record.name == "password-policy-resultant" and resultant_checked and not resultant_dn:
+            lines.append("- msDS-ResultantPSO: not returned.")
+        if lines:
+            technical_details.append(f"**{titles[record.name]}**\n\n" + "\n".join(lines))
+    if technical_details:
+        commentary.append("**Technical details**\n\n" + "\n\n".join(technical_details))
+
     finding.commentary = "\n\n".join(commentary)
     finding.commentary_note = " ".join(notes)
     remediation_intro = (
@@ -567,7 +685,7 @@ def run_password_policy_checks(
         return ascii(value)[1:-1]
 
     def policy_screenshot(
-        title: str, values: dict[str, str], evidence_name: str,
+        title: str, values: dict[str, str],
         *, pso: FineGrainedPolicy | None = None,
     ) -> ScreenshotStep:
         policy_settings = (
@@ -577,12 +695,10 @@ def run_password_policy_checks(
         lines = [
             f"Target: {screenshot_text(session_data['dc_ip'])}",
             "Source: Authenticated LDAP query",
-            f"Full evidence: {evidence_name}.txt",
-            "",
-            "Observed settings:",
         ]
         if pso and fgpp_incomplete:
-            lines.insert(3, "Policy enumeration: Incomplete")
+            lines.append("Policy enumeration: Incomplete")
+        rows: list[tuple[str, ...]] = []
         highlights = []
         for label, key in policy_settings:
             value = screenshot_text(values[key])
@@ -597,13 +713,13 @@ def run_password_policy_checks(
                 and int(values["lockout_threshold"]) == 0
             ):
                 value += " (not applicable while lockout is disabled)"
-            lines.append(f"  {label}: {value}")
+            rows.append((label, value))
             if statuses[key].startswith("[red]") and (
                 pso is None or pso.applies_to or pso is resultant_pso
             ):
-                highlights.append(rf"^  {re.escape(label)}:.*$")
+                highlights.append(len(rows) - 1)
         if highlights:
-            lines.extend(["", "Highlighted settings are below the current ad-kit baseline."])
+            lines.extend(["", "Highlighted settings may not align with common security practices."])
         if pso:
             lines.extend(["", f"Precedence: {screenshot_text(pso.precedence)}"])
             if pso.applies_to:
@@ -624,20 +740,20 @@ def run_password_policy_checks(
                     "Resultant policy for testing account: "
                     + screenshot_text(session_data["standard_user"])
                 )
-                lines.append("Resultant evidence: password-policy-resultant.txt")
         return ScreenshotStep(
-            title, "\n".join(lines), tuple(highlights), new_card=True,
+            title, "\n".join(lines), new_card=True,
+            table=EvidenceTable("", ("Setting", "Observed value"), rows),
+            highlighted_rows=tuple(highlights),
         )
 
     if any(record.name == "password-policy" for record in policy_evidence):
         finding.screenshot_steps.append(policy_screenshot(
-            "Default password policy", password_policy, "password-policy",
+            "Default password policy", password_policy,
         ))
     if any(record.name == "password-policy-fine-grained" for record in policy_evidence):
         for pso in fine_grained:
             finding.screenshot_steps.append(policy_screenshot(
-                f"Fine-grained password policy: {screenshot_text(pso.name)}", pso.settings,
-                "password-policy-fine-grained", pso=pso,
+                f"Fine-grained password policy: {screenshot_text(pso.name)}", pso.settings, pso=pso,
             ))
         if not fine_grained:
             result = (
@@ -647,9 +763,7 @@ def run_password_policy_checks(
             finding.screenshot_steps.append(ScreenshotStep(
                 "Fine-grained password policies",
                 f"Target: {screenshot_text(session_data['dc_ip'])}\n"
-                "Source: Authenticated LDAP query\n"
-                "Full evidence: password-policy-fine-grained.txt\n\n"
-                + result,
+                "Source: Authenticated LDAP query\n\n" + result,
                 new_card=True,
             ))
     record_findings([finding])

@@ -107,6 +107,20 @@ def test_screenshot_step_marks_only_proof_lines_and_escapes_them():
     assert preview.count("<mark") == 1
 
 
+def test_screenshot_table_escapes_and_highlights_rows_in_image_pages():
+    finding = Finding("T-001", "T", "", "", screenshot_steps=[
+        ScreenshotStep(
+            "Policy", "Target: dc",
+            table=EvidenceTable("", ("Setting", "Value"), [("<setting>", "<value>&")]),
+            highlighted_rows=(0,),
+        ),
+    ])
+
+    page = html.screenshot_card_image_pages(finding)[0]
+    assert "<th>Setting</th><th>Value</th>" in page
+    assert '<mark class="screenshot-proof">&lt;value&gt;&amp;</mark>' in page
+
+
 def test_screenshot_highlight_marks_only_named_part_of_line():
     finding = Finding("T-001", "T", "", "")
     finding.screenshot_steps.append(ScreenshotStep(

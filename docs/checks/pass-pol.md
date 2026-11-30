@@ -70,8 +70,17 @@ LDAP value remains in the evidence file.
 
 The finding's commentary, recommendations, and references are selected for
 the settings below the ad-kit baseline; compliant or unknown settings do not
-produce recommendations. Review the baseline and each finding in the context
-of the organisation's requirements and other password controls.
+produce recommendations. Commentary explains each flagged setting and its
+potential impact. For a short minimum password age, it explains password
+cycling in the context of that policy's reported password history. Review the
+baseline and each finding in the context of the organisation's requirements
+and other password controls.
+
+The finding's technical details include the captured LDAP target, authenticated
+identity, search scope and filter, and relevant returned attributes for the
+default policy, fine-grained policies, and testing account where queried.
+Intervals in the LDAP response are shown as returned; the readable policy
+settings are shown separately in the screenshot evidence.
 
 ## How it works
 
@@ -102,9 +111,9 @@ included in the finding. The fine-grained assessment flags reversible password
 encryption.
 
 Screenshot evidence presents the observed default policy and each returned
-fine-grained policy as separate readable cards. The cards identify the target
-and saved LDAP evidence file, translate settings into readable values, and
-show reported assignments and precedence without assuming effective coverage.
+fine-grained policy as separate readable cards. The cards identify the target,
+show settings in tables, and display reported assignments and precedence
+without assuming effective coverage.
 Unknown settings and incomplete assignments remain labelled. The full LDAP
 query output is retained in the evidence directory.
 

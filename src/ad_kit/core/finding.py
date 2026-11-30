@@ -46,6 +46,8 @@ class ScreenshotStep:
     width: int | None = None
     """Force the card to an exact pixel width instead of sizing to content,
     for evidence whose natural content width is too narrow for its height."""
+    table: EvidenceTable | None = None
+    highlighted_rows: tuple[int, ...] = ()
 
 
 @dataclass

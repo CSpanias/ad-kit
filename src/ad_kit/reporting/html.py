@@ -141,6 +141,27 @@ def _highlight_output(step: ScreenshotStep) -> str:
     return "\n".join(lines)
 
 
+def _screenshot_table(step: ScreenshotStep) -> str:
+    if step.table is None:
+        return ""
+    headers = "".join(f"<th>{escape(column)}</th>" for column in step.table.columns)
+    rows = []
+    for index, row in enumerate(step.table.rows[:step.table.display_limit]):
+        cells = []
+        for value in row:
+            text = escape(value)
+            if index in step.highlighted_rows:
+                text = f'<mark class="screenshot-proof">{text}</mark>'
+            cells.append(f"<td>{text}</td>")
+        rows.append(f"<tr>{''.join(cells)}</tr>")
+    return (
+        (f"<p>{escape(step.table.introduction)}</p>" if step.table.introduction else "")
+        + '<table class="screenshot-table">'
+        f"<thead><tr>{headers}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+        + (f"<p>{escape(step.table.omission_note)}</p>" if step.table.omission_note else "")
+    )
+
+
 def _screenshot_cards(finding: Finding) -> list[str]:
     """Build the raw screenshot-card HTML fragments actually captured for a finding.
 
@@ -159,7 +180,9 @@ def _screenshot_cards(finding: Finding) -> list[str]:
                 + (f'<p class="screenshot-summary">{escape(step.title)}</p>' if step.title else "")
                 + '<pre class="screenshot-output'
                 + ("" if step.wrap else " screenshot-output--nowrap")
-                + f'">{_highlight_output(step)}</pre></div>'
+                + f'">{_highlight_output(step)}</pre>'
+                + _screenshot_table(step)
+                + "</div>"
                 for step in group
             )
             css_class = "screenshot-card"
@@ -304,6 +327,15 @@ _SCREENSHOT_CSS = """
       font: 14px/1.5 ui-monospace, monospace;
     }
     .screenshot-output--nowrap { white-space: pre; overflow-wrap: normal; }
+    .screenshot-table {
+      border-collapse: collapse; margin-top: 16px; width: 100%;
+      font: 14px/1.5 system-ui, sans-serif;
+    }
+    .screenshot-table th, .screenshot-table td {
+      border: 1px solid #bbb; padding: 6px 10px; text-align: left;
+      vertical-align: top; overflow-wrap: anywhere;
+    }
+    .screenshot-table th { background: #f3f3f3; }
     .screenshot-proof {
       background: #fff2a8; color: inherit;
       -webkit-box-decoration-break: clone; box-decoration-break: clone;

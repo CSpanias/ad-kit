@@ -455,6 +455,108 @@ def _run_policy(monkeypatch, values):
     return findings, incomplete
 
 
+@pytest.mark.parametrize(("history", "expected"), [
+    ("4", "The policy retained four previous passwords"),
+    ("0", "The policy did not retain previous passwords"),
+    (passwords.UNKNOWN, "The password history setting was unknown"),
+])
+def test_minimum_age_commentary_explains_history_in_context(monkeypatch, history, expected):
+    values, _ = _assess_policy(minimum_age="0 minutes", password_history=history)
+    findings, _ = _run_policy(monkeypatch, values)
+
+    commentary = findings[0].commentary
+    assert expected in commentary
+    if history != "0":
+        assert "changing a password repeatedly" in commentary
+        assert "no longer retained" in commentary
+    else:
+        assert "password cycling" not in commentary
+
+
+def test_fine_grained_minimum_age_explains_its_own_password_history(monkeypatch):
+    _patch_ldap_search(monkeypatch, [_pso_entry(
+        minimum_age="0", applies_to=["CN=Staff,DC=example,DC=test"],
+    )])
+    policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
+    monkeypatch.setattr(policy, "fine_grained_password_policies", lambda *_args: (policies, None))
+    values, _ = _assess_policy()
+    findings, _ = _run_policy(monkeypatch, values)
+
+    assert "The policy retained three previous passwords" in findings[0].commentary
+    assert "password cycling" in findings[0].commentary
+
+
+@pytest.mark.parametrize("resultant_fails", [False, True])
+def test_policy_commentary_contains_captured_technical_details(monkeypatch, resultant_fails):
+    values, _ = _assess_policy(minimum_age="0 minutes", password_history="4")
+    _patch_ldap_search(monkeypatch, [_pso_entry(name="Staff")])
+    policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
+
+    def captured(name, output):
+        checks.append_captured_evidence([checks.CheckEvidence(name, [], output, "")])
+
+    def default_policy(*_args):
+        captured("password-policy", "\n".join([
+            "Target: dc", "Bind: authenticated NTLM/SASL; password not recorded",
+            "Filter: (objectClass=domainDNS)", "Search base: DC=example,DC=test",
+            "Bind response: authenticated as 'user'", "Search response: success; 1 entries returned",
+            "Object: 'DC=password,DC=test'", "  minPwdAge: '0'", "  pwdHistoryLength: '4'",
+            "  maxPwdAge: '-999'", "  pwdProperties: '1'",
+        ]))
+        return values
+
+    def fine_grained(*_args):
+        captured("password-policy-fine-grained", "\n".join([
+            "Target: dc", "Filter: (objectClass=msDS-PasswordSettings)",
+            "Bind response: authenticated as 'admin'",
+            "Search response: success; 1 entries returned",
+            "Object: 'CN=Staff,DC=example,DC=test'", "  name: 'Staff'",
+            "  msDS-PasswordSettingsPrecedence: '1'", "  msDS-MinimumPasswordAge: '0'",
+        ]))
+        return policies, None
+
+    def resultant(*_args):
+        captured("password-policy-resultant", "\n".join([
+            "Target: dc", "Filter: (sAMAccountName=user)",
+            "Bind response: authenticated as 'admin'",
+            "Error: LDAP query failed" if resultant_fails else
+            "Search response: success; 1 entries returned",
+            "Object: 'CN=user,DC=example,DC=test'", "  sAMAccountName: 'user'",
+        ]))
+        if resultant_fails:
+            raise CheckExecutionError("password-policy-resultant", [], stderr="LDAP query failed")
+        return None
+
+    monkeypatch.setattr(policy, "require_session", lambda: {"dc_ip": "dc", "standard_user": "user"})
+    monkeypatch.setattr(policy, "progress", no_progress)
+    monkeypatch.setattr(policy, "password_policy_check", default_policy)
+    monkeypatch.setattr(policy, "fine_grained_password_policies", fine_grained)
+    monkeypatch.setattr(policy, "resultant_password_policy", resultant)
+    findings, incomplete = [], []
+    monkeypatch.setattr(policy, "record_findings", findings.extend)
+    monkeypatch.setattr(policy, "record_incomplete", lambda *args, **_kwargs: incomplete.append(args))
+    policy.run_password_policy_checks("password")
+
+    commentary = findings[0].commentary
+    assert "**Technical details**" in commentary
+    assert "Filter: `(objectClass=domainDNS)`" in commentary
+    assert "Bind response: `authenticated as 'user'`" in commentary
+    assert "Bind: `authenticated NTLM/SASL`" in commentary
+    assert "Object: `'DC=[REDACTED],DC=test'`" in commentary
+    assert "minPwdAge: `'0'`" in commentary
+    assert "pwdHistoryLength: `'4'`" in commentary
+    assert "maxPwdAge" not in commentary
+    assert "msDS-PSOAppliesTo for `Staff`: no assignments reported." in commentary
+    assert ("msDS-ResultantPSO: not returned." in commentary) != resultant_fails
+    if resultant_fails:
+        assert "Error: `LDAP query failed`" in commentary
+        assert incomplete
+    else:
+        assert "An omitted attribute can also reflect directory read permissions." in commentary
+    assert "Technical details" in format_finding_sections(findings[0])["Commentary"]
+    assert "Technical details" in render_html(findings)
+
+
 def test_password_policy_screenshots_show_readable_observations_per_policy(monkeypatch):
     values, _ = _assess_policy(minimum_length="8", minimum_age="0 minutes")
     _patch_ldap_search(monkeypatch, [
@@ -484,20 +586,31 @@ def test_password_policy_screenshots_show_readable_observations_per_policy(monke
     policy.run_password_policy_checks("password")
 
     default, unassigned, assigned = findings[0].screenshot_steps
-    assert "Minimum Length: 8 characters" in default.output
-    assert "Minimum Age: 0 minutes" in default.output
-    assert "Full evidence: password-policy.txt" in default.output
+    assert ("Minimum Length", "8 characters") in default.table.rows
+    assert ("Minimum Age", "0 minutes") in default.table.rows
+    assert "Full evidence:" not in default.output
     assert "raw LDAP" not in default.output
+    assert "Highlighted settings may not align with common security practices." in default.output
+    assert "ad-kit baseline" not in default.output
     assert unassigned.title == "Fine-grained password policy: Unassigned"
-    assert "Lockout Threshold: 0 (lockout disabled)" in unassigned.output
-    assert "30 minutes (not applicable while lockout is disabled)" in unassigned.output
+    assert ("Lockout Threshold", "0 (lockout disabled)") in unassigned.table.rows
+    assert ("Lockout Duration", "30 minutes (not applicable while lockout is disabled)") in (
+        unassigned.table.rows
+    )
     assert "Assignments: None reported" in unassigned.output
-    assert not unassigned.highlights
+    assert "Full evidence:" not in unassigned.output
+    assert not unassigned.highlighted_rows
     assert "Reported assignments:\n  CN=Staff,DC=example,DC=test" in assigned.output
     assert "Assignments do not establish the effective policy" in assigned.output
-    assert any("Lockout\\ Threshold" in pattern for pattern in assigned.highlights)
+    assert assigned.table.rows.index(("Lockout Threshold", "0 (lockout disabled)")) in (
+        assigned.highlighted_rows
+    )
     preview = render_html(findings).split('<details class="screenshot-preview">')[1]
     assert preview.count('class="screenshot-card"') == 3
+    assert preview.count('<table class="screenshot-table">') == 3
+    assert "<th>Setting</th><th>Observed value</th>" in preview
+    assert '<mark class="screenshot-proof">8 characters</mark>' in preview
+    assert "Full evidence:" not in preview
 
 
 def test_password_policy_screenshot_preserves_unknown_and_partial_assignments(monkeypatch):
@@ -524,7 +637,7 @@ def test_password_policy_screenshot_preserves_unknown_and_partial_assignments(mo
     assert "secret" not in step.title + step.output
     assert "[REDACTED]-policy" in step.title
     assert "Policy enumeration: Incomplete" in step.output
-    assert "Complexity: Unknown" in step.output
+    assert ("Complexity", "Unknown") in step.table.rows
     assert "Reported assignments (incomplete):" in step.output
     assert "CN=[REDACTED]-group" in step.output
     assert gaps
@@ -550,7 +663,7 @@ def test_screenshot_identifies_resultant_policy_only_for_testing_account(monkeyp
     output = findings[0].screenshot_steps[0].output
     assert "Assignments: None reported" in output
     assert "Resultant policy for testing account: user" in output
-    assert "Resultant evidence: password-policy-resultant.txt" in output
+    assert "Resultant evidence:" not in output
 
 
 @pytest.mark.parametrize(("account", "attribute", "escaped"), [
