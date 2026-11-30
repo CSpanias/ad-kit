@@ -1,37 +1,45 @@
 # LDAP Check
 
-Evaluates LDAP signing, LDAP channel binding, and anonymous bind configuration
-across every discovered Domain Controller.
+Evaluates Lightweight Directory Access Protocol (LDAP) signing, LDAP channel
+binding, and anonymous user enumeration across every discovered Domain
+Controller (DC).
 
 ```bash
 ad-kit check ldap
 ```
 
 !!! info "Prerequisite"
-    Requires the Domain Controller hostname inventory from `ad-kit enum`. The
+    Requires the DC hostname inventory from `ad-kit enum`. The
     check itself is unauthenticated.
 
-## Commands run
+## Probes and evidence
 
-For each Domain Controller, ad-kit runs NetExec directly:
+For each DC, AD-KIT uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+directly:
 
-```bash
-nxc ldap <controller> -u '' -p ''
-nxc ldap <controller> -u '' -p '' --users
-```
+- It attempts an unsigned NT LAN Manager (NTLM)/Simple Authentication and Security Layer (SASL) LDAP bind with an empty username and password.
+- It tests LDAP over TLS (LDAPS) channel binding with a randomly generated test identity and
+  password. It compares responses to missing and invalid channel binding tokens;
+  these probes may generate failed-logon events.
+- It performs a paged LDAP user search after an empty-credential NTLM/SASL bind.
 
-The user enumeration command runs when NetExec reports a successful anonymous
-bind. A search failure does not prove that the bind was rejected, and an empty
-result does not confirm that enumeration was denied. The finding distinguishes
-controllers where user enumeration was confirmed from those where no accounts
-were returned or the result was inconclusive. It does not report SMB shares.
-If NetExec reports `No TLS cert`, channel binding is recorded as unknown rather
-than not enforced, because the TLS connection did not establish its setting.
-Controllers are checked concurrently, with four workers by default; use
-`--workers` to choose between one and 16.
-The console shows one current-run anonymous bind sample, including up to ten
-user rows when available. It prefers a controller that returned user rows;
-evidence for every controller remains in the evidence directory.
+Anonymous enumeration is marked as permitted only when the search returns
+user entries. A successful zero-result search or an explicit search rejection
+requiring a successful bind is reported as disabled, without a coverage gap.
+An inconclusive bind or search is reported as unknown and recorded as
+incomplete. Transport Layer Security (TLS) failures and unrecognized channel-binding responses are also
+reported as unknown. Channel-binding results are inferred from server
+responses; unusual server behavior can make a result inconclusive.
+
+DCs are checked concurrently, with four workers by default; use `--workers` to
+choose between 1 and 16. The console shows one current-run confirmed anonymous
+user search with a sample including the target, bind method, search filter,
+and up to 10 user entries.
+
+Full per-DC probe responses and returned usernames are saved in the evidence
+directory. Evidence describes the operations actually performed, not a
+command.
 
 ## What it checks
 
@@ -40,16 +48,16 @@ ad-kit records:
 - **LDAP signing** - whether the controller requires signed LDAP traffic.
 - **Channel binding** - whether LDAPS authentication is bound to the TLS
   session.
-- **Anonymous bind** - whether the controller accepts unauthenticated LDAP
-  binds.
+- **Anonymous user enumeration** - whether unauthenticated user enumeration
+  was confirmed.
 
 ## How it works
 
 LDAP is the protocol Windows systems use to query Active Directory. It runs on
-the Domain Controllers, normally on:
+the DCs, normally on:
 
 - TCP 389 (plaintext LDAP).
-- TCP 636 (LDAPS, LDAP over TLS).
+- TCP 636 (LDAPS).
 - TCP 3268 and 3269 (Global Catalog).
 
 Clients authenticate with a bind operation:
@@ -76,7 +84,7 @@ over a new one.
 - Without signing, LDAP traffic can be modified in transit and authentication
   requests can be relayed.
 - Without channel binding, authentication intended for a secure LDAPS channel
-  can be relayed to a Domain Controller.
+  can be relayed to a DC.
 - If anonymous directory searches are permitted, unauthenticated clients may
   enumerate objects such as users and groups. Bind acceptance alone does not
   establish that such searches are permitted.
@@ -93,7 +101,7 @@ These controls affect credential-relay exposure and directory reconnaissance.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check.
+- [Impacket](https://github.com/fortra/impacket): used directly by this check.
 - [windapsearch](https://github.com/ropnop/windapsearch): LDAP enumeration.
 - [ldapsearch-ad](https://github.com/yaap7/ldapsearch-ad): LDAP enumeration.
 - [ldapdomaindump](https://github.com/dirkjanm/ldapdomaindump): directory dump.

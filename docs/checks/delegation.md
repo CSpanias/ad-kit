@@ -2,7 +2,8 @@
 
 Reviews Active Directory Kerberos delegation configuration and flags accounts
 configured with unconstrained delegation or constrained delegation with
-protocol transition, including any that are privileged.
+protocol transition, including any that are privileged. It also reports
+resource-based constrained delegation (RBCD) relationships for review.
 
 ```bash
 ad-kit check delegation
@@ -11,27 +12,33 @@ ad-kit check delegation
 !!! info "Prerequisite"
     Requires a valid Standard User account (authenticated).
 
-## Commands run
+## Probes and evidence
 
-ad-kit runs NetExec against the Domain Controller:
-
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> --find-delegation
-```
-
-The `--find-delegation` flag corresponds to NetExec's
-[find misconfigured delegation](https://www.netexec.wiki/ldap-protocol/find-misconfigured-delegation).
-Use an up-to-date NetExec version: older versions may omit unconstrained
-delegation when an account also has constrained delegation configured.
+AD-KIT uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+for authenticated searches of delegation attributes.
+Resource-based delegation security descriptors are read and their trustee security identifiers (SIDs)
+are resolved in batches. Failed or unresolved trustee lookups are recorded as
+incomplete.
 
 ## What it checks
 
 ad-kit finds enabled accounts configured with unconstrained delegation and
-accounts with constrained delegation and protocol transition
-(`--find-delegation`). Disabled accounts are not included. It excludes Domain
-Controller machine accounts and the Azure AD Kerberos trust object, then flags
-delegated accounts that are also members of a monitored privileged group.
+accounts with constrained delegation and protocol transition. Disabled
+accounts are not included. It excludes Domain Controller machine accounts and
+the Azure AD Kerberos trust object, then flags delegated accounts that are
+also members of a monitored privileged group. AD-KIT uses Impacket to search
+direct and primary-group memberships together; it does not expand nested
+group membership.
+
 The results table lists affected accounts alongside each delegation count.
+For RBCD it lists each reported delegating principal and resource as
+`principal -> resource`. The count is the number of distinct relationships.
+
+Reported relationships require security descriptor review; they do not by
+themselves prove effective permissions or an exploitable condition.
+Enumeration excludes disabled accounts; unresolved principals are reported as
+incomplete.
 
 ## How it works
 
@@ -61,11 +68,11 @@ Delegation, or migrating to Group Managed Service Accounts.
 | DELEG-001 | Unconstrained Delegation Enabled |
 | DELEG-002 | Kerberos Constrained Delegation with Protocol Transition Enabled |
 | DELEG-003 | Delegation Configured on Privileged Accounts |
+| DELEG-004 | Resource-Based Constrained Delegation Configured |
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check.
-- [Impacket](https://github.com/fortra/impacket): Kerberos tooling.
+- [Impacket](https://github.com/fortra/impacket): Lightweight Directory Access Protocol (LDAP) and Kerberos tooling.
 - [krbrelayx](https://github.com/dirkjanm/krbrelayx): delegation abuse.
 
 ## References

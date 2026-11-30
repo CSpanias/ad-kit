@@ -24,15 +24,30 @@ from ad_kit.core.checks import (
     format_check_evidence,
     load_dc_hostnames,
 )
-from ad_kit.core.console import console, object_text, print_info, print_section
+from ad_kit.core.console import (
+    account_group_table,
+    console,
+    object_text,
+    print_info,
+    print_section,
+)
+from ad_kit.core.evidence_view import (
+    condense_groups,
+    ldap_header,
+    select_aces,
+    select_certipy_blocks,
+    select_ldap_flag_objects,
+    select_ldap_objects,
+    trim_repeated_attribute,
+)
 from ad_kit.core.exceptions import ADKitError
-from ad_kit.core.finding import EvidenceTable
+from ad_kit.core.finding import EvidenceTable, ScreenshotStep
 from ad_kit.core.findings import (
     format_counted_commentary,
     load_finding,
     load_finding_definition,
 )
-from ad_kit.core.util import progress, require_session
+from ad_kit.core.util import count_form, progress, require_session
 from ad_kit.reporting.results import record_findings
 
 from .credentials import authenticate_standard_user
@@ -71,20 +86,63 @@ def run_privileged_group_checks(
 
     with progress("Reviewing privileged group membership..."):
 
-        privileged_results, findings = (
-            privileged_excessive_check(
+        with capture_check_evidence() as privilege_evidence:
+            privileged_results, findings = privileged_excessive_check(
                 session_data["dc_ip"],
                 session_data["standard_user"],
                 std_pass,
             )
-        )
+        for finding in findings:
+            for record in privilege_evidence:
+                if record.name == "privileged-enabled-users":
+                    title = "Enabled user accounts"
+                    if finding.id == "PRIV-002":
+                        view = select_ldap_flag_objects(
+                            record.stdout, "adminCount", "1", noun="accounts"
+                        )
+                        proof = (r"^Filter:", r"^Search response:", r"^Object:")
+                    else:
+                        view = ldap_header(record.stdout)
+                        proof = (r"^Search response:",)
+                elif record.name == "privileged-groups" and finding.id == "PRIV-001":
+                    title = "Privileged group membership"
+                    view = condense_groups(
+                        record.stdout, [row[0] for row in finding.evidence_table.rows]
+                    )
+                    proof = (r"^Group:",)
+                else:
+                    continue
+                finding.screenshot_steps.append(
+                    ScreenshotStep(
+                        title, format_check_evidence(record, view), proof,
+                        wide=finding.id == "PRIV-002", wrap=finding.id != "PRIV-002",
+                    )
+                )
         record_findings(findings)
-        builtin_accounts, builtin_account_findings = builtin_accounts_check(
-            session_data["dc_ip"],
-            session_data["domain"],
-            session_data["standard_user"],
-            std_pass,
-        )
+        with capture_check_evidence() as builtin_evidence:
+            builtin_accounts, builtin_account_findings = builtin_accounts_check(
+                session_data["dc_ip"],
+                session_data["domain"],
+                session_data["standard_user"],
+                std_pass,
+            )
+        for finding in builtin_account_findings:
+            account = finding.evidence_table.rows[0][1]
+            rid = "501" if "501" in finding.evidence_table.introduction else "500"
+            finding.screenshot_steps.extend(
+                ScreenshotStep(
+                    "Built-in account status",
+                    format_check_evidence(
+                        record, select_ldap_objects(record.stdout, "sAMAccountName", [account])
+                    ),
+                    (
+                        rf"(?P<hl>\(objectSid=S-[\d-]+-{rid}\))",
+                        r"^Object:", r"^  sAMAccountName:",
+                    ),
+                    wrap=False,
+                )
+                for record in builtin_evidence if record.name == "builtin-account-status"
+            )
         record_findings(builtin_account_findings)
         administrative_accounts = {
             member
@@ -100,14 +158,15 @@ def run_privileged_group_checks(
                 "excluding default controller groups only."
             )
 
-        dcsync_trustees = dcsync_check(
-            session_data["dc_ip"],
-            session_data["domain"],
-            session_data["standard_user"],
-            std_pass,
-            administrative_accounts,
-            dc_hostnames,
-        )
+        with capture_check_evidence() as dcsync_evidence:
+            dcsync_trustees = dcsync_check(
+                session_data["dc_ip"],
+                session_data["domain"],
+                session_data["standard_user"],
+                std_pass,
+                administrative_accounts,
+                dc_hostnames,
+            )
 
     expected_dcsync_sids = _expected_dcsync_sids(session_data)
     dcsync_trustees = [
@@ -126,7 +185,24 @@ def run_privileged_group_checks(
             )
         )
     ]
-    record_findings(dcsync_findings(dcsync_trustees))
+    replication_findings = dcsync_findings(dcsync_trustees)
+    for finding in replication_findings:
+        sids = [row[1] for row in finding.evidence_table.rows]
+        finding.screenshot_steps.extend(
+            ScreenshotStep(
+                "DCSync access control",
+                format_check_evidence(record, select_aces(record.stdout, sids)),
+                (
+                    r"Trustee \(SID\)\s*:",
+                    r"Object type \(GUID\)\s*:.*DS-Replication",
+                    r"Access mask\s*:.*(?:GenericAll|FullControl)",
+                ),
+                wide=True,
+                wrap=False,
+            )
+            for record in dcsync_evidence if record.name == "dcsync-rights"
+        )
+    record_findings(replication_findings)
 
     table = Table()
 
@@ -216,8 +292,8 @@ def run_delegation_checks(
     """
     Execute Active Directory delegation assessment checks.
 
-    This check identifies accounts configured for Unconstrained Delegation and 
-    Kerberos Constrained Delegation with Protocol Transition.
+    This check identifies unconstrained delegation, constrained delegation with
+    protocol transition, and resource-based constrained delegation.
 
     Findings are generated where delegation configurations introduce an 
     increased risk of impersonation, privilege escalation, or compromise of 
@@ -232,7 +308,7 @@ def run_delegation_checks(
 
         std_pass = authenticate_standard_user()
 
-    with progress("Reviewing delegation configuration..."):
+    with capture_check_evidence() as evidence, progress("Reviewing delegation configuration..."):
 
         delegation_results, findings = (
             delegation_check(
@@ -260,9 +336,87 @@ def run_delegation_checks(
         object_text(delegation_results["protocol_transition"]),
     )
 
+    table.add_row(
+        "Resource-Based Constrained Delegation",
+        str(len(delegation_results["resource_based"])),
+        object_text([
+            f"{principal} -> {resource}"
+            for principal, resource in delegation_results["resource_based"]
+        ]),
+    )
+
     console.print(table)
 
+    _uac = r"\(userAccountControl:1\.2\.840\.113556\.1\.4\.803:={}\)"
+    unconstrained_filter = rf"(?P<hl>{_uac.format(524288)})"
+    transition_filter = rf"(?P<hl>{_uac.format(16777216)})"
+    rbcd_filter = r"(?P<hl>\(msDS-AllowedToActOnBehalfOfOtherIdentity=\*\))"
+
+    for finding in findings:
+        names = sorted({
+            str(row[-1] if finding.id == "DELEG-004" else row[0]).rsplit("\\", 1)[-1]
+            for row in (finding.evidence_table.rows if finding.evidence_table else [])
+        })
+        title = {
+            "DELEG-001": "Unconstrained delegation configuration",
+            "DELEG-002": "Constrained delegation (protocol transition) configuration",
+            "DELEG-004": "Resource-based constrained delegation configuration",
+        }.get(finding.id, "Delegation configuration")
+        proof = {
+            "DELEG-001": (
+                unconstrained_filter, r"^  sAMAccountName:", r"^  userAccountControl:",
+            ),
+            "DELEG-002": (
+                transition_filter, r"^  sAMAccountName:", r"^  msDS-AllowedToDelegateTo:",
+                r"^  userAccountControl:",
+            ),
+            "DELEG-004": (
+                rbcd_filter, r"^  sAMAccountName:", r"^  msDS-AllowedToActOnBehalfOfOtherIdentity:",
+            ),
+        }.get(finding.id)
+        if finding.id == "DELEG-003":
+            # Privileged accounts here may be unconstrained, protocol-transition
+            # constrained, or both; reflect the actual type(s) present rather
+            # than a generic label, highlight only the filter clause(s) that
+            # actually apply, and only point at msDS-AllowedToDelegateTo when a
+            # protocol-transition account is actually shown.
+            rows = finding.evidence_table.rows if finding.evidence_table else []
+            types = [row[1] for row in rows]
+            has_unconstrained = any("Unconstrained" in value for value in types)
+            has_transition = any("Protocol Transition" in value for value in types)
+            labels = [
+                label for present, label in (
+                    (has_unconstrained, "Unconstrained"),
+                    (has_transition, "Constrained with Protocol Transition"),
+                )
+                if present
+            ]
+            if labels:
+                title = f"Delegation configuration ({', '.join(labels)})"
+            proof = (
+                *((unconstrained_filter,) if has_unconstrained else ()),
+                *((transition_filter,) if has_transition else ()),
+                r"^  sAMAccountName:", r"^  userAccountControl:",
+                *((r"^  msDS-AllowedToDelegateTo:",) if has_transition else ()),
+            )
+        for record in evidence:
+            if record.name != "delegation-find":
+                continue
+            view = (
+                select_ldap_objects(record.stdout, "sAMAccountName", names)
+                if names else record.stdout
+            )
+            finding.screenshot_steps.append(
+                ScreenshotStep(title, format_check_evidence(record, view), proof)
+            )
     record_findings(findings)
+
+def _table_names(finding) -> list[str]:
+    table = finding.evidence_table
+    if table is None:
+        return []
+    return sorted({str(row[0]).rsplit("\\", 1)[-1] for row in table.rows})
+
 
 def run_kerberoast_checks(
     std_pass: str | None = None,
@@ -285,7 +439,7 @@ def run_kerberoast_checks(
 
         std_pass = authenticate_standard_user()
 
-    with progress("Checking for Kerberoastable accounts..."):
+    with capture_check_evidence() as evidence, progress("Checking for Kerberoastable accounts..."):
 
         kerberoast_results, findings = (
             kerberoast_check(
@@ -296,20 +450,45 @@ def run_kerberoast_checks(
             )
         )
 
-    table = Table()
+    console.print(account_group_table(
+        kerberoast_results["accounts"], kerberoast_results["privileged_groups"]
+    ))
 
-    table.add_column("Setting", style="cyan")
-    table.add_column("Value", style="green")
-    table.add_column("Object", style="yellow")
+    for finding in findings:
+        for record in evidence:
+            if record.name == "kerberoast":
+                def redact_hashes(text: str) -> str:
+                    return "\n".join(
+                        f"{line.strip()[:3]}[REDACTED]" if "$krb5" in line.casefold() else line
+                        for line in text.splitlines()
+                    )
 
-    table.add_row(
-        "Kerberoastable Accounts",
-        str(kerberoast_results["account_count"]),
-        object_text(kerberoast_results["accounts"]),
-    )
-
-    console.print(table)
-
+                safe_record = CheckEvidence(
+                    record.name, record.command,
+                    redact_hashes(record.stdout), redact_hashes(record.stderr),
+                )
+                spn_rows = tuple(
+                    rf"^\S+/\S+ +{re.escape(name)} " for name in _table_names(finding)
+                )
+                finding.screenshot_steps.append(
+                    ScreenshotStep(
+                        "Kerberoastable accounts", format_check_evidence(safe_record), spn_rows,
+                        wide=True, wrap=False,
+                    )
+                )
+            elif finding.id == "KERB-002" and record.name == "privileged-groups":
+                names = _table_names(finding)
+                finding.screenshot_steps.append(ScreenshotStep(
+                    "Privileged group membership",
+                    format_check_evidence(record, condense_groups(
+                        record.stdout,
+                        re.findall(r"^Group: (.+?); members: \d+$", record.stdout, re.MULTILINE),
+                        names, only_with_members=True,
+                    )),
+                    tuple(rf"^  '{re.escape(name)}'$" for name in names) + (r"^Group:",),
+                    wide=True,
+                    wrap=False,
+                ))
     record_findings(findings)
 
 def run_adcs_checks(
@@ -333,7 +512,7 @@ def run_adcs_checks(
 
         std_pass = authenticate_standard_user()
 
-    with progress("Reviewing AD CS configuration..."):
+    with capture_check_evidence() as evidence, progress("Reviewing AD CS configuration..."):
 
         adcs_results, findings = (
             adcs_check(
@@ -361,11 +540,68 @@ def run_adcs_checks(
 
     console.print(table)
 
-    print_info(
-        "Findings are currently generated for ESC1, ESC8 and ESC15. Other "
-        "identified ESC classifications are reported for visibility only."
-    )
+    print_info("Findings are currently generated for ESC1, ESC8 and ESC15.")
 
+    esc_proof = {
+        "ADCS-ESC1": (
+            r"Enrollee Supplies Subject\s*:\s*True", r"Client Authentication\s*:\s*True",
+            r"Requires Manager Approval\s*:\s*False",
+            r"(?:Authorized|Number of Authorized) Signatures(?: Required)?\s*:\s*0",
+            r"ESC1\s*:",
+        ),
+        "ADCS-ESC8": (
+            r"Web Enrollment[^\n]*:\s*(?:Enabled|True)", r"HTTP[^\n]*:\s*(?:Enabled|True)",
+            r"ESC8\s*:",
+        ),
+        "ADCS-ESC15": (
+            r"Schema Version\s*:\s*1", r"Enrollee Supplies Subject\s*:\s*True",
+            r"ESC15\s*:",
+        ),
+    }
+    def drop_info_lines(text: str) -> str:
+        return "\n".join(
+            line for line in text.split("\n")
+            if not line.lstrip().startswith(("[*]", "[!]"))
+        ).strip("\n")
+
+    def drop_object_control_permissions(text: str) -> str:
+        # Object-level template ACL (who can modify the template) is a
+        # separate attack path (ESC4) from the ones currently reported
+        # (ESC1/ESC8/ESC15); drop it from the evidence as noise.
+        header = re.compile(r"^(?P<indent>[ \t]*)Object Control Permissions\s*$")
+        lines = text.split("\n")
+        out: list[str] = []
+        skip_indent: int | None = None
+        for line in lines:
+            if skip_indent is not None:
+                indent = len(line) - len(line.lstrip(" \t"))
+                if line.strip() == "" or indent > skip_indent:
+                    continue
+                skip_indent = None
+            match = header.match(line)
+            if match:
+                skip_indent = len(match.group("indent"))
+                continue
+            out.append(line)
+        return "\n".join(out)
+
+    for finding in findings:
+        assets = _table_names(finding)
+        for record in evidence:
+            if record.name != "adcs-find":
+                continue
+            quiet = CheckEvidence(
+                record.name, record.command,
+                drop_object_control_permissions(drop_info_lines(record.stdout)),
+                drop_info_lines(record.stderr),
+            )
+            finding.screenshot_steps.append(ScreenshotStep(
+                "AD CS configuration",
+                format_check_evidence(quiet, select_certipy_blocks(quiet.stdout, assets)),
+                esc_proof.get(finding.id, ()),
+                wide=True,
+                wrap=False,
+            ))
     record_findings(findings)
 
 def run_ldap_info_checks(
@@ -390,13 +626,14 @@ def run_ldap_info_checks(
 
         std_pass = authenticate_standard_user()
 
-    with progress("Reviewing LDAP attributes..."):
+    with capture_check_evidence() as evidence, progress("Reviewing LDAP attributes..."):
 
         ldap_info_results = (
             ldap_info_check(
                 session_data["dc_ip"],
                 session_data["standard_user"],
                 std_pass,
+                session_data["domain"],
             )
         )
 
@@ -428,26 +665,9 @@ def run_ldap_info_checks(
                 )
             )
 
-    table = Table()
-
-    table.add_column("Setting", style="cyan")
-    table.add_column("Value", style="green")
-
-    table.add_row("Sensitive LDAP Attributes", str(len(sensitive_attributes)))
-    table.add_row(
-        "userPassword Values",
-        str(len(ldap_info_results["user_passwords"])),
-    )
-
-    table.add_row(
-        "unixUserPassword Values",
-        str(len(ldap_info_results["unix_passwords"])),
-    )
-
-    console.print(table)
-
     exposed_accounts = [
-        (user, attribute) for user, _, attribute in sensitive_attributes
+        ("Sensitive LDAP Attributes", user, attribute, value)
+        for user, value, attribute in sensitive_attributes
     ]
     for attribute, lines in (
         ("userPassword", ldap_info_results["user_passwords"]),
@@ -455,21 +675,34 @@ def run_ldap_info_checks(
     ):
         for line in lines:
             match = re.search(
-                r"\bUser:\s*(.*?)\s+" + re.escape(attribute) + r":",
+                r"\bUser:\s*(.*?)\s+" + re.escape(attribute) + r":\s*(.*)$",
                 line,
                 re.IGNORECASE,
             )
             if match and match.group(1).strip():
-                exposed_accounts.append((match.group(1).strip(), attribute))
+                exposed_accounts.append(
+                    (
+                        f"{attribute} Values", match.group(1).strip(),
+                        attribute, match.group(2).strip(),
+                    )
+                )
+            else:
+                exposed_accounts.append(
+                    (f"{attribute} Values", "Unparsed (see evidence)", attribute, "")
+                )
 
     if exposed_accounts:
         detail_table = Table(title="Affected LDAP Attributes")
-        detail_table.add_column("Object", style="cyan")
+        detail_table.add_column("Setting", style="cyan")
+        detail_table.add_column("Object", style="yellow")
         detail_table.add_column("Attribute", style="yellow")
-        for user, attribute in sorted(set(exposed_accounts)):
-            detail_table.add_row(object_text([user]), attribute)
-        console.print()
+        detail_table.add_column("Value preview")
+        for setting, user, attribute, value in sorted(set(exposed_accounts)):
+            preview = (value[:4] if len(value) > 4 else "") + "[REDACTED]"
+            detail_table.add_row(setting, object_text([user]), attribute, object_text([preview]))
         console.print(detail_table)
+    else:
+        print_info("No sensitive LDAP attributes or password values found.")
 
     attributes = {attribute for _, _, attribute in sensitive_attributes}
     if ldap_info_results["user_passwords"]:
@@ -493,14 +726,39 @@ def run_ldap_info_checks(
         finding.commentary = finding.commentary.strip() + "\n\n" + "\n".join(commentary)
         finding.remediation = finding.remediation.strip() + "\n\n" + "\n".join(remediation)
         finding.references = list(dict.fromkeys(references))
-        for user, value, attribute in sensitive_attributes:
-            finding.evidence.append(
-                f"Account `{user}` contained potentially sensitive information "
-                f"within the LDAP `{attribute}` attribute: `{value}`."
-            )
-        finding.evidence.extend(
-            ldap_info_results["user_passwords"] + ldap_info_results["unix_passwords"]
+        finding.evidence_table = EvidenceTable(
+            "The following LDAP "
+            f"{count_form(len(exposed_accounts), 'attribute contained', 'attributes contained')}"
+            " potentially sensitive information:",
+            ("Object", "Attribute", "Value preview"),
+            [
+                (
+                    user, attribute,
+                    (value[:4] if len(value) > 4 else "") + "[REDACTED]",
+                )
+                for _setting, user, attribute, value in sorted(set(exposed_accounts))
+            ],
         )
+        finding.evidence_in_commentary = True
+        for record in evidence:
+            if record.name != "ldap-info":
+                continue
+            output = re.sub(
+                r"(?im)^(  (?:description|info|userPassword|unixUserPassword): )(?P<value>.*)$",
+                lambda m: (
+                    m.group(1) + m.group("value").lstrip("'\"")[:3] + "[REDACTED]"
+                ),
+                record.stdout,
+            )
+            output = trim_repeated_attribute(output, "objectClass")
+            finding.screenshot_steps.append(
+                ScreenshotStep(
+                    "LDAP information exposure", format_check_evidence(record, output),
+                    (r"^Filter:", r"^Object:", r"\[REDACTED\]"),
+                    wide=True,
+                    wrap=False,
+                )
+            )
         findings.append(finding)
 
     record_findings(findings)
@@ -511,11 +769,13 @@ def run_coercion_checks(
     """
     Execute authentication coercion assessment checks.
 
-    This check identifies hosts exposing authentication coercion techniques and 
-    Domain Controllers with the Print Spooler service enabled.
+    This check identifies Domain Controllers where RPC interfaces associated
+    with authentication coercion techniques (PrinterBug, PetitPotam,
+    DFSCoerce, MSEven) are reachable and bindable with Standard User
+    credentials. No coercion request is sent, so this confirms reachability,
+    not a demonstrated outbound authentication callback.
 
-    Findings are generated where systems expose coercion attack paths or
-    unnecessary Print Spooler functionality on Domain Controllers.
+    Findings are generated where Domain Controllers expose coercion attack paths.
     """
 
     session_data = require_session()
@@ -557,71 +817,45 @@ def run_coercion_checks(
 
     console.print(table)
 
-    if coercion_results["coercion_dcs"] or coercion_results["spooler_dcs"]:
+    if coercible_dcs:
 
         finding = load_finding("coercion", "COERCE-001")
-        affected = {
-            host.rstrip(".").casefold()
-            for host in (*coercible_dcs, *coercion_results["spooler_dcs"])
-        }
+        affected = {host.rstrip(".").casefold() for host in coercible_dcs}
         finding.affected_assets.extend(sorted(affected))
         finding.show_affected_assets = False
         format_counted_commentary(finding, len(affected), "system", "systems")
 
-        if coercible_dcs:
-            finding.evidence_table = EvidenceTable(
-                introduction=(
-                    "The following DCs exposed authentication coercion techniques:"
-                ),
-                columns=("Hostname", "Coercion Methods"),
-                rows=[(host, ", ".join(techniques)) for host, techniques in coercible_dcs.items()],
-            )
-
-        for dc in coercion_results["spooler_dcs"]:
-
-            finding.evidence.append(
-                f"The Print Spooler service was enabled on DC "
-                f"`{dc}`."
-            )
+        hosts = sorted(coercible_dcs)
+        finding.evidence_table = EvidenceTable(
+            "The following "
+            f"{count_form(len(hosts), 'DC had', 'DCs had')} "
+            "a reachable RPC interface for the following coercion techniques:",
+            ("Hostname", "Coercion Methods"),
+            [(host, ", ".join(coercible_dcs[host])) for host in hosts],
+        )
+        finding.evidence_in_commentary = True
 
         findings.append(finding)
 
     if findings:
-        matches: list[tuple[CheckEvidence, list[tuple[str, str]]]] = []
-        for name, marker in (
-            ("coercion-plus", "VULNERABLE,"),
-            ("coercion-webdav", "WebClient Service enabled"),
-            ("coercion-spooler", "Spooler service enabled"),
-        ):
-            record = next((item for item in evidence if item.name == name), None)
-            if record is None:
-                continue
-            lines = []
+        record = next((item for item in evidence if item.name == "coercion-plus"), None)
+        lines = []
+        if record is not None:
             for line in record.stdout.splitlines():
-                if marker not in line or (host := extract_hostname(line)) is None:
+                if "VULNERABLE," not in line or (host := extract_hostname(line)) is None:
                     continue
-                if name == "coercion-plus":
-                    method = line.split(marker, 1)[1].strip()
-                    confirmed = method in coercible_dcs.get(host, [])
-                elif name == "coercion-webdav":
-                    confirmed = "WebDAV" in coercible_dcs.get(host, [])
-                else:
-                    confirmed = host in coercion_results["spooler_dcs"]
-                if confirmed:
+                method = line.split("VULNERABLE,", 1)[1].strip()
+                if method in coercible_dcs.get(host, []):
                     lines.append((host, line))
-            if lines:
-                matches.append((record, lines))
 
-        if matches:
-            sample_host = matches[0][1][0][0]
+        if record is not None and lines:
+            sample_host = lines[0][0]
             print_section("Authentication Coercion - Command Evidence")
-            for index, (record, lines) in enumerate(matches):
-                sample = "\n".join(line for host, line in lines if host == sample_host)
-                if sample:
-                    if index:
-                        console.print()
-                    console.print(
-                        format_check_evidence(record, sample), markup=False, highlight=False
-                    )
+            sample = "\n".join(line for host, line in lines if host == sample_host)
+            output = format_check_evidence(record, sample)
+            console.print(output, markup=False, highlight=False)
+            findings[0].screenshot_steps.append(ScreenshotStep(
+                "Authentication coercion methods", output, (r"VULNERABLE",),
+            ))
 
     record_findings(findings)

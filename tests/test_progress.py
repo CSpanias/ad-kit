@@ -1,8 +1,7 @@
 import pytest
 
-from ad_kit.checks import coercion, ldap_info, local_admin, nopac
+from ad_kit.checks import coercion, local_admin, nopac
 from ad_kit.core import util
-from ad_kit.core.exceptions import CheckExecutionError
 
 
 class FakeProgress:
@@ -63,77 +62,205 @@ def test_progress_skips_empty_sequences(monkeypatch):
     assert not FakeProgress.instances
 
 
-def test_failed_target_is_counted_as_processed(monkeypatch):
+def test_failed_target_is_counted_as_processed(monkeypatch, tmp_path):
     FakeProgress.instances.clear()
     monkeypatch.setattr(util, "Progress", FakeProgress)
-    monkeypatch.setattr(nopac, "record_incomplete", lambda *args: None)
+    monkeypatch.setattr(nopac, "record_incomplete", lambda *args, **_kwargs: None)
+    monkeypatch.setattr(nopac, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(nopac, "append_captured_evidence", lambda *_args: None)
 
-    def run_check(name, command, sensitive_values):
-        if command[2] == "dc1":
-            raise CheckExecutionError(name, command, returncode=1)
-        return "TGT with PAC size 1800\nTGT without PAC size 1800"
+    def get_tgt(client_name, password, domain, lmhash, nthash, kdcHost=None, requestPAC=True):
+        if kdcHost == "dc1":
+            raise OSError("KDC unavailable")
+        return (b"\x00" * 1800, None, b"", b"")
 
-    monkeypatch.setattr(nopac, "run_check", run_check)
-    results, _ = nopac.nopac_check(["dc1", "dc2"], "user", "password")
+    monkeypatch.setattr(nopac, "getKerberosTGT", get_tgt)
+    results, _ = nopac.nopac_check(["dc1", "dc2"], "user", "password", "example.test")
 
     assert [result["status"] for result in results] == ["Unable to assess", "Not vulnerable"]
     tracker = FakeProgress.instances[-1]
     assert (tracker.completed, tracker.total) == (2, 2)
 
 
-def test_local_admin_uses_one_bulk_command_with_progress(monkeypatch, tmp_path):
-    (tmp_path / "domain-computers.txt").write_text("host.example.test\n", encoding="utf-8")
-    calls = []
+def test_local_admin_detects_dc_admin_access_via_smb(monkeypatch, tmp_path):
+    (tmp_path / "domain-computers.txt").write_text("DC01.EXAMPLE.TEST\n", encoding="utf-8")
     monkeypatch.setattr(local_admin, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(local_admin, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        local_admin, "filter_hosts_without_dns", lambda hosts, *_args: (hosts, [], [])
+    )
     monkeypatch.setattr(local_admin, "load_dc_hostnames", lambda: ["DC01.EXAMPLE.TEST"])
+    monkeypatch.setattr(local_admin, "_resolve_host", lambda host, *_args: "10.0.0.1")
 
-    def run(name, command, **kwargs):
-        calls.append((name, command, kwargs))
-        return "SMB 10.0.0.1 445 DC01 [+] user:*** (Pwn3d!)"
+    opened = []
 
-    monkeypatch.setattr(local_admin, "run_check", run)
+    class Connection:
+        def login(self, user, password, domain):
+            opened.append(("login", user, password, domain))
+
+        def isGuestSession(self):
+            return False
+
+        def connectTree(self, share):
+            opened.append(("connectTree", share))
+            return 1
+
+        def close(self):
+            opened.append(("close",))
+
+    def connect(host, address, timeout):
+        opened.append(("connect", host, address))
+        return Connection()
+
+    monkeypatch.setattr(local_admin, "SMBConnection", connect)
     result = local_admin.local_admin_check("dc", "example.test", "user", "password")
-    assert result["domain_controllers"] == ["DC01"]
-    assert len(calls) == 1
-    assert calls[0][0] == "local-admin-access"
-    assert calls[0][2] == {"nxc_progress": True}
+    assert result["domain_controllers"] == ["DC01.EXAMPLE.TEST"]
+    assert result["hosts"] == []
+    assert opened == [
+        ("connect", "DC01.EXAMPLE.TEST", "10.0.0.1"),
+        ("login", "user", "password", "example.test"),
+        ("connectTree", "ADMIN$"),
+        ("close",),
+    ]
 
 
-@pytest.mark.parametrize(
-    ("module", "names", "modules"),
-    [
-        (
-            ldap_info,
-            ["ldap-desc-users", "ldap-info-users", "ldap-user-password", "ldap-unix-password"],
-            ["get-desc-users", "get-info-users", "get-userPassword", "get-unixUserPassword"],
-        ),
-        (
-            coercion,
-            ["coercion-spooler", "coercion-plus", "coercion-webdav"],
-            ["spooler", "coerce_plus", "webdav"],
-        ),
-    ],
-)
-def test_query_batches_track_each_command(monkeypatch, tmp_path, module, names, modules):
-    FakeProgress.instances.clear()
-    monkeypatch.setattr(util, "Progress", FakeProgress)
+def test_probe_local_admin_classifies_login_and_admin_denial(monkeypatch):
+    from impacket import nt_errors
+    from impacket.smbconnection import SessionError
+
+    monkeypatch.setattr(local_admin, "_resolve_host", lambda *_args: "10.0.0.1")
+    current = {}
+
+    class Connection:
+        def login(self, user, password, domain):
+            if current.get("login_error") is not None:
+                raise SessionError(current["login_error"])
+
+        def isGuestSession(self):
+            return current.get("guest", False)
+
+        def connectTree(self, share):
+            if current.get("admin_error") is not None:
+                raise SessionError(current["admin_error"])
+            return 1
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(local_admin, "SMBConnection", lambda *a, **k: Connection())
+
+    current["login_error"] = nt_errors.STATUS_ACCOUNT_DISABLED
+    status, lines = local_admin._probe_local_admin("h", "dc", "d", "u", "p")
+    assert status == "error" and any("login failed" in line for line in lines)
+
+    current.clear()
+    current["admin_error"] = nt_errors.STATUS_ACCESS_DENIED
+    status, lines = local_admin._probe_local_admin("h", "dc", "d", "u", "p")
+    assert status == "not-admin" and any("share connection denied" in line for line in lines)
+
+    current.clear()
+    current["guest"] = True
+    status, lines = local_admin._probe_local_admin("h", "dc", "d", "u", "p")
+    assert status == "error" and any("Guest session" in line for line in lines)
+
+
+def test_probe_local_admin_treats_dns_and_netbios_errors_as_incomplete(monkeypatch):
+    import dns.resolver
+
+    def fail_dns(*_args):
+        raise dns.resolver.LifetimeTimeout("timeout")
+
+    monkeypatch.setattr(local_admin, "_resolve_host", fail_dns)
+    status, lines = local_admin._probe_local_admin("h", "dc", "d", "u", "p")
+    assert status == "error" and any("probe failed" in line for line in lines)
+
+    monkeypatch.setattr(local_admin, "_resolve_host", lambda *_args: "10.0.0.1")
+
+    def fail_netbios(*_args, **_kwargs):
+        raise local_admin.NetBIOSError("unreachable")
+
+    monkeypatch.setattr(local_admin, "SMBConnection", fail_netbios)
+    status, lines = local_admin._probe_local_admin("h", "dc", "d", "u", "p")
+    assert status == "error" and any("probe failed" in line for line in lines)
+
+
+def test_export_computers_raises_on_invalid_account(monkeypatch, tmp_path):
+    monkeypatch.setattr(local_admin, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        local_admin, "authenticated_ldap_search",
+        lambda *_args, **_kwargs: ([object()], ""),
+    )
+
+    monkeypatch.setattr(local_admin, "ldap_attributes", lambda _entry: {})
+    with pytest.raises(ValueError):
+        local_admin._export_computers("dc", "example.test", "user", "pw")
+
+    monkeypatch.setattr(
+        local_admin, "ldap_attributes",
+        lambda _entry: {"samaccountname": [b"NODOLLARSIGN"]},
+    )
+    with pytest.raises(ValueError):
+        local_admin._export_computers("dc", "example.test", "user", "pw")
+
+
+def test_local_admin_treats_denied_access_as_not_admin(monkeypatch, tmp_path):
+    (tmp_path / "domain-computers.txt").write_text("host.example.test\n", encoding="utf-8")
+    incomplete = []
+    monkeypatch.setattr(local_admin, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(local_admin, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(local_admin, "load_dc_hostnames", lambda: [])
+    monkeypatch.setattr(
+        local_admin, "filter_hosts_without_dns", lambda hosts, *_args: (hosts, [], [])
+    )
+    monkeypatch.setattr(
+        local_admin, "record_incomplete", lambda *args, **_kw: incomplete.append(args)
+    )
+    monkeypatch.setattr(
+        local_admin, "_probe_local_admin",
+        lambda host, *_args: ("not-admin", ["Result: ADMIN$ denied"]),
+    )
+    result = local_admin.local_admin_check("dc", "example.test", "user", "pw")
+    assert result["hosts"] == [] and result["domain_controllers"] == []
+    assert incomplete == []
+
+
+@pytest.mark.parametrize("targets", [["host.example.test", "uncertain.example.test"], []])
+def test_local_admin_filters_targets_and_records_dns_errors(monkeypatch, tmp_path, targets):
+    inventory = tmp_path / "domain-computers.txt"
+    inventory.write_text("host.example.test\nmissing.example.test\n", encoding="utf-8")
+    calls = []
+    incomplete = []
+    monkeypatch.setattr(local_admin, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(local_admin, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(local_admin, "load_dc_hostnames", lambda: [])
+    monkeypatch.setattr(
+        local_admin, "filter_hosts_without_dns",
+        lambda *_args: (targets, ["missing.example.test"], [("uncertain", "timeout")]),
+    )
+    monkeypatch.setattr(
+        local_admin, "record_incomplete", lambda *args, **_kw: incomplete.append(args)
+    )
+    monkeypatch.setattr(
+        local_admin,
+        "_probe_local_admin",
+        lambda host, *_args: calls.append(host) or ("admin", ["Target: " + host]),
+    )
+    result = local_admin.local_admin_check("192.0.2.1", "example.test", "user", "password")
+    assert result["no_dns_hosts"] == ["missing.example.test"]
+    assert incomplete == [("Local administrator DNS lookup", "uncertain", "timeout")]
+    assert sorted(calls) == sorted(targets)
+    assert inventory.read_text(encoding="utf-8") == "host.example.test\nmissing.example.test\n"
+
+
+def test_coercion_runs_only_coerce_plus(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(
-        module, "run_check",
-        lambda name, command, **kwargs: calls.append((name, command, kwargs)) or "",
+        coercion, "run_check",
+        lambda name, command, **kwargs: calls.append((name, command[-1], kwargs))
+        or "SMB 192.0.2.1 445 DC1 VULNERABLE, PrinterBug",
     )
-    if module is coercion:
-        monkeypatch.setattr(coercion, "load_dc_hostnames", lambda: [])
-        monkeypatch.setattr(coercion, "get_artefacts_dir", lambda: tmp_path)
-        coercion.coercion_check("user", "password")
-    else:
-        ldap_info.ldap_info_check("dc", "user", "password")
+    monkeypatch.setattr(coercion, "get_artefacts_dir", lambda: tmp_path)
+    result = coercion.coercion_check("user", "password")
 
-    assert [name for name, _, _ in calls] == names
-    assert [command[-1] for _, command, _ in calls] == modules
-    assert all(
-        kwargs == ({"nxc_progress": True} if module is coercion else {})
-        for _, _, kwargs in calls
-    )
-    tracker = FakeProgress.instances[-1]
-    assert (tracker.completed, tracker.total) == (len(names), len(names))
+    assert calls == [("coercion-plus", "coerce_plus", {"nxc_progress": True})]
+    assert result == {"coercion_dcs": {"DC1": ["PrinterBug"]}}

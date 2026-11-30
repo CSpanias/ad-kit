@@ -7,6 +7,7 @@ from importlib.metadata import version
 import typer
 from rich.console import Console
 from rich.table import Table
+from typer.core import TyperGroup
 
 from ad_kit.commands import check
 from ad_kit.commands.check import AVAILABLE_CHECKS
@@ -18,6 +19,7 @@ from ad_kit.core.exceptions import ADKitError
 from ad_kit.core.preflight import check_preflight, confirm_check_impact
 from ad_kit.core.util import check_workers
 from ad_kit.registry import ToolRegistry
+from ad_kit.reporting.screenshots import prepare_screenshot_images
 
 app = typer.Typer(
     add_completion=False,
@@ -34,7 +36,8 @@ app = typer.Typer(
 
         ad-kit check all
         ad-kit check ldap
-        ad-kit check run ldap pass-pol
+        ad-kit check ldap smb pass-pol
+        ad-kit check all --exclude maq dns
     """,
     no_args_is_help=True,
     context_settings={
@@ -43,11 +46,39 @@ app = typer.Typer(
 )
 
 # Tools module
-tools_app = typer.Typer(help="Manage assessment tools.")
+tools_app = typer.Typer(
+    help="Manage assessment tools.",
+    invoke_without_command=True,
+    no_args_is_help=False,
+)
 app.add_typer(tools_app, name="tools")
 
 # Check module
-check_app = typer.Typer(help="Execute assessment checks.")
+class CheckGroup(TyperGroup):
+    def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:
+        exclusions = [
+            index for index, arg in enumerate(args)
+            if arg == "--exclude" or arg.startswith("--exclude=")
+        ]
+        if len(exclusions) > 1:
+            raise typer.BadParameter("Specify --exclude only once.", param_hint="--exclude")
+        if exclusions:
+            index = exclusions[0]
+            option = args[index]
+            names = ([option.split("=", 1)[1]] if "=" in option else []) + args[index + 1:]
+            if not names or any(not name.strip() or name.startswith("-") for name in names):
+                raise typer.BadParameter(
+                    "Specify space-separated check names after --exclude; put other options first.",
+                    param_hint="--exclude",
+                )
+            args = ["--exclude", " ".join(names), *args[:index]]
+        return super().parse_args(ctx, args)
+
+
+check_app = typer.Typer(
+    cls=CheckGroup,
+    help="Execute all checks or select multiple checks, e.g. 'ad-kit check ldap smb'."
+)
 app.add_typer(check_app, name="check")
 
 console = Console()
@@ -78,16 +109,16 @@ def main(
 #-------------------------------------------------------------------------------
 # TOOLS COMMANDS
 #-------------------------------------------------------------------------------
-@tools_app.command(
-    name="status",
-    help=(
-        "Display all tools registered in ad-kit and their installation source."
-    )
-)
-def tools() -> None:
+@tools_app.callback()
+def tools(ctx: typer.Context) -> None:
     """
-    List all tools available in the registry.
+    Display all tools registered in ad-kit and their installation source.
+
+    Runs when ``ad-kit tools`` is invoked without a subcommand.
     """
+    if ctx.invoked_subcommand is not None:
+        return
+
     registry = ToolRegistry()
 
     table = Table()
@@ -161,7 +192,6 @@ def install(
         "Perform basic domain enumeration:\n\n"
         "  • Discover the target domain\n"
         "  • Enumerate domain controllers\n"
-        "  • Configure NetExec's audit mode\n"
         "  • Validate a standard user account\n"
         "  • Validate a Domain Admin account\n"
         "  • Create user and machine account lists\n"
@@ -201,7 +231,11 @@ def check_callback(
         help="Parallel check workers (1-16; default: 4).",
     ),
     exclude: list[str] | None = typer.Option(
-        None, "--exclude", help="Exclude checks using a comma-separated list of names.",
+        None, "--exclude", help="Exclude space-separated checks; place this option last.",
+    ),
+    screenshot_images: bool = typer.Option(
+        False, "--screenshot-images",
+        help="Also export each finding's screenshot evidence as a PNG (requires Playwright).",
     ),
 ) -> None:
     """
@@ -210,70 +244,105 @@ def check_callback(
     If no specific check module is supplied, all assessment checks are executed.
     """
 
-    ctx.obj = (csacyber, workers, exclude or [])
+    ctx.obj = (csacyber, workers, exclude or [], screenshot_images)
     if ctx.invoked_subcommand is None:
-        _run_check_command(None, csacyber, workers or 4, exclude or [])
+        _run_check_command(None, csacyber, workers or 4, exclude or [], screenshot_images)
 
 
-def _run_check_command(
-    modules: list[str] | None, csacyber: bool, workers: int,
+def _resolve_check_selection(
+    modules: list[str] | None,
     exclude: list[str],
-) -> None:
+) -> tuple[list[str], set[str]]:
+    """Resolve selected check names and exclusions, validating both.
+
+    Returns ``(remaining, excluded)``. ``remaining`` is the ordered list of
+    checks to run (all checks when ``modules`` is None); ``excluded`` is the set
+    of resolved check names to skip.
+    """
     if len(exclude) > 1:
         raise typer.BadParameter(
-            "Specify --exclude once with comma-separated check names.", param_hint="--exclude"
+            "Specify --exclude only once.", param_hint="--exclude"
         )
-    names = [name.strip() for value in exclude for name in value.split(",")]
-    if any(not name for name in names):
+    if any(not value.strip() for value in exclude):
         raise typer.BadParameter("Check names cannot be empty.", param_hint="--exclude")
-    excluded = {CHECK_ALIASES.get(name, name) for name in names}
+
+    excluded = {
+        CHECK_ALIASES.get(name, name)
+        for value in exclude
+        for name in value.split()
+    }
     unknown = excluded.difference(AVAILABLE_CHECKS)
     if unknown:
         raise typer.BadParameter(
             "Unknown check(s): " + ", ".join(sorted(unknown)), param_hint="--exclude"
         )
+
+    if modules is None:
+        resolved = list(AVAILABLE_CHECKS)
+    else:
+        if any(not name.strip() for name in modules):
+            raise typer.BadParameter("Check names cannot be empty.", param_hint="MODULES")
+        resolved = [CHECK_ALIASES.get(name, name) for name in modules]
+
+    remaining = [name for name in resolved if name not in excluded]
+
+    if not remaining or (
+        excluded and not any(name in AVAILABLE_CHECKS for name in remaining)
+    ):
+        raise typer.BadParameter(
+            "At least one check must remain.", param_hint="--exclude"
+        )
+
     if modules is not None:
-        modules = [CHECK_ALIASES.get(name, name) for name in modules]
-    remaining = [
-        name for name in (modules if modules is not None else AVAILABLE_CHECKS)
-        if name not in excluded
-    ]
-    if not remaining or (excluded and not any(name in AVAILABLE_CHECKS for name in remaining)):
-        raise typer.BadParameter("At least one check must remain.", param_hint="--exclude")
-    if modules is not None:
-        unknown_modules = set(modules).difference(AVAILABLE_CHECKS)
-        if unknown_modules:
+        unknown = set(resolved).difference(AVAILABLE_CHECKS)
+        if unknown:
             raise typer.BadParameter(
-                "Unknown check(s): " + ", ".join(sorted(unknown_modules))
+                "Unknown check(s): " + ", ".join(sorted(unknown))
                 + ". Run 'ad-kit check --help' to see available checks.",
                 param_hint="MODULES",
             )
-    if modules is not None:
-        modules = remaining
+
+    return remaining, excluded
+
+
+def _run_check_command(
+    modules: list[str] | None, csacyber: bool, workers: int,
+    exclude: list[str], export_images: bool = False,
+) -> None:
+    remaining, excluded = _resolve_check_selection(modules, exclude)
+    selected = None if modules is None else remaining
 
     try:
         if csacyber:
             check._export_domain(csacyber)
+        if export_images and not prepare_screenshot_images():
+            raise typer.Exit(code=1)
         check_preflight(remaining)
         if not confirm_check_impact(remaining):
             print_error("Assessment cancelled.")
             raise typer.Exit(code=1)
         with check_workers(workers):
             if csacyber:
-                if modules is None:
+                if selected is None:
                     if excluded:
-                        success = check.run_checks(csacyber=True, exclude=excluded)
+                        success = check.run_checks(
+                            csacyber=True, exclude=excluded, export_images=export_images
+                        )
                     else:
-                        success = check.run_checks(csacyber=True)
+                        success = check.run_checks(csacyber=True, export_images=export_images)
                 else:
-                    success = check.run_selected_checks(modules, csacyber=True)
-            elif modules is None:
+                    success = check.run_selected_checks(
+                        selected, csacyber=True, export_images=export_images
+                    )
+            elif selected is None:
                 if excluded:
-                    success = check.run_checks(exclude=excluded)
+                    success = check.run_checks(
+                        exclude=excluded, export_images=export_images
+                    )
                 else:
-                    success = check.run_checks()
+                    success = check.run_checks(export_images=export_images)
             else:
-                success = check.run_selected_checks(modules)
+                success = check.run_selected_checks(selected, export_images=export_images)
     except typer.Exit:
         raise
     except (ADKitError, ValueError, RuntimeError) as exc:
@@ -285,15 +354,16 @@ def _run_check_command(
 
 def _check_options(
     ctx: typer.Context, csacyber: bool, workers: int | None,
-    exclude: list[str] | None,
-) -> tuple[bool, int, list[str]]:
-    parent_csacyber, parent_workers, parent_exclude = ctx.parent.obj
+    exclude: list[str] | None, screenshot_images: bool = False,
+) -> tuple[bool, int, list[str], bool]:
+    parent_csacyber, parent_workers, parent_exclude, parent_screenshot_images = ctx.parent.obj
     if workers is not None and parent_workers is not None:
         raise typer.BadParameter("Specify --workers only once.")
     return (
         csacyber or parent_csacyber,
         workers if workers is not None else parent_workers or 4,
         parent_exclude + (exclude or []),
+        screenshot_images or parent_screenshot_images,
     )
 
 #-------------------------------------------------------------------------------
@@ -313,14 +383,18 @@ def check_all(
         help="Parallel check workers (1-16; default: 4).",
     ),
     exclude: list[str] | None = typer.Option(
-        None, "--exclude", help="Exclude checks using a comma-separated list of names.",
+        None, "--exclude", help="Exclude space-separated checks; place this option last.",
+    ),
+    screenshot_images: bool = typer.Option(
+        False, "--screenshot-images",
+        help="Also export each finding's screenshot evidence as a PNG (requires Playwright).",
     ),
 ) -> None:
     """
     Execute all assessment checks.
     """
 
-    _run_check_command(None, *_check_options(ctx, csacyber, workers, exclude))
+    _run_check_command(None, *_check_options(ctx, csacyber, workers, exclude, screenshot_images))
 
 #-------------------------------------------------------------------------------
 # CHECK COMMANDS (generated dynamically from AVAILABLE_CHECKS)
@@ -332,6 +406,9 @@ def _make_check_command(module_name: str):
 
     def run_check(
         ctx: typer.Context,
+        modules: list[str] | None = typer.Argument(
+            None, help="Additional check names to execute in order."
+        ),
         csacyber: bool = typer.Option(
             False, "--csacyber", help="Export SureFormat XML instead of JSON."
         ),
@@ -340,10 +417,17 @@ def _make_check_command(module_name: str):
             help="Parallel check workers (1-16; default: 4).",
         ),
         exclude: list[str] | None = typer.Option(
-            None, "--exclude", help="Exclude checks using a comma-separated list of names.",
+            None, "--exclude", help="Exclude space-separated checks; place this option last.",
+        ),
+        screenshot_images: bool = typer.Option(
+            False, "--screenshot-images",
+            help="Also export each finding's screenshot evidence as a PNG (requires Playwright).",
         ),
     ) -> None:
-        _run_check_command([module_name], *_check_options(ctx, csacyber, workers, exclude))
+        _run_check_command(
+            [module_name, *(modules or [])],
+            *_check_options(ctx, csacyber, workers, exclude, screenshot_images),
+        )
 
     run_check.__name__ = (
         f"check_{module_name.replace('-', '_').replace('.', '_')}"
@@ -363,46 +447,6 @@ check_app.command(
     name="script-path",
     help="Execute user logon script path checks (alias for scriptPath).",
 )(_make_check_command("scriptPath"))
-
-
-#-------------------------------------------------------------------------------
-# CHECK SELECTED
-#-------------------------------------------------------------------------------
-@check_app.command(
-    name="run",
-    help="Execute comma- or space-separated assessment modules.",
-)
-def selected(
-    ctx: typer.Context,
-    modules: list[str],
-    csacyber: bool = typer.Option(
-        False, "--csacyber", help="Export SureFormat XML instead of JSON."
-    ),
-    workers: int | None = typer.Option(
-        None, "--workers", min=1, max=16,
-        help="Parallel check workers (1-16; default: 4).",
-    ),
-    exclude: list[str] | None = typer.Option(
-        None, "--exclude", help="Exclude checks using a comma-separated list of names.",
-    ),
-) -> None:
-    """
-    Execute one or more specified assessment modules.
-
-    Modules are executed in the order provided on the command line, allowing
-    targeted assessment of specific Active Directory security controls without 
-    running the full assessment workflow.
-
-    Args:
-        modules:
-            Assessment modules to execute.
-    """
-
-    groups = " ".join(modules).split(",")
-    if any(not group.strip() for group in groups):
-        raise typer.BadParameter("Check names cannot be empty.", param_hint="MODULES")
-    names = [name for group in groups for name in group.split()]
-    _run_check_command(names, *_check_options(ctx, csacyber, workers, exclude))
 
 
 if __name__ == "__main__":

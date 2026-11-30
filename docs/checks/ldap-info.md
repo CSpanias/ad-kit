@@ -1,8 +1,8 @@
 # LDAP Info Exposure Check
 
-Reviews LDAP attributes for sensitive information accessible to authenticated
-users, including account descriptions, informational fields, and password
-attributes.
+Reviews Lightweight Directory Access Protocol (LDAP) attributes for sensitive
+information accessible to authenticated users, including account
+descriptions, informational fields, and password attributes.
 
 ```bash
 ad-kit check ldap-info
@@ -11,42 +11,45 @@ ad-kit check ldap-info
 !!! info "Prerequisite"
     Requires a valid Standard User account (authenticated).
 
-## Commands run
+## Probes and evidence
 
-ad-kit runs several NetExec modules to collect account attributes:
-
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> -M get-desc-users
-nxc ldap <dc_ip> -u <username> -p <password> -M get-info-users
-nxc ldap <dc_ip> -u <username> -p <password> -M get-userPassword
-nxc ldap <dc_ip> -u <username> -p <password> -M get-unixUserPassword
-```
-
-The `get-desc-users` command maps to NetExec's
-[get user descriptions](https://www.netexec.wiki/ldap-protocol/get-user-descriptions)
-module.
+AD-KIT uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+to search the domain for the four attributes in one authenticated, paged LDAP
+query. The login password is not recorded.
 
 ## What it checks
 
 ad-kit collects account attributes:
 
-- `get-desc-users` - the `description` attribute.
-- `get-info-users` - the informational fields on user objects.
-- `get-userPassword` - the `userPassword` attribute.
-- `get-unixUserPassword` - the `unixUserPassword` attribute.
+- [`description`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-description)
+  on user objects.
+- [`info`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-info)
+  informational fields.
+- [`userPassword`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-userpassword)
+  and [`unixUserPassword`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-unixuserpassword)
+  password attributes.
 
 Description and info values are checked for whole credential-related terms,
 such as password, secret, credential, and token. Generic service names such as
 SQL and VPN are not treated as matches. These terms still require review and
 can produce false positives. Returned password attributes are also reported.
-The console lists affected accounts and attributes without printing their
-values; finding evidence and the saved command output retain the details.
+
+The console lists affected settings, accounts and attributes in one table with
+a masked value preview: the first four characters followed by `[REDACTED]`, or
+just `[REDACTED]` for values of four characters or fewer. If a password
+attribute result cannot be parsed, the table directs the user to the saved
+evidence. Finding evidence and saved LDAP output retain the full values.
 
 ## How it works
 
-Administrators sometimes leave operational notes in the `description` and
-`info` fields that include passwords, account details, or infrastructure
-information. The `userPassword` and `unixUserPassword` attributes can expose
+Administrators sometimes leave operational notes in the
+[`description`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-description)
+and [`info`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-info)
+fields that include passwords, account details, or infrastructure information.
+The [`userPassword`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-userpassword)
+and [`unixUserPassword`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-unixuserpassword)
+attributes can expose
 password or hash values to authenticated users depending on the directory
 configuration and its access controls. Keyword matches and returned
 password-attribute values require review; they do not prove that usable
@@ -69,7 +72,7 @@ provides attribute-specific commentary and recommendations.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check.
+- [Impacket](https://github.com/fortra/impacket): used for the LDAP search.
 - [ldapsearch-ad](https://github.com/yaap7/ldapsearch-ad): LDAP enumeration.
 
 ## References

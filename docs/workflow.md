@@ -19,7 +19,6 @@ This bootstraps the assessment by:
 
 - Discovering the target domain
 - Enumerating Domain Controllers
-- Configuring NetExec's audit mode
 - Validating a Standard User account
 - Validating a Domain Admin account
 - Creating user and machine account lists
@@ -27,6 +26,8 @@ This bootstraps the assessment by:
 - Dumping NTDS using secretsdump
 
 Session metadata is saved to `ad-kit/session.json` for use by subsequent checks.
+After successful Domain Administrator validation, the username is saved and
+reused for later prompts. Passwords are not saved.
 
 ## Stage 3: Security Assessment Checks
 
@@ -40,8 +41,11 @@ Or run specific checks:
 
 ```bash
 ad-kit check ldap
-ad-kit check run ldap,pass-pol,smb
+ad-kit check ldap pass-pol smb
 ```
+
+For checks that use NetExec, preflight configures its credential-redacting
+audit mode when NetExec is available.
 
 Each assessment run generates:
 
@@ -54,7 +58,7 @@ Selected runs use their check names instead of `all`.
 
 ## Stage 4: Retrieve Artefacts
 
-`ad-kit enum` can generate an SCP command for artefacts collected in the
+`ad-kit enum` can generate a Secure Copy Protocol (SCP) command for artefacts collected in the
 current run. Select an interface address reachable from your local machine;
 see [Artefacts](artefacts.md#retrieval) for details.
 

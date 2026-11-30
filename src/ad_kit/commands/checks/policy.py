@@ -1,10 +1,11 @@
 import typer
+from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 from rich.text import Text
 
-from ad_kit.checks.dns import dns_confirmation_excerpt, dns_record_creation_check
+from ad_kit.checks.dns import dns_record_creation_check
 from ad_kit.checks.local_admin import local_admin_check
-from ad_kit.checks.maq import maq_check
+from ad_kit.checks.maq import delete_machine_account, maq_check
 from ad_kit.checks.password_never_expires import password_never_expires_check
 from ad_kit.checks.password_not_required import password_not_required_check
 from ad_kit.checks.passwords import (
@@ -16,20 +17,32 @@ from ad_kit.checks.passwords import (
     resultant_password_policy,
     resultant_policy_name,
 )
-from ad_kit.checks.pre2k import pre2k_check
+from ad_kit.checks.pre2k import (
+    pre2k_check,
+    resolve_dc_hostname,
+    validate_pre2k_ldap,
+)
 from ad_kit.core.checks import (
     capture_check_evidence,
     cleanup_test_artifact,
     format_check_evidence,
     warn_test_artifact_remaining,
 )
-from ad_kit.core.console import console, object_text, print_section
+from ad_kit.core.console import (
+    account_group_table,
+    console,
+    object_text,
+    print_info,
+    print_section,
+)
 from ad_kit.core.exceptions import ADKitError, CheckExecutionError
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.findings import (
     format_counted_commentary,
     load_finding,
     load_finding_definition,
 )
+from ad_kit.core.privileged import get_account_privileged_groups
 from ad_kit.core.util import (
     count_form,
     count_text,
@@ -39,7 +52,13 @@ from ad_kit.core.util import (
 )
 from ad_kit.reporting.results import record_findings, record_incomplete
 
-from .credentials import authenticate_domain_admin, authenticate_standard_user
+from .credentials import (
+    authenticate_domain_admin,
+    authenticate_standard_user,
+    domain_admin_available,
+)
+
+_PRE2K_PROOF = (r"TGT successfully obtained", r"^Bind response: authenticated")
 
 
 def run_local_admin_checks(
@@ -66,7 +85,7 @@ def run_local_admin_checks(
 
         std_pass = authenticate_standard_user()
 
-    with progress("Checking local administrator access..."):
+    with capture_check_evidence() as evidence, progress("Checking local administrator access..."):
 
         local_admin_results = (
             local_admin_check(
@@ -97,25 +116,26 @@ def run_local_admin_checks(
 
     console.print(table)
 
+    no_dns_hosts = local_admin_results.get("no_dns_hosts", [])
+    if no_dns_hosts:
+        count = len(no_dns_hosts)
+        print_info(
+            f"Skipped {count} {count_form(count, 'host', 'hosts')} "
+            "without A or AAAA DNS records."
+        )
+
     findings = []
 
     if local_admin_results["hosts"]:
 
         finding = load_finding("local_admin", "LA-001")
         format_counted_commentary(finding, len(local_admin_results["hosts"]), "system", "systems")
-
-        for host in local_admin_results["hosts"]:
-
-            finding.evidence.append(
-                f"Authenticated user `{session_data['standard_user']}` "
-                f"was identified as a local administrator on `{host}`."
-            )
-
-        finding.evidence.append(
-            f"A total of {count_text(len(local_admin_results['hosts']))} "
-            f"{count_form(len(local_admin_results['hosts']), 'host', 'hosts')} permitted "
-            "local administrator access."
+        finding.evidence_table = EvidenceTable(
+            "The following table summarises indicated local administrator access:",
+            ("Host",),
+            [(host,) for host in local_admin_results["hosts"]],
         )
+        finding.evidence_in_commentary = True
 
         findings.append(finding)
 
@@ -128,23 +148,28 @@ def run_local_admin_checks(
         format_counted_commentary(
             finding, controller_count, "Domain Controller (DC)", "Domain Controllers (DCs)"
         )
-
-        for host in local_admin_results["domain_controllers"]:
-
-            finding.evidence.append(
-                f"Authenticated user `{session_data['standard_user']}` "
-                "was identified as an administrator on DC "
-                f"`{host}`."
-            )
-
-        finding.evidence.append(
-            f"A total of {count_text(controller_count)} "
-            f"{count_form(controller_count, 'DC', 'DCs')} "
-            "permitted administrative access."
+        finding.evidence_table = EvidenceTable(
+            "The following table summarises indicated administrative access to DCs:",
+            ("Domain Controller",),
+            [(controller,) for controller in local_admin_results["domain_controllers"]],
         )
+        finding.evidence_in_commentary = True
 
         findings.append(finding)
 
+    for finding in findings:
+        affected = (
+            local_admin_results["hosts"] if finding.id == "LA-001"
+            else local_admin_results["domain_controllers"]
+        )
+        names = {f"local-admin-{host}" for host in affected}
+        finding.screenshot_steps.extend(
+            ScreenshotStep(
+                "Local administrator access", format_check_evidence(record),
+                (r"^Result: ADMIN\$ share connection succeeded",),
+            )
+            for record in evidence if record.name in names
+        )
     record_findings(findings)
 
 def run_password_policy_checks(
@@ -169,7 +194,7 @@ def run_password_policy_checks(
     if std_pass is None:
         std_pass = authenticate_standard_user()
 
-    with progress("Retrieving password policy..."):
+    with capture_check_evidence() as policy_evidence, progress("Retrieving password policy..."):
 
         password_policy = password_policy_check(
             session_data["dc_ip"],
@@ -205,17 +230,23 @@ def run_password_policy_checks(
     resultant_checked = False
     resultant_dn = None
     resultant_pso: FineGrainedPolicy | None = None
-    if typer.confirm(
+    console.print()
+    batch_da = domain_admin_available()
+    assess_fgpp = batch_da if batch_da is not None else typer.confirm(
         "Assess fine-grained password policies using Domain Administrator credentials?",
         default=False,
-    ):
+    )
+    if assess_fgpp:
         console.print()
         da_user, da_pass = authenticate_domain_admin()
         try:
-            with progress("Retrieving fine-grained password policies..."):
+            with capture_check_evidence() as fgpp_evidence, progress(
+                "Retrieving fine-grained password policies..."
+            ):
                 fine_grained, fgpp_incomplete = fine_grained_password_policies(
                     session_data["dc_ip"], da_user, da_pass
                 )
+            policy_evidence.extend(fgpp_evidence)
         except CheckExecutionError as exc:
             fgpp_incomplete = str(exc)
         try:
@@ -273,7 +304,9 @@ def run_password_policy_checks(
                 pso_table.add_row(label, pso.settings[key], status)
             pso_table.add_row(
                 "Applies To",
-                object_text(pso.applies_to) if pso.applies_to else "Not reported",
+                object_text(pso.applies_to) if pso.applies_to else (
+                    "Not reported" if pso.assignments_seen else "Unknown"
+                ),
                 "",
             )
             pso_table.add_row("Precedence", pso.precedence or "Unknown", "")
@@ -300,9 +333,7 @@ def run_password_policy_checks(
                 f"Standard User '{user}' has resultant fine-grained policy '{resultant_dn}', "
                 "but its settings could not be matched."
             )
-        if fine_grained:
-            console.print()
-        console.print(Text(message))
+        console.print(Text.assemble(("[!] ", "yellow"), message))
 
     unknown = [
         setting.replace("_", " ")
@@ -310,6 +341,8 @@ def run_password_policy_checks(
         if status == UNKNOWN
     ]
     if unknown:
+        if fgpp_skipped:
+            console.print()
         details = password_policy.get("lockout_duration_error")
         record_incomplete(
             "pass-pol",
@@ -435,8 +468,10 @@ def run_password_policy_checks(
             details = (
                 f"Fine-grained password policy `{name}` was reported as applying to {assignment}."
             )
-        else:
+        elif pso.assignments_seen:
             details = f"No assigned users or groups were reported for fine-grained policy `{name}`."
+        else:
+            details = f"Assignments for fine-grained policy `{name}` could not be verified."
         improvements = [
             setting for setting in weak_settings
             if pso_assessment[setting].startswith("[green]")
@@ -519,7 +554,100 @@ def run_password_policy_checks(
         + "\n\n" + validation
     )
     finding.references = list(dict.fromkeys(references))
+    default_attributes = {
+        "minimum_length": "minPwdLength", "password_history": "pwdHistoryLength",
+        "minimum_age": "minPwdAge", "complexity": "pwdProperties",
+        "observation_window": "lockoutObservationWindow",
+        "lockout_duration": "lockoutDuration", "lockout_threshold": "lockoutThreshold",
+    }
+    pso_attributes = {
+        "minimum_length": "msDS-MinimumPasswordLength",
+        "password_history": "msDS-PasswordHistoryLength",
+        "minimum_age": "msDS-MinimumPasswordAge",
+        "complexity": "msDS-PasswordComplexityEnabled",
+        "reversible_encryption": "msDS-PasswordReversibleEncryptionEnabled",
+        "observation_window": "msDS-LockoutObservationWindow",
+        "lockout_duration": "msDS-LockoutDuration",
+        "lockout_threshold": "msDS-LockoutThreshold",
+    }
+    pso_weak_settings = {
+        setting
+        for pso in fine_grained
+        if pso.applies_to or pso is resultant_pso
+        for setting, status in password_policy_assessment(pso.settings).items()
+        if status.startswith("[red]")
+    }
+    policy_proof = {
+        "password-policy": tuple(
+            rf"^  {default_attributes[setting]}:" for setting in weak_settings
+            if setting in default_attributes
+        ),
+        "password-policy-fine-grained": (
+            r"^  name:", r"^  msDS-PSOAppliesTo:",
+            *(
+                rf"^  {pso_attributes[setting]}:" for setting in sorted(pso_weak_settings)
+                if setting in pso_attributes
+            ),
+        ),
+    }
+    finding.screenshot_steps.extend(
+        ScreenshotStep(
+            "Default password policy" if record.name == "password-policy"
+            else "Fine-grained password policies",
+            format_check_evidence(record),
+            policy_proof[record.name],
+            new_card=record.name != "password-policy",
+        )
+        for record in policy_evidence
+        if record.name in {"password-policy", "password-policy-fine-grained"}
+    )
     record_findings([finding])
+
+def _password_account_groups(
+    check: str,
+    dc_ip: str,
+    username: str,
+    password: str,
+    accounts: list[str],
+    findings: list[Finding],
+) -> dict[str, list[str]] | None:
+    if not accounts:
+        return {}
+    try:
+        with progress("Checking affected accounts for privileged group membership..."):
+            groups = get_account_privileged_groups(
+                dc_ip, username, password, accounts
+            )
+    except CheckExecutionError as exc:
+        record_incomplete(f"{check} privileged membership", "", str(exc))
+        groups = None
+
+    for finding in findings:
+        if finding.evidence_table is None:
+            raise RuntimeError(f"Missing account evidence table for {finding.id}")
+        show_groups = groups is None or bool(groups)
+        columns = ("Enabled Account",)
+        if show_groups:
+            columns += ("Privileged Group",)
+        rows = []
+        for account in accounts:
+            row = (account,)
+            if show_groups:
+                membership = (
+                    "Unknown" if groups is None
+                    else ", ".join(groups.get(account.casefold(), [])) or "-"
+                )
+                row += (membership,)
+            rows.append(row)
+        finding.evidence_table = EvidenceTable(
+            finding.evidence_table.introduction,
+            columns,
+            rows,
+        )
+        finding.evidence.clear()
+        finding.evidence_in_commentary = True
+    return groups
+
 
 def run_password_not_required_checks(
     std_pass: str | None = None,
@@ -538,25 +666,31 @@ def run_password_not_required_checks(
     if std_pass is None:
         std_pass = authenticate_standard_user()
 
-    with progress("Checking accounts with PASSWD_NOTREQD..."):
+    with capture_check_evidence() as evidence, progress("Checking accounts with PASSWD_NOTREQD..."):
         results, findings = password_not_required_check(
             session_data["dc_ip"],
             session_data["standard_user"],
             std_pass,
+            session_data["domain"],
         )
 
-    table = Table()
-    table.add_column("Enabled Account", style="cyan")
-    table.add_column("Status", style="yellow")
+    groups = _password_account_groups(
+        "Password not required", session_data["dc_ip"], session_data["standard_user"],
+        std_pass, results["accounts"], findings,
+    )
+    console.print(account_group_table(
+        results["accounts"], groups,
+        account_heading="Enabled Account", status="PASSWD_NOTREQD set",
+    ))
 
-    if results["accounts"]:
-        for account in results["accounts"]:
-            table.add_row(account, "PASSWD_NOTREQD set")
-    else:
-        table.add_row("None found", "[green]✓ OK[/green]")
-
-    console.print(table)
-
+    for finding in findings:
+        finding.screenshot_steps.extend(
+            ScreenshotStep(
+                "Accounts with PASSWD_NOTREQD", format_check_evidence(record),
+                (r"^Filter:", r"^Search response:"),
+            )
+            for record in evidence if record.name == "password-not-required"
+        )
     record_findings(findings)
 
 def run_password_never_expires_checks(
@@ -573,25 +707,34 @@ def run_password_never_expires_checks(
     if std_pass is None:
         std_pass = authenticate_standard_user()
 
-    with progress("Checking accounts with non-expiring passwords..."):
+    with capture_check_evidence() as evidence, progress(
+        "Checking accounts with non-expiring passwords..."
+    ):
         results, findings = password_never_expires_check(
             session_data["dc_ip"],
             session_data["standard_user"],
             std_pass,
+            session_data["domain"],
         )
 
-    table = Table()
-    table.add_column("Enabled Account", style="cyan")
-    table.add_column("Status", style="yellow")
+    groups = _password_account_groups(
+        "Password never expires", session_data["dc_ip"], session_data["standard_user"],
+        std_pass, results["accounts"], findings,
+    )
+    console.print(account_group_table(
+        results["accounts"], groups,
+        account_heading="Enabled Account", status="Password never expires",
+    ))
 
-    if results["accounts"]:
-        for account in results["accounts"]:
-            table.add_row(account, "Password never expires")
-    else:
-        table.add_row("None found", "[green]✓ OK[/green]")
-
-    console.print(table)
-
+    for finding in findings:
+        finding.screenshot_steps.extend(
+            ScreenshotStep(
+                "Accounts with non-expiring passwords", format_check_evidence(record),
+                (r"^Filter:", r"^Search response:"),
+                wrap=False,
+            )
+            for record in evidence if record.name == "password-never-expires"
+        )
     record_findings(findings)
 
 def run_maq_checks(
@@ -615,13 +758,48 @@ def run_maq_checks(
     if std_pass is None:
         std_pass = authenticate_standard_user()
 
-    with capture_check_evidence() as evidence, progress("Checking Machine Account Quota..."):
+    tracker = Progress(
+        SpinnerColumn(), TextColumn("[progress.description]{task.description}"),
+        BarColumn(), MofNCompleteColumn(), console=console, transient=True,
+    )
+    task = tracker.add_task("1/5 Querying MAQ", total=5)
+    step_labels = {
+        1: "Querying MAQ",
+        2: "Creating a machine account",
+        3: "Authenticating as the machine account via SMB",
+        4: "Removing the machine account as standard user",
+        5: "Removing the machine account as Domain Administrator",
+    }
 
-        maq_results = maq_check(
-            session_data["dc_ip"],
-            session_data["standard_user"],
-            std_pass,
+    def show_step(step: int) -> None:
+        tracker.update(
+            task, description=f"{step}/5 {step_labels[step]}", completed=step - 1, refresh=True
         )
+
+    maq_results = None
+    progress_finished = False
+    try:
+        with capture_check_evidence() as evidence, tracker:
+            maq_results = maq_check(
+                session_data["dc_ip"],
+                session_data["standard_user"],
+                std_pass,
+                show_step,
+            )
+            if maq_results["cleanup_method"] == "Domain Admin Required":
+                tracker.update(task, completed=4, refresh=True)
+            else:
+                tracker.update(
+                    task, completed=5, description="MAQ checks complete (remaining steps skipped)",
+                    refresh=True,
+                )
+        progress_finished = True
+    finally:
+        if (not progress_finished and maq_results is not None
+                and maq_results["cleanup_method"] == "Domain Admin Required"):
+            warn_test_artifact_remaining(
+                "machine account", f"{maq_results['machine_name']}$", "maq-create-machine",
+            )
 
     table = Table()
 
@@ -629,6 +807,7 @@ def run_maq_checks(
     table.add_column("Value", style="green")
 
     maq_value = maq_results["machine_account_quota"]
+    maq = int(maq_value)
     maq_color = (
         "red"
         if str(maq_value).isdecimal() and int(maq_value) > 0
@@ -641,69 +820,71 @@ def run_maq_checks(
     )
 
     table.add_row(
-        "Delegated Group",
+        "Linked Policy Assignment",
         maq_results["machine_join_group"],
     )
 
     table.add_row(
         "Machine Creation",
         (
-            "[red]✗ Allowed[/red]"
-            if maq_results["machine_created"]
+            "[red]✗ Allowed[/red]" if maq_results["machine_created"]
+            else "[dim]Not tested[/dim]" if int(maq_value) == 0
             else "[green]✓ Denied[/green]"
         ),
     )
 
     if maq_results["cleanup_method"] == "Domain Admin Required":
-
+        cleanup_decided = False
         try:
-            da_user, da_pass = authenticate_domain_admin()
+            console.print("Standard user cleanup failed.", markup=False)
+            batch_da = domain_admin_available()
+            retry_cleanup = batch_da if batch_da is not None else typer.confirm(
+                "Retry machine account cleanup using Domain Administrator credentials?",
+                default=True,
+            )
+            console.print()
 
-            with capture_check_evidence() as cleanup_evidence:
-                maq_results["machine_deleted"] = cleanup_test_artifact(
-                    "maq-delete-machine-da",
-                    [
-                        "nxc", "ldap", session_data["dc_ip"],
-                        "-u", da_user,
-                        "-p", da_pass,
-                        "-M", "add-computer",
-                        "-o",
-                        f"NAME={maq_results['machine_name']}",
-                        f"PASSWORD={maq_results['machine_password']}",
-                        "DELETE=True",
-                    ],
+            if retry_cleanup:
+                da_user, da_pass = authenticate_domain_admin()
+                with capture_check_evidence() as cleanup_evidence, tracker:
+                    show_step(5)
+                    try:
+                        maq_results["machine_deleted"] = delete_machine_account(
+                            "maq-delete-machine-da", session_data["dc_ip"],
+                            session_data["domain"], da_user, da_pass,
+                            maq_results["machine_name"],
+                        )
+                    except CheckExecutionError as exc:
+                        record_incomplete("MAQ administrator cleanup", session_data["dc_ip"],
+                                          str(exc), notify=False)
+                    tracker.update(task, completed=5, refresh=True)
+                evidence.extend(cleanup_evidence)
+            maq_results["cleanup_method"] = (
+                "Domain Administrator" if maq_results["machine_deleted"]
+                else "Manual Intervention Required"
+            )
+            cleanup_decided = True
+        finally:
+            if not cleanup_decided and not maq_results["machine_deleted"]:
+                warn_test_artifact_remaining(
+                    "machine account", f"{maq_results['machine_name']}$",
+                    "maq-create-machine",
                 )
-            evidence.extend(cleanup_evidence)
-        except (ADKitError, KeyboardInterrupt):
-            warn_test_artifact_remaining(
-                "machine account", f"{maq_results['machine_name']}$",
-                "maq-create-machine",
-            )
-            raise
-
-        if maq_results["machine_deleted"]:
-
-            maq_results["cleanup_method"] = "Domain Administrator"
-
-        else:
-
-            maq_results["cleanup_method"] = "Manual Intervention Required"
-            warn_test_artifact_remaining(
-                "machine account", f"{maq_results['machine_name']}$",
-                "maq-create-machine",
-            )
 
     table.add_row("Machine Cleanup", maq_results["cleanup_method"])
 
     console.print(table)
     generated_findings = []
 
-    maq = int(maq_results["machine_account_quota"])
-
     if maq > 0:
 
         finding = load_finding("maq", "MAQ-001")
         finding.evidence_in_commentary = True
+        finding.evidence_introduction = (
+            "The following steps were performed to validate the quota and confirm that "
+            "machine accounts could be created and used:"
+        )
+        finding.show_evidence_heading = False
 
         finding.evidence.append(
             f"MAQ was configured as `{maq}`."
@@ -740,7 +921,7 @@ def run_maq_checks(
                     "creating account."
                 )
 
-        else:
+        elif maq_results["machine_created"]:
 
             finding.evidence.append(
                 "The machine account could not be removed following "
@@ -750,13 +931,55 @@ def run_maq_checks(
         generated_findings.append(finding)
 
     if generated_findings and evidence:
-        print_section("Machine Account Quota - Command Evidence")
-        for index, record in enumerate(evidence):
-            if index:
+        print_section("Machine Account Quota - Probe Evidence")
+        console.print(f"Target DC: {session_data['dc_ip']}", markup=False, highlight=False)
+        screenshot_steps: list[ScreenshotStep] = []
+        titles = {
+            "maq": "1. Checking MAQ",
+            "maq-policy": "1. Checking MAQ",
+            "maq-create-machine": "2. Creating a machine account",
+            "maq-auth-machine": "3. Authenticating as the machine account via SMB",
+            "maq-delete-machine": "4. Removing the machine account as standard user",
+            "maq-delete-machine-da": "5. Removing the machine account as Domain Administrator",
+        }
+        previous_title = None
+        for record in evidence:
+            if record.name == "maq-computer-containers":
+                continue
+            title = titles.get(record.name, record.name)
+            if title != previous_title:
                 console.print()
-            console.print(format_check_evidence(record), markup=False, highlight=False)
+                console.print(Text(title, style="bold cyan"))
+            excerpt = None
+            if record.name == "maq":
+                excerpt = f"ms-DS-MachineAccountQuota: {maq_value}"
+            elif record.name in titles:
+                excerpt = "\n".join(
+                    line for line in record.stdout.splitlines()
+                    if not line.startswith(("Target: ", "Distinguished name: "))
+                )
+            output = format_check_evidence(record, excerpt)
+            console.print(output, markup=False, highlight=False)
+            if title == previous_title:
+                screenshot_steps[-1].output += f"\n{output}"
+            else:
+                if not screenshot_steps:
+                    output = f"Target DC: {session_data['dc_ip']}\n{output}"
+                screenshot_steps.append(ScreenshotStep(
+                    title, output,
+                    (r"^(?:LDAP )?Result:",),
+                    wide=True,
+                    width=900,
+                ))
+            previous_title = title
+        for finding in generated_findings:
+            finding.screenshot_steps.extend(screenshot_steps)
 
     record_findings(generated_findings)
+    if maq_results["cleanup_method"] == "Manual Intervention Required":
+        warn_test_artifact_remaining(
+            "machine account", f"{maq_results['machine_name']}$", "maq-create-machine",
+        )
 
 def run_dns_checks(
     std_pass: str | None = None,
@@ -791,9 +1014,23 @@ def run_dns_checks(
             )
         )
 
-    if dns_results["cleanup_method"] == "Domain Admin Required":
+    if (
+        dns_results["cleanup_method"] == "Domain Admin Required"
+        and domain_admin_available() is False
+    ):
+        dns_results["cleanup_method"] = "Manual Intervention Required"
+        warn_test_artifact_remaining(
+            "DNS record", dns_results["record_name"], "dns-record-create"
+        )
+        if findings:
+            findings[0].evidence.append(
+                "The temporary DNS record could not be removed following "
+                "testing and requires manual remediation."
+            )
+    elif dns_results["cleanup_method"] == "Domain Admin Required":
 
         try:
+            console.print()
             da_user, da_pass = authenticate_domain_admin()
 
             with capture_check_evidence() as cleanup_evidence:
@@ -862,19 +1099,37 @@ def run_dns_checks(
     console.print(table)
     if findings and evidence:
         print_section("DNS Record Creation - Command Evidence")
-        for index, record in enumerate(evidence):
+        screenshot_steps = []
+        has_summary = any(record.name == "dns-record-confirm" for record in evidence)
+        display_evidence = [
+            record for record in evidence if not (has_summary and record.name == "dns-record-query")
+        ]
+        titles = {
+            "dns-record-create": "1. Creating a DNS record",
+            "dns-record-query": "2. Checking the DNS record via LDAP",
+            "dns-record-confirm": "2. Checking the DNS record via LDAP",
+            "dns-record-remove": "3. Removing the DNS record as standard user",
+            "dns-record-remove-da": "4. Removing the DNS record as Domain Administrator",
+        }
+        previous_title = None
+        for index, record in enumerate(display_evidence):
             if index:
                 console.print()
-            excerpt = None
-            if record.name == "dns-record-confirm":
-                excerpt, _ = dns_confirmation_excerpt(
-                    record.stdout, dns_results["record_name"], dns_results["record_ip"]
-                )
-                excerpt = (
-                    f"[Filtered DNS dump for {dns_results['record_name']}]\n"
-                    + (excerpt or "No matching record returned.")
-                )
-            console.print(format_check_evidence(record, excerpt), markup=False, highlight=False)
+            title = titles.get(record.name, record.name)
+            if title != previous_title:
+                console.print(Text(title, style="bold cyan"))
+            output = format_check_evidence(record)
+            console.print(output, markup=False, highlight=False)
+            if title == previous_title:
+                screenshot_steps[-1].output += f"\n{output}"
+            else:
+                proof = (r"successfully added", r"^Result: confirmed")
+                if title.startswith("3."):
+                    proof = (r"successfully removed",)
+                screenshot_steps.append(ScreenshotStep(title, output, proof, wide=True))
+            previous_title = title
+        for finding in findings:
+            finding.screenshot_steps.extend(screenshot_steps)
 
     record_findings(findings)
 
@@ -899,45 +1154,138 @@ def run_pre2k_checks(
 
         std_pass = (authenticate_standard_user())
 
-    with progress("Checking pre-created computer accounts..."):
+    with (
+        capture_check_evidence() as evidence,
+        progress("Checking pre-created computer accounts..."),
+    ):
 
         pre2k_results, findings = (
             pre2k_check(
                 session_data["dc_ip"],
                 session_data["standard_user"],
                 std_pass,
+                session_data["domain"],
             )
         )
 
+    for finding in findings:
+        finding.evidence_in_commentary = True
+        finding.evidence_introduction = (
+            "The following proof-of-concept evidence records TGT acquisition and LDAP "
+            "authentication validation:"
+        )
+        finding.show_evidence_heading = False
+
+    validations = {}
+    validation_evidence = []
+    successful_accounts = [
+        account for account in pre2k_results["accounts"]
+        if pre2k_results["account_tgts"].get(account.casefold().removesuffix("$")) == "Successful"
+    ]
+    if pre2k_results.get("tgt_obtained") and not successful_accounts:
+        record_incomplete(
+            "Pre2K LDAP validation", "",
+            "A TGT was obtained but no matching account was identified.",
+        )
+    if successful_accounts:
+        domain = session_data.get("domain")
+        dc_hostname = next(
+            (
+                controller.get("hostname")
+                for controller in session_data.get("dc_controllers", [])
+                if isinstance(controller, dict)
+                and controller.get("ip") == session_data["dc_ip"]
+                and isinstance(controller.get("hostname"), str)
+            ),
+            None,
+        )
+        if dc_hostname and "." not in dc_hostname and domain:
+            dc_hostname = f"{dc_hostname}.{domain.rstrip('.')}"
+        hostname_error = ""
+        if not dc_hostname and domain and pre2k_results.get("tickets"):
+            try:
+                dc_hostname = resolve_dc_hostname(session_data["dc_ip"], domain)
+            except (ADKitError, OSError, ValueError, RuntimeError) as exc:
+                hostname_error = f"Could not determine the target DC hostname: {exc}"
+        with (
+            capture_check_evidence() as validation_evidence,
+            progress("Validating Pre-Windows 2000 tickets against LDAP..."),
+        ):
+            for account in successful_accounts:
+                credential = pre2k_results.get("tickets", {}).get(account.casefold())
+                if not domain:
+                    reason = "The domain name is missing."
+                    success = False
+                elif credential is None:
+                    reason = pre2k_results.get("ticket_errors", {}).get(
+                        account.casefold(),
+                        "The acquired TGT could not be verified for LDAP validation.",
+                    )
+                    success = False
+                elif not dc_hostname:
+                    reason = hostname_error or "The target DC hostname is missing."
+                    success = False
+                else:
+                    success, reason = validate_pre2k_ldap(
+                        account, domain, session_data["dc_ip"], credential, dc_hostname,
+                    )
+                validations[account.casefold()] = success
+                if success:
+                    for finding in findings:
+                        finding.evidence.append(
+                            f"`{account}` authenticated to LDAP using a Kerberos TGT."
+                        )
+                else:
+                    record_incomplete("Pre2K LDAP validation", account, reason)
+
     table = Table()
 
-    table.add_column("Setting", style="cyan")
-    table.add_column("Value", style="green")
-
-    table.add_row(
-        "Accounts Identified",
-        str(
-            pre2k_results["accounts_found"]
-        ),
-    )
-
-    table.add_row(
-        "TGT Acquisition",
-        (
-            "[red]✗ Successful[/red]"
-            if pre2k_results["tgt_obtained"]
-            else "[green]✓ Denied[/green]"
-        ),
-    )
-
+    table.add_column("Account", style="cyan")
+    table.add_column("TGT Acquisition")
+    if successful_accounts:
+        table.add_column("LDAP Validation")
+    for account in pre2k_results["accounts"]:
+        status = pre2k_results["account_tgts"].get(
+            account.casefold().removesuffix("$"), "Unknown"
+        )
+        if status == "Successful":
+            status = "[red]✗ Successful[/red]"
+        row = [object_text([account]), status]
+        if successful_accounts:
+            validated = validations.get(account.casefold())
+            row.append(
+                "[red]✗ Successful[/red]" if validated is True
+                else "[yellow]Unknown[/yellow]" if validated is False
+                else "-"
+            )
+        table.add_row(*row)
+    if not pre2k_results["accounts"]:
+        table.add_row("-", "Not observed")
     console.print(table)
 
-    if findings and pre2k_results["accounts"]:
-        accounts = Table(title="Identified Pre-Created Accounts")
-        accounts.add_column("Object", style="cyan")
-        for account in pre2k_results["accounts"]:
-            accounts.add_row(object_text([account]))
-        console.print()
-        console.print(accounts)
+    if findings:
+        print_section("Pre-Windows 2000 Computer Accounts - Probe Evidence")
+        screenshot_steps = []
+        for record in evidence:
+            if record.name == "pre2k":
+                title = "1. Finding pre-created accounts and requesting TGTs"
+                output = format_check_evidence(record)
+                console.print(Text(title, style="bold cyan"))
+                console.print(output, markup=False, highlight=False)
+                screenshot_steps.append(ScreenshotStep(title, output, _PRE2K_PROOF))
+        for index, record in enumerate(validation_evidence):
+            console.print()
+            if index == 0:
+                console.print(Text("2. Validating TGTs against LDAP", style="bold cyan"))
+            output = format_check_evidence(record)
+            console.print(output, markup=False, highlight=False)
+            if index == 0:
+                screenshot_steps.append(
+                    ScreenshotStep("2. Validating TGTs against LDAP", output, _PRE2K_PROOF)
+                )
+            else:
+                screenshot_steps[-1].output += f"\n\n{output}"
+        for finding in findings:
+            finding.screenshot_steps.extend(screenshot_steps)
 
     record_findings(findings)

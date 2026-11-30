@@ -8,6 +8,7 @@ bloodyad:
   installer: uv
   source: git+https://github.com/CravateRouge/bloodyAD
   check_command: bloodyad
+  check_aliases: [bloodyAD]
   description: Active Directory privilege escalation toolkit
 
 certipy:
@@ -32,6 +33,7 @@ netexec:
   installer: uv
   source: git+https://github.com/Pennyw0rth/NetExec
   check_command: netexec
+  check_aliases: [nxc]
   description: Network service exploitation tool
 
 wsuks:

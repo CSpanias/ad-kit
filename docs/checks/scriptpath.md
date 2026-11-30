@@ -10,21 +10,20 @@ ad-kit check scriptPath
 !!! info "Prerequisite"
     Requires a valid Standard User account (authenticated).
 
-## Commands run
+## Probes and evidence
 
-ad-kit reads user logon script paths with NetExec's
-[get-scriptpath](https://www.netexec.wiki/ldap-protocol/get-scriptpath)
-module:
+AD-KIT reads user logon script paths with an authenticated Impacket
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+search and records the search and results as evidence without the login password.
 
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> -M get-scriptpath
-```
-
-The resolved SMB paths are then inspected using write-capable file handles
-(Impacket, in-process - no separate shell command).
-If an ACL query fails, ad-kit records the incomplete check and still attempts
+The resolved Server Message Block (SMB) paths are then inspected using write-capable file handles
+(Impacket's
+[`SMBConnection`](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py),
+in-process - no separate shell command).
+If an access control list (ACL) query fails, ad-kit records the incomplete check and still attempts
 the write-access probe where possible.
-The console shows access status and any errors; detailed ACL entries are
+The console shows access status and adds a Notes column when there are errors;
+detailed ACL entries are
 preserved in `ad-kit/evidence/scriptpath-permissions.txt`.
 
 ## What it checks
@@ -60,8 +59,7 @@ is privileged.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check.
-- [Impacket](https://github.com/fortra/impacket): SMB inspection.
+- [Impacket](https://github.com/fortra/impacket): Lightweight Directory Access Protocol (LDAP) search and Server Message Block (SMB) inspection.
 
 ## References
 

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
+from impacket.ldap.ldapasn1 import SearchResultEntry
 from rich.console import Console
 
 from ad_kit.checks import dns, maq, passwords
@@ -20,6 +21,86 @@ def no_progress(_message):
     yield
 
 
+def _ldap_entry(dn, attributes):
+    row = SearchResultEntry()
+    row["objectName"] = dn
+    for index, (name, values) in enumerate(attributes.items()):
+        attribute = row["attributes"].getComponentType().clone()
+        attribute["type"] = name
+        for value_index, value in enumerate(values if isinstance(values, list) else [values]):
+            data = value if isinstance(value, bytes) else str(value).encode("utf-8")
+            attribute["vals"].setComponentByPosition(value_index, data)
+        row["attributes"].setComponentByPosition(index, attribute)
+    return row
+
+
+def _domain_policy_entry(**overrides):
+    attributes = {
+        "minPwdLength": "14",
+        "pwdHistoryLength": "5",
+        "minPwdAge": "-864000000000",
+        "pwdProperties": "1",
+        "lockoutObservationWindow": "-18000000000",
+        "lockoutDuration": "-18000000000",
+        "lockoutThreshold": "5",
+    }
+    for key, value in overrides.items():
+        if value is None:
+            attributes.pop(key, None)
+        else:
+            attributes[key] = value
+    return _ldap_entry("DC=example,DC=test", attributes)
+
+
+def _pso_entry(
+    *, name="Strong policy", precedence="1", applies_to=None,
+    minimum_length="25", minimum_age="-864000000000", **overrides
+):
+    attributes = {
+        "name": name,
+        "msDS-PasswordSettingsPrecedence": precedence,
+        "msDS-MinimumPasswordLength": minimum_length,
+        "msDS-PasswordHistoryLength": "3",
+        "msDS-MinimumPasswordAge": minimum_age,
+        "msDS-PasswordComplexityEnabled": "TRUE",
+        "msDS-PasswordReversibleEncryptionEnabled": "FALSE",
+        "msDS-LockoutObservationWindow": "-18000000000",
+        "msDS-LockoutThreshold": "0",
+        "msDS-LockoutDuration": "-18000000000",
+    }
+    if applies_to:
+        attributes["msDS-PSOAppliesTo"] = applies_to
+    attributes.update(overrides)
+    return _ldap_entry(
+        f"CN={name},CN=Password Settings Container,CN=System,DC=example,DC=test",
+        attributes,
+    )
+
+
+def _user_entry(*, sam="user", upn=None, resultant_pso=None, dn=None):
+    attributes = {"sAMAccountName": sam}
+    if upn is not None:
+        attributes["userPrincipalName"] = upn
+    if resultant_pso is not None:
+        attributes["msDS-ResultantPSO"] = resultant_pso
+    return _ldap_entry(dn or f"CN={sam},DC=example,DC=test", attributes)
+
+
+def _patch_ldap_search(monkeypatch, rows):
+    calls = []
+
+    def search(name, dc_ip, domain, username, password, query, attributes):
+        calls.append((name, dc_ip, domain, username, password, query, attributes))
+        result = rows(name, query, attributes) if callable(rows) else rows
+        if isinstance(result, SearchResultEntry):
+            result = [result]
+        return result, dc_ip
+
+    monkeypatch.setattr(passwords, "require_session", lambda: {"domain": "example.test"})
+    monkeypatch.setattr(passwords, "authenticated_ldap_search", search)
+    return calls
+
+
 @pytest.fixture(autouse=True)
 def stub_optional_fgpp_by_default(monkeypatch):
     monkeypatch.setattr(policy.typer, "confirm", lambda *_args, **_kwargs: True)
@@ -28,14 +109,16 @@ def stub_optional_fgpp_by_default(monkeypatch):
     monkeypatch.setattr(policy, "resultant_password_policy", lambda *_args: None)
 
 
-@pytest.mark.parametrize("kind", ["maq", "dns"])
 def test_current_command_evidence_includes_cleanup_without_replaying(
-    monkeypatch, tmp_path, kind
+    monkeypatch, tmp_path
 ):
     output = io.StringIO()
     commands = []
     recorded = []
-    monkeypatch.setattr(policy, "console", Console(file=output, width=200))
+    monkeypatch.setattr(
+        policy, "console",
+        Console(file=output, width=200, force_terminal=True, color_system="truecolor"),
+    )
     monkeypatch.setattr(policy, "print_section", lambda title: print(title, file=output))
     monkeypatch.setattr(policy, "require_session", lambda: {
         "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
@@ -45,59 +128,62 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     monkeypatch.setattr(policy, "progress", no_progress)
     monkeypatch.setattr(checks, "progress", no_progress)
     monkeypatch.setattr(checks, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(maq.secrets, "token_hex", lambda length: "f" * length)
+    monkeypatch.setattr(dns, "get_evidence_dir", checks.get_evidence_dir)
+    monkeypatch.setattr(dns.secrets, "token_hex", lambda length: "f" * length)
+    monkeypatch.setattr(
+        dns, "authenticated_ldap_search",
+        lambda *_args, **kwargs: ([
+            _ldap_entry(kwargs["search_base"], {
+                "dnsRecord": b"\x04\x00\x01\x00" + b"\x00" * 20 + b"\xc0\x00\x02\x01",
+                "dNSTombstoned": "FALSE",
+            })
+        ], "dc"),
+    )
 
     def fake_run(command, **_kwargs):
         commands.append(command)
-        if kind == "maq":
-            if "maq" in command:
-                result = "MachineAccountQuota: 10"
-            elif "smb" in command:
-                result = "[+] machine authenticated"
-            elif "DELETE=True" in command:
-                result = "successfully deleted" if "admin" in command else "delete denied"
-            else:
-                result = "successfully added"
-        elif "dnsDump" in command:
-            result = (
-                "recordName: unrelated.example.test\nA: 203.0.113.1\n\n"
-                "recordName: ad-kit-ffff.example.test\nA: 192.0.2.1\n"
-            )
-        elif "add" in command:
+        if "add" in command:
             result = "successfully added"
         else:
             result = "successfully removed" if "admin" in command else "remove denied"
         return subprocess.CompletedProcess(command, 0, stdout=result, stderr="")
 
     monkeypatch.setattr(checks.subprocess, "run", fake_run)
-    if kind == "maq":
-        policy.run_maq_checks("standard-secret")
-        assert len(commands) == 5
-    else:
-        policy.run_dns_checks("standard-secret")
-        assert len(commands) == 4
+    policy.run_dns_checks("standard-secret")
+    assert len(commands) == 3
 
     text = output.getvalue()
+    assert "1. Creating a DNS record" in text
+    assert "Standard User can create DNS records" not in text
+    assert "\x1b[48;2;255;255;204m" not in text
     assert text.count("$ ") == len(commands)
     assert "successfully added" in text
-    assert "successfully deleted" in text if kind == "maq" else "successfully removed" in text
+    assert "successfully removed" in text
     assert "standard-secret" not in text and "admin-secret" not in text
     assert "ffffffffffffffff" not in text
     assert "[REDACTED]" in text
-    if kind == "dns":
-        assert "recordName: ad-kit-ffff.example.test" in text
-        assert "unrelated.example.test" not in text
-        assert [command[-2:] for command in commands[:3]] == [
-            ["ad-kit-ffff", "192.0.2.1"], ["get", "dnsDump"],
-            ["ad-kit-ffff", "192.0.2.1"],
-        ]
-    assert text.count("\n\n$ ") == len(commands) - 1
+    assert "Record: ad-kit-ffff.example.test" in text
+    assert "A values: 192.0.2.1" in text
+    assert [command[-2:] for command in commands[:2]] == [
+        ["ad-kit-ffff", "192.0.2.1"],
+        ["ad-kit-ffff", "192.0.2.1"],
+    ]
     assert text.endswith("\n") and not text.endswith("\n\n")
     assert len(recorded) == 1
     sections = format_finding_sections(recorded[0])
-    assert "### Evidence\n\n" in sections["Commentary"]
+    assert "The following steps were performed to validate that a DNS record" in sections["Commentary"]
+    assert "Evidence" not in sections["Commentary"]
     assert "Evidence" not in sections
-    assert "<h3>Evidence</h3>" in render_html(recorded)
+    html = render_html(recorded)
+    assert "The following steps were performed to validate that a DNS record" in html
+    assert "<h3>Evidence</h3>" not in html
+    preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
+    preview = preview.split("</details>")[0]
+    assert "1. Creating a DNS record" in preview
+    assert "2. Checking the DNS record via LDAP" in preview
+    assert "successfully added" in preview and "successfully removed" in preview
+    assert "standard-secret" not in preview and "admin-secret" not in preview
+    assert "[REDACTED]" in preview
 
 
 def test_maq_without_finding_does_not_display_evidence(monkeypatch, tmp_path):
@@ -113,6 +199,8 @@ def test_maq_without_finding_does_not_display_evidence(monkeypatch, tmp_path):
     monkeypatch.setattr(policy, "progress", no_progress)
     monkeypatch.setattr(checks, "progress", no_progress)
     monkeypatch.setattr(checks, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(maq, "require_session", lambda: {"domain": "example.test"})
+    monkeypatch.setattr(maq, "_read_maq", lambda *_args: ("0", "Unknown"))
     monkeypatch.setattr(
         checks.subprocess, "run",
         lambda command, **_kwargs: subprocess.CompletedProcess(
@@ -120,9 +208,9 @@ def test_maq_without_finding_does_not_display_evidence(monkeypatch, tmp_path):
         ),
     )
     policy.run_maq_checks("secret")
-    assert "Machine Account Quota - Command Evidence" not in output.getvalue()
+    assert "Machine Account Quota - Probe Evidence" not in output.getvalue()
+    assert "Machine account quota permits machine creation" not in output.getvalue()
     assert "STALE" not in output.getvalue()
-    assert "MachineAccountQuota: 0" in (evidence_dir / "maq.txt").read_text()
 
 
 def test_dns_without_finding_does_not_display_evidence(monkeypatch, tmp_path):
@@ -143,15 +231,11 @@ def test_dns_without_finding_does_not_display_evidence(monkeypatch, tmp_path):
     )
     policy.run_dns_checks("secret")
     assert "DNS Record Creation - Command Evidence" not in output.getvalue()
+    assert "Standard User can create DNS records" not in output.getvalue()
     assert "access denied" in (tmp_path / "evidence" / "dns-record-create.txt").read_text()
 
 
-@pytest.mark.parametrize("confirmation", [
-    "recordName: ad-kit-abcd.example.test\nA: 203.0.113.1",
-    "recordName: ad-kit-abcd-other.example.test\nA: 192.0.2.1",
-    "recordName: ad-kit-abcd.example.test",
-    "command failed",
-])
+@pytest.mark.parametrize("confirmation", ["missing", "wrong address", "error", "malformed"])
 def test_unconfirmed_dns_record_still_gets_cleaned_up(monkeypatch, confirmation):
     calls = []
     incomplete = []
@@ -162,13 +246,15 @@ def test_unconfirmed_dns_record_still_gets_cleaned_up(monkeypatch, confirmation)
         calls.append(name)
         if name == "dns-record-create":
             return "Successfully added"
-        if name == "dns-record-confirm":
-            if confirmation == "command failed":
-                raise CheckExecutionError(name, [], returncode=1)
-            return confirmation
         return "Successfully removed"
 
     monkeypatch.setattr(dns, "run_check", run)
+    def confirm(*_args):
+        calls.append("dns-record-confirm")
+        if confirmation in {"error", "malformed"}:
+            raise ValueError(confirmation)
+        return False
+    monkeypatch.setattr(dns, "_confirm_dns_record", confirm)
     result, findings = dns.dns_record_creation_check("dc", "example.test", "user", "secret")
     assert calls == ["dns-record-create", "dns-record-confirm", "dns-record-remove"]
     assert result["record_deleted"] and findings
@@ -177,14 +263,34 @@ def test_unconfirmed_dns_record_still_gets_cleaned_up(monkeypatch, confirmation)
                    for entry in findings[0].evidence)
 
 
-def test_dns_confirmation_requires_exact_name_and_address():
-    excerpt, confirmed = dns.dns_confirmation_excerpt(
-        "recordName: ad-kit-abcd.example.test\nA: 203.0.113.1\n\n"
-        "recordName: other.example.test\nA: 192.0.2.1",
-        "ad-kit-abcd.example.test", "192.0.2.1",
-    )
-    assert not confirmed
-    assert "other.example.test" not in excerpt
+@pytest.mark.parametrize(("dn_matches", "record", "tombstoned", "expected"), [
+    (True, b"\x04\x00\x01\x00" + b"\x00" * 20 + b"\xc0\x00\x02\x01", "FALSE", True),
+    (True, b"\x04\x00\x01\x00" + b"\x00" * 20 + b"\xcb\x00\x71\x01", "FALSE", False),
+    (False, b"\x04\x00\x01\x00" + b"\x00" * 20 + b"\xc0\x00\x02\x01", "FALSE", None),
+    (True, b"\x04\x00\x01\x00", "FALSE", None),
+    (True, b"\x04\x00\x01\x00" + b"\x00" * 20 + b"\xc0\x00\x02\x01", "TRUE", None),
+])
+def test_dns_confirmation_targets_exact_node(monkeypatch, tmp_path, dn_matches, record,
+                                             tombstoned, expected):
+    calls = []
+    def search(*args, **kwargs):
+        calls.append((args, kwargs))
+        dn = kwargs["search_base"] if dn_matches else "DC=other,DC=example,DC=test"
+        return [_ldap_entry(dn, {"dnsRecord": record, "dNSTombstoned": tombstoned})], "dc"
+    monkeypatch.setattr(dns, "authenticated_ldap_search", search)
+    monkeypatch.setattr(dns, "get_evidence_dir", lambda: tmp_path)
+    if expected is None:
+        with pytest.raises(ValueError):
+            dns._confirm_dns_record("dc", "example.test", "user", "pw", "ad-kit-abcd", "192.0.2.1")
+    else:
+        assert dns._confirm_dns_record(
+            "dc", "example.test", "user", "pw", "ad-kit-abcd", "192.0.2.1"
+        ) is expected
+    assert calls[0][1] == {
+        "search_base": "DC=ad-kit-abcd,DC=example.test,CN=MicrosoftDNS,"
+                       "DC=DomainDnsZones,DC=example,DC=test",
+        "scope": 0,
+    }
 
 
 def test_dns_confirmation_interruption_still_attempts_cleanup(monkeypatch):
@@ -195,20 +301,28 @@ def test_dns_confirmation_interruption_still_attempts_cleanup(monkeypatch):
         calls.append(name)
         if name == "dns-record-create":
             return "Successfully added"
-        if name == "dns-record-confirm":
-            raise KeyboardInterrupt
         return "Successfully removed"
 
     monkeypatch.setattr(dns, "run_check", run)
+    def interrupt(*_args):
+        calls.append("dns-record-confirm")
+        raise KeyboardInterrupt
+    monkeypatch.setattr(dns, "_confirm_dns_record", interrupt)
     with pytest.raises(KeyboardInterrupt):
         dns.dns_record_creation_check("dc", "example.test", "user", "secret")
     assert calls == ["dns-record-create", "dns-record-confirm", "dns-record-remove"]
 
 
 def test_unknown_policy_is_not_reported_as_weak(monkeypatch):
-    monkeypatch.setattr(passwords, "run_check", lambda *_args: "Domain Password Complex: unexpected")
+    output = io.StringIO()
+    monkeypatch.setattr(policy, "console", Console(file=output, width=120))
+    _patch_ldap_search(
+        monkeypatch, _domain_policy_entry(pwdProperties="invalid", minPwdLength="invalid")
+    )
     parsed = passwords.password_policy_check("dc", "user", "password")
-    assert set(passwords.password_policy_assessment(parsed).values()) == {passwords.UNKNOWN}
+    assessed = passwords.password_policy_assessment(parsed)
+    assert assessed["minimum_length"] == passwords.UNKNOWN
+    assert assessed["complexity"] == passwords.UNKNOWN
     findings = []
     monkeypatch.setattr(policy, "require_session", lambda: {"dc_ip": "dc", "standard_user": "user"})
     monkeypatch.setattr(policy, "progress", no_progress)
@@ -218,22 +332,46 @@ def test_unknown_policy_is_not_reported_as_weak(monkeypatch):
     monkeypatch.setattr(policy, "record_incomplete", lambda *args: incomplete.append(args))
     policy.run_password_policy_checks("password")
     assert findings == []
+    assert "Weak default password or account lockout policy" not in output.getvalue()
     assert len(incomplete) == 1
     assert "minimum length" in incomplete[0][2]
 
 
-def test_mixed_policy_reports_only_known_weaknesses(monkeypatch):
-    output = (
-        "Minimum password length: 8\n"
-        "Password history length: invalid\n"
-        "Minimum password age: 1 day\n"
-        "Maximum password age: 42 days\n"
-        "Domain Password Complex: 1\n"
-        "Reset Account Lockout Counter: 1 hour\n"
-        "Locked Account Duration: unexpected\n"
-        "Account Lockout Threshold: 5\n"
+def test_default_policy_reads_domain_object_attributes(monkeypatch):
+    calls = _patch_ldap_search(monkeypatch, _domain_policy_entry())
+
+    parsed = passwords.password_policy_check("dc", "user", "secret")
+
+    assert parsed == {
+        "minimum_length": "14",
+        "password_history": "5",
+        "minimum_age": "1 day",
+        "complexity": "Enabled",
+        "observation_window": "30 minutes",
+        "lockout_duration": "30 minutes",
+        "lockout_threshold": "5",
+    }
+    assert calls[0][0:5] == ("password-policy", "dc", "example.test", "user", "secret")
+    assert calls[0][5] == (
+        "(&(objectClass=domainDNS)(distinguishedName=DC=example,DC=test))"
     )
-    monkeypatch.setattr(passwords, "run_check", lambda *_args: output)
+    assert calls[0][6] == [
+        "minPwdLength", "pwdHistoryLength", "minPwdAge", "maxPwdAge", "pwdProperties",
+        "lockoutObservationWindow", "lockoutDuration", "lockoutThreshold",
+    ]
+
+
+def test_mixed_policy_reports_only_known_weaknesses(monkeypatch):
+    output = io.StringIO()
+    monkeypatch.setattr(policy, "console", Console(file=output, width=120))
+    _patch_ldap_search(
+        monkeypatch,
+        _domain_policy_entry(
+            minPwdLength="8",
+            pwdHistoryLength="invalid",
+            lockoutDuration="unexpected",
+        ),
+    )
     parsed = passwords.password_policy_check("dc", "user", "password")
     assessed = passwords.password_policy_assessment(parsed)
     assert assessed["minimum_length"].startswith("[red]")
@@ -253,6 +391,8 @@ def test_mixed_policy_reports_only_known_weaknesses(monkeypatch):
     monkeypatch.setattr(policy, "record_incomplete", lambda *args: incomplete.append(args))
     policy.run_password_policy_checks("password")
     assert len(findings) == 1
+    assert "Weak default password or account lockout policy" not in output.getvalue()
+    assert "Minimum Length" in output.getvalue()
     assert "Minimum password length" in findings[0].commentary
     assert "Password history" not in findings[0].commentary
     assert "lockout duration" not in findings[0].commentary
@@ -270,18 +410,9 @@ def test_mixed_policy_reports_only_known_weaknesses(monkeypatch):
 @pytest.mark.parametrize("maximum_age", ["42 days", "Not Set", "unexpected", None])
 def test_maximum_age_is_not_assessed_or_displayed(monkeypatch, maximum_age):
     output = io.StringIO()
-    raw_policy = (
-        "Minimum password length: 14\n"
-        "Password history length: 5\n"
-        "Minimum password age: 1 day\n"
-        "Domain Password Complex: 1\n"
-        "Reset Account Lockout Counter: 30 minutes\n"
-        "Locked Account Duration: 30 minutes\n"
-        "Account Lockout Threshold: 5\n"
+    _patch_ldap_search(
+        monkeypatch, _domain_policy_entry(maxPwdAge=maximum_age)
     )
-    if maximum_age is not None:
-        raw_policy += f"Maximum password age: {maximum_age}\n"
-    monkeypatch.setattr(passwords, "run_check", lambda *_args: raw_policy)
     monkeypatch.setattr(policy, "console", Console(file=output, width=120))
     monkeypatch.setattr(policy, "print_section", lambda _title: None)
     monkeypatch.setattr(policy, "require_session", lambda: {"dc_ip": "dc", "standard_user": "user"})
@@ -324,29 +455,6 @@ def _run_policy(monkeypatch, values):
     return findings, incomplete
 
 
-def _pso_output(*, count=1, applies_to=None, minimum_age="1 days", minimum_length="25"):
-    lines = [
-        f"{count} PSO Objects found!",
-        "Policy Name: Strong policy",
-        f"Minimum Password Length: {minimum_length}",
-        "Minimum Password History Length: 3",
-        "Lockout Threshold: 0",
-        "Observation Window: 30 minutes",
-        "Lockout Duration: 30 minutes",
-        "Complexity Enabled: TRUE",
-        "Reversible Encryption: FALSE",
-        f"Minimum Password Age: {minimum_age}",
-        "Precedence: 1 (Lower is Higher Priority)",
-        "Policy Applies to:",
-    ]
-    lines.extend(applies_to or [])
-    return "\n".join(f"LDAP dc 389 DC {line}" for line in lines)
-
-
-def _query_output(*lines):
-    return "\n".join(f"LDAP dc 389 DC {line}" for line in lines)
-
-
 @pytest.mark.parametrize(("account", "attribute", "escaped"), [
     ("EXAMPLE\\us*er", "sAMAccountName", r"us\2aer"),
     ("user@example.test", "userPrincipalName", "user@example.test"),
@@ -354,59 +462,46 @@ def _query_output(*lines):
 def test_resultant_policy_query_identifies_user_and_escapes_filter(
     monkeypatch, account, attribute, escaped
 ):
-    calls = []
     expected_account = account.rsplit("\\", 1)[-1]
     dn = "CN=Policy,CN=Password Settings Container,CN=System,DC=example,DC=test"
-
-    def run(name, command, **kwargs):
-        calls.append((name, command, kwargs))
-        return _query_output(
-            "[+] Response for object: CN=User,DC=example,DC=test",
-            f"{attribute} {expected_account}",
-            f"msDS-ResultantPSO {dn}",
-        )
-
-    monkeypatch.setattr(passwords, "run_check", run)
+    calls = _patch_ldap_search(
+        monkeypatch, [_user_entry(sam=expected_account, upn=expected_account, resultant_pso=dn)]
+    )
     assert passwords.resultant_password_policy("dc", "admin", "secret", account) == dn
-    assert f"({attribute}={escaped})" in calls[0][1][-2]
-    assert calls[0][2]["sensitive_values"] == ["secret"]
+    assert f"({attribute}={escaped})" in calls[0][5]
+    assert calls[0][0:5] == (
+        "password-policy-resultant", "dc", "example.test", "admin", "secret",
+    )
 
 
 @pytest.mark.parametrize("output", [
-    "",
-    _query_output("[-] LDAP search failed"),
-    _query_output("[+] Response for object: CN=User,DC=example", "sAMAccountName other"),
-    _query_output("[+] Response for object: CN=User,DC=example", "sAMAccountName user",
-                  "msDS-ResultantPSO"),
-    _query_output("[+] Response for object: CN=User,DC=example", "sAMAccountName user",
-                  "msDS-ResultantPSO CN=one,DC=example",
-                  "msDS-ResultantPSO CN=two,DC=example"),
-    _query_output("[+] Response for object: CN=one,DC=example", "sAMAccountName user",
-                  "[+] Response for object: CN=two,DC=example", "sAMAccountName user"),
+    [],
+    [_user_entry(sam="other")],
+    [_user_entry(sam="user", resultant_pso=["CN=one,DC=example", "CN=two,DC=example"])],
+    [_user_entry(sam="user"), _user_entry(sam="user", dn="CN=other,DC=example")],
 ])
 def test_resultant_policy_query_rejects_unverified_results(monkeypatch, output):
-    monkeypatch.setattr(passwords, "run_check", lambda *_args, **_kwargs: output)
+    _patch_ldap_search(monkeypatch, output)
     with pytest.raises(CheckExecutionError):
         passwords.resultant_password_policy("dc", "admin", "secret", "user")
 
 
 def test_resultant_policy_query_presumes_default_only_for_identified_user(monkeypatch):
-    monkeypatch.setattr(
-        passwords, "run_check",
-        lambda *_args, **_kwargs: _query_output(
-            "[+] Response for object: CN=User,DC=example", "sAMAccountName USER",
-        ),
-    )
+    _patch_ldap_search(monkeypatch, [_user_entry(sam="USER")])
     assert passwords.resultant_password_policy("dc", "admin", "secret", "user") is None
 
 
 def test_resultant_policy_matches_full_dn_and_rejects_duplicate_names(monkeypatch):
     first = "CN=Policy,CN=Password Settings Container,CN=System,DC=example"
     other = "CN=Policy,OU=Other,DC=example"
-    output = _query_output(f"[+] Response for object: {first}", "name Policy")
-    monkeypatch.setattr(passwords, "run_check", lambda *_args, **_kwargs: output)
+    _patch_ldap_search(
+        monkeypatch, [_ldap_entry(first, {"name": "Policy"})],
+    )
     assert passwords.resultant_policy_name("dc", "admin", "secret", first.lower()) == "Policy"
-    output += "\n" + _query_output(f"[+] Response for object: {other}", "name Policy")
+    _patch_ldap_search(
+        monkeypatch,
+        [_ldap_entry(first, {"name": "Policy"}), _ldap_entry(other, {"name": "Policy"})],
+    )
     with pytest.raises(CheckExecutionError):
         passwords.resultant_policy_name("dc", "admin", "secret", first)
 
@@ -416,21 +511,18 @@ def test_resultant_policy_is_reported_even_when_assignments_were_not_returned(mo
     calls = []
     dn = "CN=Strong policy,CN=Password Settings Container,CN=System,DC=example,DC=test"
 
-    def run(name, _command, **kwargs):
-        calls.append((name, kwargs))
+    def rows(name, _query, _attributes):
+        calls.append(name)
         if name == "password-policy-fine-grained":
-            return _pso_output()
+            return [_pso_entry()]
         if name == "password-policy-resultant":
-            return _query_output(
-                "[+] Response for object: CN=User,DC=example,DC=test",
-                "sAMAccountName user", f"msDS-ResultantPSO {dn}",
-            )
+            return [_user_entry(resultant_pso=dn)]
         if name == "password-policy-resultant-pso":
-            return _query_output(f"[+] Response for object: {dn}", "name Strong policy")
+            return [_ldap_entry(dn, {"name": "Strong policy"})]
         pytest.fail(f"Unexpected check: {name}")
 
     monkeypatch.setattr(policy, "console", Console(file=output, width=160))
-    monkeypatch.setattr(passwords, "run_check", run)
+    _patch_ldap_search(monkeypatch, rows)
     monkeypatch.setattr(policy, "fine_grained_password_policies", passwords.fine_grained_password_policies)
     monkeypatch.setattr(policy, "resultant_password_policy", passwords.resultant_password_policy)
     monkeypatch.setattr(policy, "resultant_policy_name", passwords.resultant_policy_name)
@@ -439,7 +531,10 @@ def test_resultant_policy_is_reported_even_when_assignments_were_not_returned(mo
     findings, incomplete = _run_policy(monkeypatch, values)
 
     assert not incomplete
-    assert "Fine-grained password policy 'Strong policy' is the effective" in output.getvalue()
+    assert (
+        "┘\n[!] Fine-grained password policy 'Strong policy' is the effective"
+        in output.getvalue()
+    )
     assert output.getvalue().index("Fine-Grained Password Policy: Strong policy") < (
         output.getvalue().index("Fine-grained password policy 'Strong policy' is the effective")
     )
@@ -448,11 +543,10 @@ def test_resultant_policy_is_reported_even_when_assignments_were_not_returned(mo
     assert "lockout threshold was 0" in findings[0].commentary
     assert "not identified as applying to standard users" not in findings[0].commentary
     assert "resultant policy for testing account" in render_html(findings)
-    assert [name for name, _ in calls] == [
+    assert calls == [
         "password-policy-fine-grained", "password-policy-resultant",
         "password-policy-resultant-pso",
     ]
-    assert all(kwargs["sensitive_values"] == ["test-secret"] for _, kwargs in calls)
 
 
 def test_default_policy_presumption_is_reported_for_testing_account(monkeypatch):
@@ -475,10 +569,8 @@ def test_default_policy_presumption_is_reported_for_testing_account(monkeypatch)
 
 
 def test_missing_resultant_policy_qualifies_expected_assignment(monkeypatch):
-    monkeypatch.setattr(
-        passwords, "run_check", lambda *_args, **_kwargs: _pso_output(
-            applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"]
-        ),
+    _patch_ldap_search(
+        monkeypatch, [_pso_entry(applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"])],
     )
     policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
     monkeypatch.setattr(policy, "fine_grained_password_policies", lambda *_args: (policies, None))
@@ -518,36 +610,37 @@ def test_unmatched_resultant_pso_is_not_assumed_to_be_default(monkeypatch):
     assert "default domain password policy is used for this assessment" not in findings[0].commentary
 
 
-def test_fine_grained_policy_parser_reads_assignments_and_redacts_credentials(monkeypatch):
-    calls = []
-
-    def run(name, command, **kwargs):
-        calls.append((name, command, kwargs))
-        return _pso_output(applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"])
-
-    monkeypatch.setattr(passwords, "run_check", run)
+def test_fine_grained_policy_parser_reads_ldap_attributes(monkeypatch):
+    calls = _patch_ldap_search(
+        monkeypatch, [_pso_entry(applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"])],
+    )
     policies, incomplete = passwords.fine_grained_password_policies("dc", "admin", "secret")
     assert incomplete is None
     assert policies[0].name == "Strong policy"
     assert policies[0].applies_to == ["CN=Domain Users,CN=Users,DC=example,DC=test"]
     assert policies[0].precedence == "1"
-    assert policies[0].settings["minimum_age"] == "1 days"
+    assert policies[0].settings["minimum_age"] == "1 day"
     assert policies[0].settings["complexity"] == "Enabled"
     assert policies[0].settings["reversible_encryption"] == "Disabled"
-    assert calls == [(
-        "password-policy-fine-grained",
-        ["nxc", "ldap", "dc", "-u", "admin", "-p", "secret", "--pso"],
-        {"sensitive_values": ["secret"], "show_progress": False},
-    )]
+    assert calls[0][:5] == (
+        "password-policy-fine-grained", "dc", "example.test", "admin", "secret",
+    )
+    assert calls[0][5] == "(objectClass=msDS-PasswordSettings)"
+    assert "msDS-PSOAppliesTo" in calls[0][6]
 
 
 def test_multiple_fine_grained_policies_keep_their_own_assignments(monkeypatch):
-    first = _pso_output(count=2, applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"])
-    second = _pso_output(
-        applies_to=["CN=Administrators,CN=Users,DC=example,DC=test"], minimum_length="8"
-    ).replace("Policy Name: Strong policy", "Policy Name: Admin policy")
-    second = "\n".join(second.splitlines()[1:])
-    monkeypatch.setattr(passwords, "run_check", lambda *_args, **_kwargs: first + "\n" + second)
+    _patch_ldap_search(
+        monkeypatch,
+        [
+            _pso_entry(applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"]),
+            _pso_entry(
+                name="Admin policy",
+                applies_to=["CN=Administrators,CN=Users,DC=example,DC=test"],
+                minimum_length="8",
+            ),
+        ],
+    )
 
     policies, incomplete = passwords.fine_grained_password_policies("dc", "admin", "secret")
 
@@ -558,12 +651,16 @@ def test_multiple_fine_grained_policies_keep_their_own_assignments(monkeypatch):
     assert policies[1].settings["minimum_length"] == "8"
 
 
-def test_fine_grained_policy_table_shows_values_and_assessments(monkeypatch):
+@pytest.mark.parametrize(("minimum_age", "display", "assessment"), [
+    ("-600000000", "1 minute", "Too Short"),
+    ("0", "0 minutes", "Not Set"),
+])
+def test_fine_grained_policy_table_shows_values_and_assessments(
+    monkeypatch, minimum_age, display, assessment
+):
     output = io.StringIO()
     monkeypatch.setattr(policy, "console", Console(file=output, width=160))
-    monkeypatch.setattr(
-        passwords, "run_check", lambda *_args, **_kwargs: _pso_output(minimum_age="0 days")
-    )
+    _patch_ldap_search(monkeypatch, [_pso_entry(minimum_age=minimum_age)])
     policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
     policies[0].name = "25 Charater Password"
     monkeypatch.setattr(policy, "fine_grained_password_policies", lambda *_args: (policies, None))
@@ -578,7 +675,7 @@ def test_fine_grained_policy_table_shows_values_and_assessments(monkeypatch):
     for label, value, assessment in (
         ("Minimum Length", "25", "OK"),
         ("Password History", "3", "OK"),
-        ("Minimum Age", "0 days", "Too Short"),
+        ("Minimum Age", display, assessment),
         ("Complexity", "Enabled", "OK"),
         ("Observation Window", "30 minutes", "Not applicable"),
         ("Lockout Threshold", "0", "Too Permissive"),
@@ -589,18 +686,18 @@ def test_fine_grained_policy_table_shows_values_and_assessments(monkeypatch):
     ):
         assert value in rows[label]
         assert assessment in rows[label]
-    assert "Not Set" not in rows["Minimum Age"]
 
 
 def test_each_fine_grained_policy_has_a_separate_table(monkeypatch):
     output = io.StringIO()
     monkeypatch.setattr(policy, "console", Console(file=output, width=160))
-    first = _pso_output(count=2, applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"])
-    second = _pso_output(minimum_length="8").replace(
-        "Policy Name: Strong policy", "Policy Name: Admin policy"
+    _patch_ldap_search(
+        monkeypatch,
+        [
+            _pso_entry(applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"]),
+            _pso_entry(name="Admin policy", minimum_length="8"),
+        ],
     )
-    second = "\n".join(second.splitlines()[1:])
-    monkeypatch.setattr(passwords, "run_check", lambda *_args, **_kwargs: first + "\n" + second)
     policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
     policies[1].settings["complexity"] = passwords.UNKNOWN
     monkeypatch.setattr(policy, "fine_grained_password_policies", lambda *_args: (policies, None))
@@ -615,24 +712,38 @@ def test_each_fine_grained_policy_has_a_separate_table(monkeypatch):
     assert any("complexity" in entry[2] for entry in incomplete)
 
 
-@pytest.mark.parametrize("output", [
-    "",
-    _pso_output(count=2),
-    _pso_output().replace("Policy Applies to:", "Unexpected assignment field:"),
-    _pso_output() + "\nLDAP dc 389 DC [-] search failed",
+@pytest.mark.parametrize("rows", [
+    [_pso_entry(), _pso_entry()],
+    [_pso_entry(precedence="invalid")],
+    [_pso_entry(**{"msDS-PSOAppliesTo;range=0-1499": ["CN=Group,DC=example,DC=test"]})],
 ])
-def test_unverified_fine_grained_policy_enumeration_is_incomplete(monkeypatch, output):
-    monkeypatch.setattr(passwords, "run_check", lambda *_args, **_kwargs: output)
+def test_unverified_fine_grained_policy_enumeration_is_incomplete(monkeypatch, rows):
+    _patch_ldap_search(monkeypatch, rows)
     _, incomplete = passwords.fine_grained_password_policies("dc", "admin", "secret")
     assert incomplete is not None
     assert "could not be verified" in incomplete
 
 
+def test_partial_assignment_range_preserves_observed_assignments(monkeypatch):
+    group = "CN=Group,DC=example,DC=test"
+    _patch_ldap_search(monkeypatch, [_pso_entry(
+        minimum_length="8", **{"msDS-PSOAppliesTo;range=0-1499": [group]},
+    )])
+    policies, error = passwords.fine_grained_password_policies("dc", "admin", "secret")
+    assert policies[0].applies_to == [group]
+    assert not policies[0].assignments_seen
+    assert error
+    monkeypatch.setattr(policy, "fine_grained_password_policies", lambda *_args: (policies, error))
+    values, _ = _assess_policy()
+    findings, incomplete = _run_policy(monkeypatch, values)
+    assert group in findings[0].commentary
+    assert incomplete
+
+
 def test_fine_grained_policy_context_and_weaknesses_are_reported(monkeypatch):
-    monkeypatch.setattr(
-        passwords, "run_check", lambda *_args, **_kwargs: _pso_output(
-            applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"]
-        )
+    _patch_ldap_search(
+        monkeypatch,
+        [_pso_entry(applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"])],
     )
     policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
     monkeypatch.setattr(policy, "fine_grained_password_policies", lambda *_args: (policies, None))
@@ -657,10 +768,10 @@ def test_fine_grained_policy_context_and_weaknesses_are_reported(monkeypatch):
 
 
 def test_weak_unassigned_fine_grained_policy_does_not_create_finding(monkeypatch):
-    monkeypatch.setattr(
-        passwords, "run_check", lambda *_args, **_kwargs: _pso_output(
-            minimum_length="8"
-        ).replace("Reversible Encryption: FALSE", "Reversible Encryption: TRUE")
+    _patch_ldap_search(
+        monkeypatch, [_pso_entry(minimum_length="8", **{
+            "msDS-PasswordReversibleEncryptionEnabled": "TRUE",
+        })],
     )
     policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
     monkeypatch.setattr(policy, "fine_grained_password_policies", lambda *_args: (policies, None))
@@ -671,9 +782,8 @@ def test_weak_unassigned_fine_grained_policy_does_not_create_finding(monkeypatch
 
 
 def test_unassigned_policy_is_not_reported_as_mitigating_default_weakness(monkeypatch):
-    monkeypatch.setattr(
-        passwords, "run_check",
-        lambda *_args, **_kwargs: _pso_output(minimum_length="8", minimum_age="0 days"),
+    _patch_ldap_search(
+        monkeypatch, [_pso_entry(minimum_length="8", minimum_age="0")],
     )
     policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
     monkeypatch.setattr(policy, "fine_grained_password_policies", lambda *_args: (policies, None))
@@ -705,10 +815,9 @@ def test_unassigned_policy_is_not_reported_as_mitigating_default_weakness(monkey
 
 
 def test_resultant_context_is_reported_once_for_multiple_fine_grained_policies(monkeypatch):
-    first = _pso_output(count=2)
-    second = _pso_output().replace("Policy Name: Strong policy", "Policy Name: Other policy")
-    second = "\n".join(second.splitlines()[1:])
-    monkeypatch.setattr(passwords, "run_check", lambda *_args, **_kwargs: first + "\n" + second)
+    _patch_ldap_search(
+        monkeypatch, [_pso_entry(), _pso_entry(name="Other policy")],
+    )
     policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
     monkeypatch.setattr(policy, "fine_grained_password_policies", lambda *_args: (policies, None))
     values, _ = _assess_policy(minimum_age="None")
@@ -730,9 +839,7 @@ def test_resultant_context_is_reported_once_for_multiple_fine_grained_policies(m
     "CN=Authenticated Users,CN=Users,DC=example,DC=test",
 ])
 def test_assigned_policy_reports_only_mitigated_default_settings(monkeypatch, subject):
-    monkeypatch.setattr(
-        passwords, "run_check", lambda *_args, **_kwargs: _pso_output(applies_to=[subject])
-    )
+    _patch_ldap_search(monkeypatch, [_pso_entry(applies_to=[subject])])
     policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
     monkeypatch.setattr(policy, "fine_grained_password_policies", lambda *_args: (policies, None))
     values, _ = _assess_policy(minimum_age="None", lockout_threshold="0")
@@ -750,35 +857,35 @@ def test_assigned_policy_reports_only_mitigated_default_settings(monkeypatch, su
     assert "policy precedence" in findings[0].commentary_note
 
 
-@pytest.mark.parametrize("minimum_age", ["0 days", "Unknown"])
+@pytest.mark.parametrize("minimum_age", ["-600000000", "invalid"])
 def test_assigned_policy_does_not_claim_unverified_or_weak_settings_are_fixed(
     monkeypatch, minimum_age
 ):
-    monkeypatch.setattr(
-        passwords, "run_check",
-        lambda *_args, **_kwargs: _pso_output(
-            applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"], minimum_age=minimum_age
-        ),
+    _patch_ldap_search(
+        monkeypatch,
+        [_pso_entry(
+            applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"],
+            minimum_age=minimum_age,
+        )],
     )
     policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
+    if minimum_age == "-600000000":
+        assert passwords.password_policy_assessment(policies[0].settings)["minimum_age"].startswith(
+            "[red]"
+        )
     monkeypatch.setattr(policy, "fine_grained_password_policies", lambda *_args: (policies, None))
     values, _ = _assess_policy(minimum_age="None")
     findings, incomplete = _run_policy(monkeypatch, values)
 
     assert "did not confirm that this policy addresses" in findings[0].commentary
     assert "these settings address" not in findings[0].commentary
-    if minimum_age == "0 days":
-        assert "minimum password age was less than one day" in findings[0].commentary
-    else:
+    if minimum_age == "invalid":
         assert any("minimum age" in entry[2] for entry in incomplete)
 
 
 def test_not_applicable_pso_setting_does_not_mitigate_default_weakness(monkeypatch):
-    monkeypatch.setattr(
-        passwords, "run_check",
-        lambda *_args, **_kwargs: _pso_output(
-            applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"]
-        ),
+    _patch_ldap_search(
+        monkeypatch, [_pso_entry(applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"])],
     )
     policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
     monkeypatch.setattr(policy, "fine_grained_password_policies", lambda *_args: (policies, None))
@@ -788,6 +895,18 @@ def test_not_applicable_pso_setting_does_not_mitigate_default_weakness(monkeypat
 
     assert "did not confirm that this policy addresses" in findings[0].commentary
     assert "these settings address" not in findings[0].commentary
+
+
+def test_zero_pso_minimum_age_is_reported_as_exact_value(monkeypatch):
+    _patch_ldap_search(monkeypatch, [_pso_entry(
+        minimum_age="0", applies_to=["CN=Users,DC=example,DC=test"],
+    )])
+    policies, error = passwords.fine_grained_password_policies("dc", "admin", "secret")
+    monkeypatch.setattr(policy, "fine_grained_password_policies", lambda *_args: (policies, error))
+    values, _ = _assess_policy()
+    findings, incomplete = _run_policy(monkeypatch, values)
+    assert not incomplete
+    assert "Minimum password age was 0 minutes" in findings[0].commentary
 
 
 def test_skipped_fine_grained_check_is_reported_as_incomplete(monkeypatch):
@@ -811,6 +930,7 @@ def test_declined_policy_prompt_is_separated_from_following_smb_progress(monkeyp
     )
     values, _ = _assess_policy()
     _run_policy(monkeypatch, values)
+    assert "\n\nAssess fine-grained password policies" in output.getvalue()
 
     monkeypatch.setattr(unauthenticated, "console", console)
     monkeypatch.setattr(unauthenticated, "print_section", lambda *_args: None)
@@ -872,12 +992,15 @@ def test_failed_fine_grained_query_preserves_default_finding(monkeypatch):
 
 
 def test_partial_fine_grained_output_reports_known_weaknesses(monkeypatch):
-    monkeypatch.setattr(
-        passwords, "run_check",
-        lambda *_args, **_kwargs: _pso_output(
-            count=2, minimum_length="8",
-            applies_to=["CN=Other Group,CN=Users,DC=example,DC=test"],
-        ),
+    _patch_ldap_search(
+        monkeypatch,
+        [
+            _pso_entry(
+                minimum_length="8",
+                applies_to=["CN=Other Group,CN=Users,DC=example,DC=test"],
+            ),
+            _pso_entry(name="Unverified", precedence="invalid"),
+        ],
     )
     policies, error = passwords.fine_grained_password_policies("dc", "admin", "secret")
     monkeypatch.setattr(
@@ -893,26 +1016,31 @@ def test_partial_fine_grained_output_reports_known_weaknesses(monkeypatch):
 
 
 def test_fine_grained_rounded_intervals_do_not_imply_precise_values(monkeypatch):
-    output = (
-        _pso_output(
-            minimum_age="0 days",
+    _patch_ldap_search(
+        monkeypatch,
+        [_pso_entry(
+            minimum_age="-600000000",
             applies_to=["CN=Domain Users,CN=Users,DC=example,DC=test"],
-        )
-        .replace("Lockout Threshold: 0", "Lockout Threshold: 5")
-        .replace("Lockout Duration: 30 minutes", "Lockout Duration: 0 minutes")
-        .replace("Observation Window: 30 minutes", "Observation Window: 0 minutes")
+            **{
+                "msDS-LockoutThreshold": "5",
+                "msDS-LockoutDuration": "0",
+                "msDS-LockoutObservationWindow": "0",
+            },
+        )],
     )
-    monkeypatch.setattr(passwords, "run_check", lambda *_args, **_kwargs: output)
     policies, error = passwords.fine_grained_password_policies("dc", "admin", "secret")
     assert error is None
     assert policies[0].settings["lockout_duration"] == passwords.UNKNOWN
+    assert policies[0].settings["minimum_age"] == "1 minute"
+    assert passwords.password_policy_assessment(policies[0].settings)["minimum_age"].startswith(
+        "[red]"
+    )
     monkeypatch.setattr(
         policy, "fine_grained_password_policies", lambda *_args: (policies, error)
     )
     values, _ = _assess_policy()
     findings, incomplete = _run_policy(monkeypatch, values)
 
-    assert "minimum password age was less than one day" in findings[0].commentary
     assert "lockout observation window was less than one minute" in findings[0].commentary
     assert "NetExec" not in findings[0].commentary
     assert any("lockout duration" in entry[2] for entry in incomplete)
@@ -975,97 +1103,65 @@ def test_manual_unlock_is_not_automatically_weak(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("threshold", "expected"),
-    [("5", "Unknown"), ("0", "Not applicable"), ("Unknown", "Unknown")],
+    ("duration", "threshold", "expected"),
+    [
+        ("30 minutes", "5", "30 minutes"),
+        ("Not Set", "0", "Until manually unlocked"),
+        ("Not Set", "00", "Until manually unlocked"),
+    ],
 )
-def test_netexec_not_set_lockout_duration_respects_threshold(monkeypatch, threshold, expected):
-    values, assessed = _assess_policy(lockout_duration="Not Set", lockout_threshold=threshold)
-    assert expected in assessed["lockout_duration"]
-    _, incomplete = _run_policy(monkeypatch, values)
-    if threshold in {"Unknown", "5"}:
-        assert "lockout duration" in incomplete[0][2]
-    else:
-        assert not incomplete
+def test_direct_ldap_lockout_duration_is_parsed(monkeypatch, duration, threshold, expected):
+    raw_duration = (
+        passwords.MANUAL_UNLOCK_LDAP if duration == "Not Set"
+        else "-18000000000"
+    )
+    _patch_ldap_search(
+        monkeypatch,
+        _domain_policy_entry(lockoutDuration=raw_duration, lockoutThreshold=threshold),
+    )
+    parsed = passwords.password_policy_check("dc", "user", "password")
+    assert parsed["lockout_duration"] == expected
+    assert parsed["lockout_threshold"] == threshold
 
 
-def test_netexec_not_set_lockout_duration_is_verified_in_ldap(monkeypatch, tmp_path):
+def test_manual_unlock_sentinel_is_reported_from_ldap(monkeypatch):
     output = io.StringIO()
-    commands = []
-    policy_output = (
-        "LDAP dc 389 DC Minimum password length: 14\n"
-        "LDAP dc 389 DC Password history length: 5\n"
-        "LDAP dc 389 DC Minimum password age: 1 day\n"
-        "LDAP dc 389 DC Domain Password Complex: 1\n"
-        "LDAP dc 389 DC Reset Account Lockout Counter: 1 hour\n"
-        "LDAP dc 389 DC Locked Account Duration: Not Set\n"
-        "LDAP dc 389 DC Account Lockout Threshold: 5\n"
+    _patch_ldap_search(
+        monkeypatch,
+        _domain_policy_entry(lockoutDuration=passwords.MANUAL_UNLOCK_LDAP),
     )
-    query_output = (
-        "LDAP dc 389 DC [+] Response for object: DC=example,DC=test\n"
-        "LDAP dc 389 DC lockoutDuration      -9223372036854775808\n"
-    )
+    parsed = passwords.password_policy_check("dc", "user", "password")
+    assert parsed["lockout_duration"] == passwords.MANUAL_UNLOCK
+    _, assessed = _assess_policy(**parsed)
+    assert assessed["lockout_duration"] == "[green]✓ Manual unlock[/green]"
 
-    def run(command, **_kwargs):
-        commands.append(command)
-        return subprocess.CompletedProcess(
-            command, 0, stdout=query_output if "--query" in command else policy_output, stderr=""
-        )
-
-    monkeypatch.setattr(checks.subprocess, "run", run)
-    monkeypatch.setattr(checks, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(checks, "progress", no_progress)
+    monkeypatch.setattr(policy, "password_policy_check", lambda *_args: parsed)
     monkeypatch.setattr(policy, "progress", no_progress)
     monkeypatch.setattr(policy, "console", Console(file=output, width=200))
     monkeypatch.setattr(policy, "print_section", lambda _title: None)
-    monkeypatch.setattr(policy, "require_session", lambda: {"dc_ip": "dc", "standard_user": "user"})
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+    })
     monkeypatch.setattr(policy, "record_findings", lambda _items: pytest.fail("unexpected finding"))
     monkeypatch.setattr(policy, "record_incomplete", lambda *_args: pytest.fail("unexpected gap"))
     policy.run_password_policy_checks("test-secret")
     assert "Until manually unlocked" in output.getvalue()
     assert "Manual unlock" in output.getvalue()
-    assert len(commands) == 2
-    assert commands[1][-3:] == ["--query", "(objectClass=domainDNS)", "lockoutDuration"]
-    evidence = (tmp_path / "evidence" / "password-policy-lockout-duration.txt").read_text()
-    assert "-9223372036854775808" in evidence
-    assert "test-secret" not in evidence
 
 
 @pytest.mark.parametrize("duration,threshold", [
-    ("30 minutes", "5"), ("Not Set", "0"), ("Not Set", "00"),
+    (None, "5"),
+    ("invalid", "5"),
+    ("9223372036854775808", "5"),
+    ("-1", "5"),
 ])
-def test_unambiguous_or_disabled_lockout_skips_ldap_query(monkeypatch, duration, threshold):
-    calls = []
-
-    def run(name, _command):
-        calls.append(name)
-        return f"Locked Account Duration: {duration}\nAccount Lockout Threshold: {threshold}"
-
-    monkeypatch.setattr(passwords, "run_check", run)
-    parsed = passwords.password_policy_check("dc", "user", "password")
-    assert parsed["lockout_duration"] == duration
-    assert calls == ["password-policy"]
-
-
-@pytest.mark.parametrize("query_output", [
-    "LDAP dc 389 DC [-] LDAP error",
-    "LDAP dc 389 DC [+] Response for object: DC=example,DC=test\n",
-    "LDAP dc 389 DC [+] Response for object: DC=example,DC=test\n"
-    "LDAP dc 389 DC lockoutDuration -2147483648\n",
-    "LDAP dc 389 DC [+] Response for object: DC=example,DC=test\n"
-    "LDAP dc 389 DC lockoutDuration -9223372036854775808\n"
-    "LDAP dc 389 DC [+] Response for object: DC=other,DC=test\n"
-    "LDAP dc 389 DC lockoutDuration -9223372036854775808\n",
-    "command failed",
-])
-def test_unverified_lockout_is_unknown_and_incomplete(monkeypatch, query_output):
-    def run(name, _command):
-        if name == "password-policy":
-            return "Locked Account Duration: Not Set\nAccount Lockout Threshold: 5"
-        if query_output == "command failed":
-            raise CheckExecutionError(name, [], returncode=1)
-        return query_output
-
-    monkeypatch.setattr(passwords, "run_check", run)
+def test_unknown_lockout_duration_stays_unknown_and_incomplete(
+    monkeypatch, duration, threshold
+):
+    _patch_ldap_search(
+        monkeypatch,
+        _domain_policy_entry(lockoutDuration=duration, lockoutThreshold=threshold),
+    )
     parsed = passwords.password_policy_check("dc", "user", "password")
     assert parsed["lockout_duration"] == passwords.UNKNOWN
     values, _ = _assess_policy(**parsed)
@@ -1073,11 +1169,6 @@ def test_unverified_lockout_is_unknown_and_incomplete(monkeypatch, query_output)
     assert not findings
     assert len(incomplete) == 1
     assert "lockout duration" in incomplete[0][2]
-    assert "Lockout duration lookup:" in incomplete[0][2]
-    if query_output == "command failed":
-        assert "exit code 1" in incomplete[0][2]
-    else:
-        assert "password-policy-lockout-duration.txt" in incomplete[0][2]
 
 
 def test_minimum_age_below_baseline_reports_actual_value(monkeypatch):
@@ -1125,38 +1216,10 @@ def test_unknown_lockout_threshold_does_not_assume_lockout_is_enabled(monkeypatc
     ))
 
 
-@pytest.mark.parametrize("failed_step", ["maq-auth-machine", "maq-delete-machine"])
-def test_machine_failure_warns_and_propagates(monkeypatch, failed_step):
-    monkeypatch.setattr(maq.secrets, "token_hex", lambda size: "a" * size)
-    warnings = []
-    monkeypatch.setattr(maq, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
-
-    def run(name, _command):
-        if name == failed_step:
-            raise CheckExecutionError(name, [], stderr="failed")
-        return {"maq": "MachineAccountQuota: 10", "maq-create-machine": "Successfully added",
-                "maq-auth-machine": "[+]"}[name]
-
-    monkeypatch.setattr(maq, "run_check", run)
-    with pytest.raises(CheckExecutionError):
-        maq.maq_check("dc", "user", "password")
-    assert warnings == [("machine account", "ADKIT-AAAA$", "maq-create-machine")]
-
-
-def test_unconfirmed_machine_deletion_attempts_admin_cleanup(monkeypatch):
-    monkeypatch.setattr(maq.secrets, "token_hex", lambda size: "a" * size)
-    warnings = []
-    monkeypatch.setattr(maq, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
-    output = {"maq": "MachineAccountQuota: 10", "maq-create-machine": "Successfully added",
-              "maq-auth-machine": "[+]", "maq-delete-machine": "unexpected output"}
-    monkeypatch.setattr(maq, "run_check", lambda name, _command: output[name])
-    assert maq.maq_check("dc", "user", "password")["cleanup_method"] == "Domain Admin Required"
-    assert warnings == [("machine account", "ADKIT-AAAA$", "maq-create-machine")]
-
-
 @pytest.mark.parametrize("remove_output", ["error", "unconfirmed"])
 def test_dns_unconfirmed_cleanup_warns(monkeypatch, remove_output):
     monkeypatch.setattr(dns.secrets, "token_hex", lambda _size: "abcd")
+    monkeypatch.setattr(dns, "_confirm_dns_record", lambda *_args: True)
     monkeypatch.setattr(dns, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
     warnings = []
     monkeypatch.setattr(dns, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
@@ -1200,12 +1263,13 @@ def test_admin_cleanup_failure_warns(monkeypatch, kind, cleanup):
     warnings = []
     monkeypatch.setattr(policy, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
 
-    def cleanup_artifact(name, _command):
+    def cleanup_artifact(name, *_args):
         if cleanup == "error":
             raise CheckExecutionError(name, [], stderr="failed")
         return False
 
     monkeypatch.setattr(policy, "cleanup_test_artifact", cleanup_artifact)
+    monkeypatch.setattr(policy, "delete_machine_account", cleanup_artifact)
     if kind == "machine":
         results = {
             "machine_account_quota": "10", "machine_join_group": "users",
@@ -1226,7 +1290,7 @@ def test_admin_cleanup_failure_warns(monkeypatch, kind, cleanup):
         run = policy.run_dns_checks
         expected = ("DNS record", "ad-kit-test.example.test", "dns-record-create")
 
-    if cleanup == "error":
+    if cleanup == "error" and kind == "dns":
         with pytest.raises(CheckExecutionError):
             run("password")
     else:

@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 from ad_kit.cli import app
 from ad_kit.commands import check
 from ad_kit.core.checks import ANSI_ESCAPE_PATTERN
-from ad_kit.core.finding import EvidenceTable, Finding
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotEvidence, ScreenshotStep
 from ad_kit.core.findings import load_finding
 from ad_kit.reporting import html, introductions, markdown, results
 from ad_kit.reporting import json as json_report
@@ -22,8 +22,14 @@ class ReportParser(HTMLParser):
         self._in_copy_text = False
         self._in_summary = False
         self._in_h3 = False
+        self._in_screenshot = False
 
     def handle_starttag(self, tag, attrs):
+        if tag == "details" and ("class", "screenshot-preview") in attrs:
+            self._in_screenshot = True
+            return
+        if self._in_screenshot:
+            return
         if tag == "details":
             self.sections.append({"title": "", "headings": []})
         if tag == "summary":
@@ -37,6 +43,10 @@ class ReportParser(HTMLParser):
             self.links.append(dict(attrs))
 
     def handle_endtag(self, tag):
+        if self._in_screenshot:
+            if tag == "details":
+                self._in_screenshot = False
+            return
         if tag == "textarea":
             self._in_copy_text = False
         if tag == "summary":
@@ -45,12 +55,120 @@ class ReportParser(HTMLParser):
             self._in_h3 = False
 
     def handle_data(self, data):
+        if self._in_screenshot:
+            return
         if self._in_copy_text:
             self.copy_texts[-1] += data
         if self._in_summary:
             self.sections[-1]["title"] += data
         if self._in_h3:
             self.sections[-1]["headings"].append(data)
+
+
+def test_screenshot_cards_render_structured_evidence_and_escape_values():
+    finding = Finding(
+        "SCRIPT-001", "Logon script", "", "",
+        screenshot_evidence=[
+            ScreenshotEvidence(
+                "Standard User can modify a logon script",
+                [("User", "<alice>"), ("Script", r"\\dc\share\test.cmd"),
+                 ("Access", "Write or append permitted")],
+                highlighted_field="Access",
+            ),
+            ScreenshotEvidence("Writable", [("User", "bob")]),
+        ],
+    )
+    report = html.render_html([finding])
+    assert report.count('class="screenshot-card"') == 2
+    assert "User logon script write access" not in report
+    assert "<dt>User</dt><dd>&lt;alice&gt;</dd>" in report
+    assert r"\\dc\share\test.cmd" in report
+    assert '<dt>Access</dt><dd class="screenshot-emphasis">Write or append permitted</dd>' in report
+    assert "border: 1.5px solid #000" in report
+    assert "background: #ffffcc; border: 1px solid #a52b26" in report
+
+
+def test_screenshot_step_marks_only_proof_lines_and_escapes_them():
+    finding = Finding("T-001", "T", "", "")
+    finding.screenshot_steps.append(ScreenshotStep(
+        "", "Target: dc\nResponse: <bind> succeeded\nChannel binding result: Never",
+        (r"^Response: .* succeeded",),
+    ))
+
+    preview = html._screenshot_preview(finding)
+
+    assert '<mark class="screenshot-proof">Response: &lt;bind&gt; succeeded</mark>' in preview
+    assert preview.count("<mark") == 1
+
+
+def test_screenshot_highlight_marks_only_named_part_of_line():
+    finding = Finding("T-001", "T", "", "")
+    finding.screenshot_steps.append(ScreenshotStep(
+        "", "Filter: (a=1)(b=<2>)", (r"(?P<hl>\(b=<2>\))",),
+    ))
+
+    assert (
+        'Filter: (a=1)<mark class="screenshot-proof">(b=&lt;2&gt;)</mark>'
+        in html._screenshot_preview(finding)
+    )
+
+
+def test_screenshot_highlight_can_depend_on_previous_line():
+    finding = Finding("T-001", "T", "", "")
+    finding.screenshot_steps.append(ScreenshotStep(
+        "", "a\nResponse: ok\nb\nResponse: ok", (r"(?<=a\n)Response: ok",),
+    ))
+
+    assert html._screenshot_preview(finding).count("<mark") == 1
+
+def test_screenshot_cards_do_not_substitute_report_prose_for_missing_output():
+    finding = Finding(
+        "TEST-001", "Example <finding>", "", "",
+        evidence=["Evidence <one>"],
+        evidence_table=EvidenceTable("Affected shares:", ("Host", "Share"), [("dc", "x&y")]),
+        affected_assets=["dc1"],
+        show_evidence=False,
+    )
+    preview = html.render_html([finding]).split('<details class="screenshot-preview">')[1]
+    preview = preview.split("</details>")[0]
+    assert "Example &lt;finding&gt;" in preview
+    assert "No screenshot-ready check output was captured" in preview
+    assert "Evidence &lt;one&gt;" not in preview
+    assert "<th>Host</th>" not in preview
+    assert "dc1" not in preview
+
+
+def test_screenshot_steps_share_one_card_and_escape_output():
+    finding = Finding(
+        "TEST-002", "Example", "", "", evidence=["Report prose"],
+        screenshot_steps=[
+            ScreenshotStep("1. Find <accounts>", "Target: dc\n  <account>&"),
+            ScreenshotStep("2. Validate", "Bind failed"),
+        ],
+    )
+    report = html.render_html([finding])
+    preview = report.split('<details class="screenshot-preview">')[1].split("</details>")[0]
+    assert preview.count('class="screenshot-card"') == 1
+    assert "1. Find &lt;accounts&gt;" in preview
+    assert "Target: dc\n  &lt;account&gt;&amp;" in preview
+    assert preview.index("1. Find") < preview.index("2. Validate") < preview.index("Bind failed")
+    assert "Report prose" not in preview
+
+
+def test_screenshot_cards_omit_introductions_but_report_evidence_keeps_them():
+    finding = Finding(
+        "TEST-001", "Share access", "", "",
+        evidence_introduction="Evidence introduction.",
+        evidence_table=EvidenceTable("The following shares had access:", ("Share",), [("Data",)]),
+    )
+    report = html.render_html([finding])
+    preview = report.split('<details class="screenshot-preview">')[1].split("</details>")[0]
+    evidence = report.split("<summary>Evidence</summary>")[1].split("</details>")[0]
+    assert "Evidence introduction." not in preview
+    assert "The following shares had access:" not in preview
+    assert "<td>Data</td>" not in preview
+    assert "<p>Evidence introduction.</p>" in evidence
+    assert "<p>The following shares had access:</p>" in evidence
 
 
 def test_html_contains_complete_copyable_findings_and_escapes_data():
@@ -71,17 +189,20 @@ def test_html_contains_complete_copyable_findings_and_escapes_data():
     assert parser.copy_texts == [
         markdown.format_findings([finding]),
         "First line continues.\n\nSecond paragraph.\n\n"
-        "### Affected Assets\n\n- host <one>",
+        "The following assets were identified:\n\n"
+        "| Asset |\n| --- |\n| host &lt;one&gt; |",
         "1. Evidence </textarea><script>alert(1)</script>",
         "Fix <issue> & retry.\n\n### References\n\n"
         "- [https://example.com/?a=1&b=2](https://example.com/?a=1&b=2)",
     ]
     assert [(s["title"], s["headings"]) for s in parser.sections] == [
-        ("Commentary", ["Affected Assets"]),
+        ("Commentary", []),
         ("Evidence", []),
         ("Remediation", ["References"]),
     ]
-    assert parser.copy_texts[0].index("Affected Assets") < parser.copy_texts[0].index("Evidence")
+    assert parser.copy_texts[0].index("The following assets were identified") < (
+        parser.copy_texts[0].index("Evidence")
+    )
     assert parser.copy_texts[0].index("Remediation") < parser.copy_texts[0].index("References")
     assert "### Commentary\n\nFirst line continues." in parser.copy_texts[0]
     assert "### Evidence\n\n1. Evidence " in parser.copy_texts[0]
@@ -125,10 +246,10 @@ def test_evidence_inside_commentary_is_copyable_and_exported():
     parser.feed(html.render_html([finding]))
 
     assert [(s["title"], s["headings"]) for s in parser.sections] == [
-        ("Commentary", ["Evidence"]), ("Remediation", []),
+        ("Commentary", []), ("Remediation", []),
     ]
-    assert parser.copy_texts[1] == "Description.\n\n### Evidence\n\n1. Created and removed."
-    assert markdown.format_findings([finding]).count("Evidence\n\n1. Created and removed.") == 1
+    assert parser.copy_texts[1] == "Description.\n\n1. Created and removed."
+    assert markdown.format_findings([finding]).count("Description.\n\n1. Created and removed.") == 1
     json_report.reset()
     json_report.collect([finding])
     assert json_report.get_findings()[0]["description"] == parser.copy_texts[1]
@@ -166,7 +287,8 @@ def test_html_sections_handle_missing_text_and_multiple_findings():
     assert [s["title"] for s in parser.sections] == ["Commentary", "Commentary", "Remediation"]
     assert parser.copy_texts == [
         markdown.format_findings([first]),
-        "### Affected Assets\n\n- asset",
+        "The following assets were identified:\n\n"
+        "| Asset |\n| --- |\n| asset |",
         markdown.format_findings([second]),
         "Other commentary",
         "Other fix",
@@ -267,7 +389,7 @@ def test_group_headings_and_copyable_introductions_expand_abbreviations(category
     ("password_policy", ["PASS-001", "PASS-002", "PASS-003"]),
     ("asreproast", ["ASREP-001", "ASREP-002"]),
     ("kerberoast", ["KERB-001", "KERB-002"]),
-    ("delegations", ["DELEG-001", "DELEG-002", "DELEG-003"]),
+    ("delegations", ["DELEG-001", "DELEG-002", "DELEG-003", "DELEG-004"]),
     ("adcs", ["ADCS-ESC1", "ADCS-ESC8", "ADCS-ESC15"]),
     ("privileged_excessive", ["PRIV-001", "PRIV-002", "PRIV-003", "PRIV-004", "PRIV-005"]),
     ("local_admin", ["LA-001", "LA-002"]),
@@ -408,32 +530,33 @@ def test_selected_check_reports_preserve_other_runs(monkeypatch, tmp_path):
     assert full_xml.read_text(encoding="utf-8") == "full xml"
 
 
-@pytest.mark.parametrize("modules", [["ldap", "smb"], ["ldap,smb"]])
-def test_excluded_checks_are_not_in_report_filename(monkeypatch, tmp_path, modules):
+def test_excluded_checks_are_not_in_report_filename(monkeypatch, tmp_path):
     monkeypatch.setattr(check, "get_artefacts_dir", lambda: tmp_path)
     for module in ("ldap", "smb"):
         monkeypatch.setitem(
             check.AVAILABLE_CHECKS, module, check.CheckDefinition(lambda password: password, False)
         )
 
-    result = CliRunner().invoke(app, ["check", "run", *modules, "--exclude", "smb"])
+    result = CliRunner().invoke(app, ["check", "ldap", "smb", "--exclude", "smb"])
 
     assert result.exit_code == 0, result.output
     assert (tmp_path / "ad-kit_findings_ldap.html").exists()
     assert not (tmp_path / "ad-kit_findings_ldap_smb.html").exists()
 
 
-def test_comma_separated_checks_use_individual_names_in_report_filename(monkeypatch, tmp_path):
+def test_direct_multiple_checks_write_one_combined_report(monkeypatch, tmp_path):
     monkeypatch.setattr(check, "get_artefacts_dir", lambda: tmp_path)
     for module in ("ldap", "smb"):
         monkeypatch.setitem(
             check.AVAILABLE_CHECKS, module, check.CheckDefinition(lambda password: password, False)
         )
 
-    result = CliRunner().invoke(app, ["check", "run", "ldap,smb"])
+    result = CliRunner().invoke(app, ["check", "ldap", "smb"])
 
     assert result.exit_code == 0, result.output
     assert (tmp_path / "ad-kit_findings_ldap_smb.html").exists()
+    assert not (tmp_path / "ad-kit_findings_ldap.html").exists()
+    assert not (tmp_path / "ad-kit_findings_smb.html").exists()
 
 
 @pytest.mark.parametrize(
@@ -442,19 +565,18 @@ def test_comma_separated_checks_use_individual_names_in_report_filename(monkeypa
         (["check"], "all"),
         (["check", "all"], "all"),
         (["check", "ldap"], ["ldap"]),
-        (["check", "run", "ldap", "smb"], ["ldap", "smb"]),
-        (["check", "run", "pass-pol,dns"], ["pass-pol", "dns"]),
-        (["check", "run", "pass-pol,", "dns"], ["pass-pol", "dns"]),
-        (["check", "run", "ldap, smb", "pass-pol"], ["ldap", "smb", "pass-pol"]),
+        (["check", "ldap", "smb", "pass-pol"], ["ldap", "smb", "pass-pol"]),
+        (["check", "script-path", "delegation"], ["scriptPath", "delegation"]),
+        (["check", "pass-pol", "dns"], ["pass-pol", "dns"]),
     ],
 )
 def test_cli_dispatches_checks(monkeypatch, args, expected):
     calls = []
-    monkeypatch.setattr(check, "run_checks", lambda: calls.append("all") or True)
+    monkeypatch.setattr(check, "run_checks", lambda **_kwargs: calls.append("all") or True)
     monkeypatch.setattr(
         check,
         "run_selected_checks",
-        lambda modules: calls.append(modules) or True,
+        lambda modules, **_kwargs: calls.append(modules) or True,
     )
 
     result = CliRunner().invoke(app, args, input="y\n")
@@ -462,14 +584,26 @@ def test_cli_dispatches_checks(monkeypatch, args, expected):
     assert calls == [expected]
 
 
-@pytest.mark.parametrize("modules", ["ldap,,smb", ",ldap", "ldap,", " , "])
-def test_cli_rejects_empty_selected_check_names(monkeypatch, modules):
+@pytest.mark.parametrize("module", ["", " "])
+def test_cli_rejects_empty_selected_check_names(monkeypatch, module):
     monkeypatch.setattr(
         check, "run_selected_checks", lambda *_args, **_kwargs: pytest.fail("checks ran")
     )
-    result = CliRunner().invoke(app, ["check", "run", modules])
+    result = CliRunner().invoke(app, ["check", "ldap", module])
     assert result.exit_code != 0
     assert "Check names cannot be empty" in result.output
+
+
+def test_cli_rejects_removed_run_command():
+    result = CliRunner().invoke(app, ["check", "run", "ldap"])
+    assert result.exit_code != 0
+    assert "No such command" in ANSI_ESCAPE_PATTERN.sub("", result.output)
+
+
+def test_check_help_shows_direct_multiple_check_syntax():
+    result = CliRunner().invoke(app, ["check", "--help"])
+    assert result.exit_code == 0
+    assert "ad-kit check ldap smb" in ANSI_ESCAPE_PATTERN.sub("", result.output)
 
 
 @pytest.mark.parametrize("args", [["check", "--markdown"], ["check", "ldap", "--markdown"]])

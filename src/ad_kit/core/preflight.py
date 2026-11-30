@@ -1,6 +1,7 @@
 """Advisory prerequisites and impact summaries for assessment workflows."""
 
 import json
+import subprocess
 from pathlib import Path
 from shutil import which
 
@@ -9,12 +10,13 @@ import typer
 from ad_kit.core.console import console, print_info, print_section, print_success, print_warning
 from ad_kit.core.util import ARTEFACTS_DIR
 
-CHECK_TOOLS = {
-    "asreproast": (("GetNPUsers.py", "impacket"),),
-    "kerberoast": (("GetUserSPNs.py", "impacket"),),
-    "privileged": (("bloodyAD", "bloodyad"), ("dacledit.py", "impacket")),
-    "dns": (("bloodyAD", "bloodyad"),),
-    "adcs": (("certipy", "certipy"),),
+CHECK_TOOLS: dict[str, tuple[tuple[str, ...], str]] = {
+    "asreproast": (("GetNPUsers.py",), "impacket"),
+    "kerberoast": (("GetUserSPNs.py",), "impacket"),
+    "privileged": (("dacledit.py",), "impacket"),
+    "dns": (("bloodyAD", "bloodyad"), "bloodyad"),
+    "adcs": (("certipy",), "certipy"),
+    "coercion": (("nxc", "netexec"), "netexec"),
 }
 
 CHECK_IMPACTS = {
@@ -27,29 +29,66 @@ CHECK_IMPACTS = {
 }
 
 
-def _warn_missing_tools(tools: dict[str, str]) -> bool:
+def _warn_missing_tools(
+    tools: list[tuple[tuple[str, ...], str]],
+) -> bool:
     missing = False
-    for executable, package in tools.items():
-        if which(executable) is None:
+    for executables, package in tools:
+        if not any(which(executable) for executable in executables):
             missing = True
+            label = " or ".join(executables)
             print_warning(
-                f"'{executable}' is not on PATH. Install it with "
+                f"'{label}' is not on PATH. Install it with "
                 f"'ad-kit tools install {package}' and check 'ad-kit tools status'."
             )
     return missing
 
 
+def _nxc_binary() -> str | None:
+    for candidate in ("netexec", "nxc"):
+        if which(candidate):
+            return candidate
+    return None
+
+
+def configure_nxc() -> None:
+    """Keep NetExec's credential-redacting audit mode enabled for its checks."""
+    config = Path.home() / ".nxc" / "nxc.conf"
+    if not config.exists():
+        binary = _nxc_binary()
+        if binary is not None:
+            subprocess.run([binary, "--help"], capture_output=True, text=True, check=False)
+    if not config.exists():
+        print_warning("NetExec configuration not found; audit mode could not be configured.")
+        return
+    content = config.read_text(encoding="utf-8")
+    if "audit_mode = *" in content:
+        return
+    updated = []
+    found = False
+    for line in content.splitlines():
+        if line.startswith("audit_mode"):
+            updated.append("audit_mode = *")
+            found = True
+        else:
+            updated.append(line)
+    if not found:
+        updated.append("audit_mode = *")
+    config.write_text("\n".join(updated) + "\n", encoding="utf-8")
+    print_info("NetExec audit mode configured.")
+
+
 def check_preflight(modules: list[str]) -> None:
     """Warn about known prerequisites without preventing partial execution."""
     print_section("Preflight")
-    tools = {"nxc": "netexec"}
-    for module in modules:
-        tools.update(CHECK_TOOLS.get(module, ()))
-    missing = _warn_missing_tools(tools)
+    required = [CHECK_TOOLS[module] for module in modules if module in CHECK_TOOLS]
+    missing = _warn_missing_tools(required)
+    if "coercion" in modules and (which("nxc") or which("netexec")):
+        configure_nxc()
 
     session_path = ARTEFACTS_DIR / "session.json"
     session = None
-    if any(module != "ldap" for module in modules):
+    if modules:
         try:
             session = json.loads(session_path.read_text(encoding="utf-8"))
             if not isinstance(session, dict):
@@ -75,7 +114,10 @@ def check_preflight(modules: list[str]) -> None:
             missing = True
 
     if session is not None:
-        for key, label in (("domain", "domain"), ("dc_ip", "Domain Controller IP")):
+        required_session = [("domain", "domain")]
+        if any(module != "ldap" for module in modules):
+            required_session.append(("dc_ip", "Domain Controller IP"))
+        for key, label in required_session:
             if not isinstance(session.get(key), str) or not session[key].strip():
                 print_warning(f"Assessment session has no {label}. Run 'ad-kit enum'.")
                 missing = True
@@ -107,13 +149,11 @@ def check_preflight(modules: list[str]) -> None:
 def enum_preflight(*, collect: bool, dump_ntds: bool, retrieval: bool) -> None:
     """Warn about tools required by the selected enumeration options."""
     print_section("Preflight")
-    tools = {"nxc": "netexec"}
+    tools: list[tuple[tuple[str, ...], str]] = []
     if collect:
-        tools["rusthound-ce"] = "rusthound"
+        tools.append((("rusthound-ce",), "rusthound"))
     if dump_ntds:
-        tools["secretsdump.py"] = "impacket"
-    if not (Path.home() / ".nxc" / "nxc.conf").exists():
-        tools["netexec"] = "netexec"
+        tools.append((("secretsdump.py",), "impacket"))
     missing = _warn_missing_tools(tools)
     if retrieval and which("ip") is None:
         print_warning("'ip' is not on PATH; SCP retrieval address selection may fail.")
@@ -127,28 +167,31 @@ def enum_preflight(*, collect: bool, dump_ntds: bool, retrieval: bool) -> None:
 def confirm_check_impact(modules: list[str]) -> bool:
     """Describe the selected checks and confirm potentially impactful actions."""
     print_section("Assessment Impact")
-    print_info("Selected checks: " + ", ".join(modules))
-    impacts = [CHECK_IMPACTS[module] for module in dict.fromkeys(modules) if module in CHECK_IMPACTS]
-    for impact in impacts:
-        print_warning(impact)
-    if not impacts:
+    active = [m for m in dict.fromkeys(modules) if m in CHECK_IMPACTS]
+    if not active:
         print_info("Selected checks query or probe targets; no test object creation is planned.")
         return True
+    print_warning("Active checks may probe targets or create temporary objects: " + ", ".join(active) + ".")
     if "maq" in modules or "dns" in modules:
         print_warning("Cleanup can fail; manual removal may be required.")
     console.print()
-    return typer.confirm("Continue with these checks?", default=False)
+    confirmed = typer.confirm("Continue with these checks?", default=True)
+    if not confirmed:
+        console.print()
+    return confirmed
 
 
 def confirm_enum_impact(*, collect: bool, dump_ntds: bool) -> bool:
     """Describe enumeration collection and confirm NTDS extraction."""
     print_section("Assessment Impact")
     print_info("Enumeration queries AD and saves collected account and computer data.")
-    print_info("NetExec's local audit mode configuration may be updated.")
     if collect:
         print_info("RustHound collection saves directory data for BloodHound.")
     if not dump_ntds:
         return True
     print_warning("NTDS extraction requests and saves sensitive password hashes.")
     console.print()
-    return typer.confirm("Continue with enumeration and NTDS extraction?", default=False)
+    confirmed = typer.confirm("Continue with enumeration and NTDS extraction?", default=False)
+    if not confirmed:
+        console.print()
+    return confirmed

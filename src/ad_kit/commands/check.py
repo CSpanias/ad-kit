@@ -1,15 +1,36 @@
 """Assessment workflow orchestration and check dispatch."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
+import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.progress import (
+    BarColumn,
+    MofNCompleteColumn,
+    Progress,
+    SpinnerColumn,
+    TaskID,
+    TaskProgressColumn,
+    TextColumn,
+    TimeElapsedColumn,
+)
+from rich.table import Table
+
+from ad_kit.checks.ldap import ldap_connection_scope
 from ad_kit.core.console import console as console
-from ad_kit.core.console import print_error
 from ad_kit.core.exceptions import ADKitError
 from ad_kit.core.util import get_artefacts_dir, require_session
 from ad_kit.reporting import results
 
-from .checks.credentials import authenticate_standard_user
+from .checks.credentials import (
+    authenticate_domain_admin,
+    authenticate_standard_user,
+    end_batch,
+    start_batch,
+)
 from .checks.hosts import run_nopac_checks, run_scriptpath_checks
 from .checks.policy import (
     run_dns_checks,
@@ -37,6 +58,8 @@ from .checks.unauthenticated import (
 
 CheckRunner = Callable[[str | None], str | None]
 
+ui = Console()
+
 @dataclass(frozen=True, slots=True)
 class CheckDefinition:
     runner: CheckRunner
@@ -60,9 +83,148 @@ def _with_password(check: Callable[[str | None], None]) -> CheckRunner:
 
 
 def _record_skipped_check(module: str, exc: Exception) -> None:
-    print_error(f"Skipped '{module}': {exc}")
+    ui.print(f"[yellow]![/yellow] {module:<24}[yellow]skipped: {exc}[/yellow]")
     results.record_incomplete(module, "", str(exc), notify=False)
     results.record_check_failure()
+    _advance()
+
+
+_tracker: Progress | None = None
+_task: TaskID | None = None
+
+
+@contextmanager
+def _tracking(total: int) -> Iterator[None]:
+    """Show a live progress bar with a current/total check counter."""
+    global _tracker, _task
+    bar = Progress(
+        SpinnerColumn(),
+        TextColumn("[cyan]{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        TaskProgressColumn(),
+        TimeElapsedColumn(),
+        console=ui,
+        transient=True,
+    )
+    with bar:
+        _tracker, _task = bar, bar.add_task("Starting...", total=total)
+        try:
+            yield
+        finally:
+            _tracker = _task = None
+
+
+def _advance() -> None:
+    if _tracker is not None and _task is not None:
+        _tracker.advance(_task)
+
+
+def _announce(module: str) -> None:
+    if _tracker is not None and _task is not None:
+        _tracker.update(_task, description=f"Running {module}")
+
+
+def _print_summary(findings: int, incomplete: int, total: int) -> None:
+    ui.print()
+    parts = [f"{total} checks", f"{findings} findings"]
+    if incomplete:
+        parts.append(f"{incomplete} incomplete or skipped")
+    ui.print(" · ".join(parts))
+
+
+@contextmanager
+def _quiet_console() -> Iterator[None]:
+    previous = console.quiet
+    console.quiet = True
+    try:
+        yield
+    finally:
+        console.quiet = previous
+
+
+def _report_step(module: str, findings: int, incomplete: int) -> None:
+    raised = results.finding_count() - findings
+    if results.incomplete_count() > incomplete:
+        reason = results.last_incomplete().split(": ", 1)[-1]
+        line = f"[yellow]![/yellow] {module:<24}[yellow]incomplete: {reason}[/yellow]"
+    elif raised > 0:
+        noun = "finding" if raised == 1 else "findings"
+        ids = ", ".join(results.finding_ids_since(findings))
+        count = f"{raised} {noun}"
+        line = f"[red]●[/red] {module:<24}[red]{count:<12}[/red][dim]{ids}[/dim]"
+    else:
+        line = f"[green]✔[/green] {module:<24}[green]clean[/green]"
+    ui.print(line)
+    _advance()
+
+
+_DA_CHECKS = {
+    "pass-pol": "fine-grained password policy assessment",
+    "maq": "clean-up of the test machine account",
+    "dns": "clean-up of the test DNS record",
+}
+
+
+_STD_OPTIONAL = {
+    "smb": ("signing, SMBv1", "share access"),
+    "asreproast": ("roasting", "privileged group lookup"),
+}
+
+
+def _credentials_panel(modules: list[str], std_checks: list[str], da_checks: list[str]) -> Panel:
+    table = Table.grid(padding=(0, 2))
+    table.add_column(style="cyan", no_wrap=True)
+    table.add_column(style="bold", no_wrap=True)
+    table.add_column(style="dim")
+    open_rows = [("ldap", "")] if "ldap" in modules else []
+    open_rows += [(m, _STD_OPTIONAL[m][0]) for m in modules if m in _STD_OPTIONAL]
+    for i, (m, note) in enumerate(open_rows):
+        table.add_row("No credentials" if i == 0 else "", m, note)
+    required = [m for m in std_checks if m not in _STD_OPTIONAL]
+    std_rows = []
+    if required:
+        std_rows.append((f"{len(required)} checks", ", ".join(required)))
+    std_rows += [(m, _STD_OPTIONAL[m][1]) for m in std_checks if m in _STD_OPTIONAL]
+    for i, (name, note) in enumerate(std_rows):
+        table.add_row("Standard User" if i == 0 else "", name, note)
+    for i, m in enumerate(da_checks):
+        table.add_row("Domain Admin" if i == 0 else "", m, _DA_CHECKS[m])
+    return Panel(table, title="Credentials", title_align="left", border_style="cyan", expand=False)
+
+
+@contextmanager
+def _credential_batch(modules: list[str]) -> Iterator[None]:
+    """Ask once for the credentials the selected checks may need."""
+    std_checks = [m for m in modules if m != "ldap"]
+    da_checks = [m for m in modules if m in _DA_CHECKS]
+    std_pass: str | None = None
+    da: tuple[str, str] | None = None
+    ui.print()
+    try:
+        if std_checks or da_checks:
+            ui.print(_credentials_panel(modules, std_checks, da_checks))
+            ui.print()
+        if std_checks and typer.confirm(
+            "Provide the Standard User password?", default=True
+        ):
+            ui.print()
+            std_pass = authenticate_standard_user(trailing_blank=False)
+        if da_checks:
+            ui.print()
+        if da_checks and typer.confirm(
+            "Provide the Domain Administrator credentials (may be needed for the checks above)?",
+            default=True,
+        ):
+            ui.print()
+            da = authenticate_domain_admin()
+    except (ADKitError, OSError, ValueError, RuntimeError) as exc:
+        ui.print(f"[yellow]![/yellow] {exc}")
+    start_batch(std_pass, da)
+    try:
+        yield
+    finally:
+        end_batch()
 
 
 def _run_step(
@@ -88,12 +250,16 @@ def _run_step(
         password when the check returned none or was skipped.
     """
 
+    findings, incomplete = results.finding_count(), results.incomplete_count()
+    _announce(module)
     try:
-        result = runnable()
+        with _quiet_console():
+            result = runnable()
     except (ADKitError, OSError, ValueError, RuntimeError) as exc:
         _record_skipped_check(module, exc)
-        result = None
+        return std_pass
 
+    _report_step(module, findings, incomplete)
     return result if result is not None else std_pass
 
 
@@ -175,11 +341,28 @@ def _export_domain(csacyber: bool) -> str | None:
     return domain.strip()
 
 
-def run_selected_checks(modules: list[str], *, csacyber: bool = False) -> bool:
-    """Execute selected checks, reusing one Standard User password."""
+@ldap_connection_scope()
+def run_selected_checks(
+    modules: list[str], *, csacyber: bool = False, export_images: bool = False
+) -> bool:
+    """Execute selected checks, asking once for the credentials they need."""
     unknown = set(modules).difference(AVAILABLE_CHECKS)
     if unknown:
         raise ValueError("Unknown check(s): " + ", ".join(sorted(unknown)))
+    with _credential_batch(modules):
+        with _tracking(len(modules)):
+            outcome = _run_selected_checks(
+                modules, csacyber=csacyber, export_images=export_images
+            )
+        _print_summary(
+            results.finding_count(), results.incomplete_count(), len(modules)
+        )
+        return outcome
+
+
+def _run_selected_checks(
+    modules: list[str], *, csacyber: bool, export_images: bool = False
+) -> bool:
     domain = _export_domain(csacyber)
     results.reset()
 
@@ -209,21 +392,35 @@ def run_selected_checks(modules: list[str], *, csacyber: bool = False) -> bool:
     results.write_reports(
         get_artefacts_dir(), run_name=run_name, domain=domain,
         session=require_session() if csacyber else None,
+        export_images=export_images,
     )
     return not results.has_failed_checks()
 
 
+@ldap_connection_scope()
 def run_checks(
-    *, csacyber: bool = False, exclude: set[str] | None = None
+    *, csacyber: bool = False, exclude: set[str] | None = None, export_images: bool = False
 ) -> bool:
-    """Execute all assessment checks in the established workflow order."""
+    """Execute all assessment checks, asking once for the credentials needed."""
     excluded = exclude or set()
     unknown = excluded.difference(AVAILABLE_CHECKS)
     if unknown:
         raise ValueError("Unknown check(s): " + ", ".join(sorted(unknown)))
     if not set(AVAILABLE_CHECKS).difference(excluded):
         raise ValueError("At least one check must remain.")
+    selected = [m for m in AVAILABLE_CHECKS if m not in excluded]
+    with _credential_batch(selected):
+        with _tracking(len(selected)):
+            outcome = _run_all_checks(
+                csacyber=csacyber, excluded=excluded, export_images=export_images
+            )
+        _print_summary(
+            results.finding_count(), results.incomplete_count(), len(selected)
+        )
+        return outcome
 
+
+def _run_all_checks(*, csacyber: bool, excluded: set[str], export_images: bool = False) -> bool:
     domain = _export_domain(csacyber)
     results.reset()
 
@@ -270,5 +467,6 @@ def run_checks(
     results.write_reports(
         get_artefacts_dir(), domain=domain,
         session=require_session() if csacyber else None,
+        export_images=export_images,
     )
     return not results.has_failed_checks()

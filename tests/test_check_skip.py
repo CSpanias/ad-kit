@@ -1,4 +1,7 @@
+import io
+
 import pytest
+from rich.console import Console
 from typer.testing import CliRunner
 
 from ad_kit.cli import app
@@ -7,10 +10,10 @@ from ad_kit.core.exceptions import CheckExecutionError
 
 
 def test_selected_checks_skip_failed_check_and_continue(monkeypatch, tmp_path):
-    printed = []
+    printed = io.StringIO()
     calls = []
 
-    monkeypatch.setattr(check, "print_error", lambda message: printed.append(message))
+    monkeypatch.setattr(check, "ui", Console(file=printed, width=200))
     monkeypatch.setattr(check, "get_artefacts_dir", lambda: tmp_path)
 
     def passing(std_pass=None):
@@ -32,9 +35,8 @@ def test_selected_checks_skip_failed_check_and_continue(monkeypatch, tmp_path):
     assert check.run_selected_checks(["ldap", "smb"]) is False
 
     assert calls == ["passing", "failing"]
-    assert len(printed) == 1
-    assert "Skipped 'smb'" in printed[0]
-    assert "unrecognized arguments" in printed[0]
+    assert "skipped" in printed.getvalue()
+    assert "unrecognized arguments" in printed.getvalue()
 
 
 def test_failed_check_returns_nonzero_after_writing_report(monkeypatch, tmp_path):

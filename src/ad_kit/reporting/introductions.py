@@ -70,6 +70,10 @@ _DETAILS = {
         "delegation configured on privileged accounts",
         "expanded access following privileged account compromise",
     ),
+    "DELEG-004": (
+        "resource-based constrained delegation relationships",
+        "impersonation following compromise of a permitted principal",
+    ),
     "ADCS-ESC1": ("certificate templates vulnerable to ESC1", "certificate-based impersonation"),
     "ADCS-ESC8": ("certificate enrolment vulnerable to ESC8", "authentication relay"),
     "ADCS-ESC15": ("certificate templates vulnerable to ESC15", "certificate-based impersonation"),
@@ -82,11 +86,11 @@ _DETAILS = {
     "PRIV-004": ("an enabled built-in Administrator account", "high-impact account compromise"),
     "PRIV-005": ("unexpected directory replication rights", "exposure of directory credentials"),
     "LA-001": (
-        "standard user administrative access to domain-joined systems",
+        "standard user `ADMIN$` share access on domain-joined systems",
         "lateral movement following account compromise",
     ),
     "LA-002": (
-        "standard user administrative access to domain controllers",
+        "standard user `ADMIN$` share access on domain controllers",
         "domain compromise following account compromise",
     ),
 }
@@ -109,6 +113,7 @@ _ACTIONS = {
     "DELEG-001": "remove unnecessary unconstrained delegation",
     "DELEG-002": "review and restrict delegation with protocol transition",
     "DELEG-003": "review delegation assigned to privileged accounts",
+    "DELEG-004": "review resource-based delegation permissions",
     "ADCS-ESC1": "secure vulnerable certificate templates",
     "ADCS-ESC8": "protect certificate enrolment against authentication relay",
     "ADCS-ESC15": "secure vulnerable certificate templates",

@@ -1,6 +1,6 @@
 # Tombstone Check
 
-Checks whether the Standard User can query deleted Active Directory objects.
+Checks whether the Standard User can query deleted Active Directory (AD) objects.
 
 ```bash
 ad-kit check tombstone
@@ -9,18 +9,22 @@ ad-kit check tombstone
 !!! info "Prerequisite"
     Requires a valid Standard User account (authenticated).
 
-## Commands run
+## Probes and evidence
 
-ad-kit runs NetExec against each Domain Controller:
-
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> -M tombstone -o ACTION=query
-```
+AD-KIT uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+to authenticate and query deleted objects on each Domain Controller (DC).
+Evidence records the Lightweight Directory Access Protocol (LDAP) search and returned attributes; the password used to
+authenticate is not recorded.
 
 ## What it checks
 
-The results table includes returned `sAMAccountName` values when available;
-some deleted objects may not have a name.
+The results table includes returned
+[`sAMAccountName`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-samaccountname)
+values when available;
+some deleted objects may not have a name. When fewer names than objects are
+returned, a note explains the difference. A note below each table identifies the
+DC and the total number of deleted objects returned.
 
 ad-kit retrieves objects in the Deleted Objects container with a read-only
 query action. The query never restores or deletes anything.
@@ -47,7 +51,7 @@ further attack planning.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check (`-M tombstone`).
+- [Impacket](https://github.com/fortra/impacket): used for the read-only LDAP query.
 
 ## References
 

@@ -4,7 +4,7 @@ import re
 from html import escape
 from pathlib import Path
 
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.util import count_form
 from ad_kit.reporting.introductions import (
     group_findings,
@@ -47,25 +47,169 @@ def _references_section(references: list[str]) -> str:
     return f"<h3>References</h3><ul>{''.join(entries)}</ul>"
 
 
+def _evidence_table(
+    table: EvidenceTable, *, include_introduction: bool = True
+) -> str:
+    headers = "".join(f"<th>{escape(value)}</th>" for value in table.columns)
+    rows = "".join(
+        "<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>"
+        for row in table.rows
+    )
+    introduction = (
+        f"<p>{escape(table.introduction)}</p>"
+        if include_introduction and table.introduction else ""
+    )
+    return (
+        introduction + '<div class="table-container"><table>'
+        f"<thead><tr>{headers}</tr></thead><tbody>{rows}</tbody>"
+        "</table></div>"
+    )
+
+
+def _assets_table(assets: list[str], *, include_introduction: bool = True) -> str:
+    return _evidence_table(EvidenceTable(
+        "The following assets were identified:",
+        ("Asset",),
+        [(asset,) for asset in assets],
+    ), include_introduction=include_introduction)
+
+
 def _evidence_body(finding: Finding) -> str:
     body = (
         f"<p>{escape(finding.evidence_introduction)}</p>"
         if finding.evidence_introduction else ""
     )
     if finding.evidence_table:
-        table = finding.evidence_table
-        headers = "".join(f"<th>{escape(value)}</th>" for value in table.columns)
-        rows = "".join(
-            "<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>"
-            for row in table.rows
-        )
-        body += (
-            f"<p>{escape(table.introduction)}</p>"
-            '<div class="table-container"><table>'
-            f"<thead><tr>{headers}</tr></thead><tbody>{rows}</tbody>"
-            "</table></div>"
-        )
+        body += _evidence_table(finding.evidence_table)
     return body + _list_section("", finding.evidence, ordered=True)
+
+
+def _highlight_output(step: ScreenshotStep) -> str:
+    """Escape the output and mark the lines matching the step's proof patterns."""
+    # Patterns run over the whole output so they can use look-arounds across lines.
+    raw_lines = step.output.split("\n")
+    starts = [0]
+    for line in raw_lines:
+        starts.append(starts[-1] + len(line) + 1)
+    marked: set[int] = set()
+    partial: dict[int, list[tuple[int, int]]] = {}
+    for pattern in step.highlights:
+        for match in re.finditer(pattern, step.output, re.IGNORECASE | re.MULTILINE):
+            if match.end() == match.start():
+                continue
+            if "hl" in match.re.groupindex and match.group("hl"):
+                # A named "hl" group marks only that part of its line.
+                index = next(
+                    i for i in range(len(raw_lines)) if starts[i + 1] > match.start("hl")
+                )
+                partial.setdefault(index, []).append(
+                    (match.start("hl") - starts[index], match.end("hl") - starts[index])
+                )
+                continue
+            for index in range(len(raw_lines)):
+                if starts[index] < match.end() and starts[index + 1] > match.start():
+                    marked.add(index)
+    lines = []
+    for index, line in enumerate(raw_lines):
+        if index in marked:
+            text = f'<mark class="screenshot-proof">{escape(line)}</mark>'
+        elif index in partial:
+            text, position = "", 0
+            for begin, end in sorted(partial[index]):
+                if begin < position:
+                    continue
+                text += escape(line[position:begin])
+                text += f'<mark class="screenshot-proof">{escape(line[begin:end])}</mark>'
+                position = end
+            text += escape(line[position:])
+        else:
+            text = escape(line)
+        lines.append(text)
+    return "\n".join(lines)
+
+
+def _screenshot_cards(finding: Finding) -> list[str]:
+    """Build the raw screenshot-card HTML fragments actually captured for a finding.
+
+    Returns an empty list when nothing was captured, without any placeholder text.
+    """
+    cards = []
+    if finding.screenshot_steps:
+        groups: list[list[ScreenshotStep]] = []
+        for step in finding.screenshot_steps:
+            if step.new_card or not groups:
+                groups.append([])
+            groups[-1].append(step)
+        for group in groups:
+            steps = "".join(
+                '<div class="screenshot-step">'
+                + (f'<p class="screenshot-summary">{escape(step.title)}</p>' if step.title else "")
+                + '<pre class="screenshot-output'
+                + ("" if step.wrap else " screenshot-output--nowrap")
+                + f'">{_highlight_output(step)}</pre></div>'
+                for step in group
+            )
+            css_class = "screenshot-card"
+            if any(step.wide for step in group):
+                css_class += " screenshot-card--wide"
+            width = next((step.width for step in group if step.width), None)
+            if width:
+                style = f' style="width:{width}px;max-width:none"'
+            elif any(not step.wrap for step in group):
+                # A one-line (nowrap) step must not be clamped by the card's
+                # default max-width, but it still needs to stay within its
+                # container (e.g. the full report's nested .finding/<details>
+                # padding) rather than spilling past it; overflow-x:auto on
+                # .screenshot-card lets a still-too-wide line scroll instead.
+                style = ' style="max-width:100%"'
+            else:
+                style = ""
+            cards.append(f'<section class="{css_class}"{style}>{steps}</section>')
+    for evidence in finding.screenshot_evidence if not cards else []:
+        field_parts = []
+        for label, value in evidence.fields:
+            emphasis = ' class="screenshot-emphasis"' if label == evidence.highlighted_field else ""
+            field_parts.append(f"<dt>{escape(label)}</dt><dd{emphasis}>{escape(value)}</dd>")
+        fields = "".join(field_parts)
+        cards.append(
+            '<section class="screenshot-card">'
+            f'<p class="screenshot-summary">{escape(evidence.summary)}</p>'
+            f'<dl class="screenshot-fields">{fields}</dl></section>'
+        )
+    return cards
+
+
+def _screenshot_preview(finding: Finding) -> str:
+    cards = _screenshot_cards(finding)
+    if not cards:
+        content = "<p>No screenshot-ready check output was captured for this finding.</p>"
+        cards.append(
+            '<section class="screenshot-card">'
+            f'<p class="screenshot-summary">{escape(finding.title)}</p>'
+            f"{content}</section>"
+        )
+    return (
+        '<details class="screenshot-preview"><summary>Screenshot evidence</summary>'
+        + "".join(cards)
+        + "</details>"
+    )
+
+
+def screenshot_card_image_pages(finding: Finding) -> list[str]:
+    """Return one standalone HTML document per captured screenshot card.
+
+    Used to rasterize each "ss evidence" card to its own PNG (see
+    ``reporting.screenshots``) rather than stacking every card for a finding
+    into a single tall image. Returns an empty list when nothing was captured.
+    """
+    return [
+        '<!doctype html><html><head><meta charset="utf-8"><style>'
+        "body { margin: 0; background: #fff; } "
+        "#capture { display: inline-block; } "
+        f"{_SCREENSHOT_CSS}"
+        f'</style></head><body><div id="capture">{card}</div></body></html>'
+        for card in _screenshot_cards(finding)
+    ]
 
 
 def _render_finding(finding: Finding) -> str:
@@ -81,11 +225,14 @@ def _render_finding(finding: Finding) -> str:
                     if finding.commentary_note else ""
                 )
                 + (
-                    _list_section("Affected Assets", finding.affected_assets)
-                    if finding.show_affected_assets else ""
+                    _assets_table(
+                        finding.affected_assets,
+                        include_introduction=finding.show_assets_introduction,
+                    )
+                    if finding.show_affected_assets and finding.affected_assets else ""
                 )
                 + (
-                    "<h3>Evidence</h3>" + _evidence_body(finding)
+                    _evidence_body(finding)
                     if finding.evidence_in_commentary and finding.show_evidence
                     and (finding.evidence or finding.evidence_table) else ""
                 )
@@ -108,9 +255,44 @@ def _render_finding(finding: Finding) -> str:
         '<article class="finding">'
         f"<h2>{escape(finding.id)} - {escape(finding.title)}</h2>"
         + _copy_controls(format_findings([finding]), "finding")
+        + _screenshot_preview(finding)
         + "".join(details)
         + "</article>"
     )
+
+
+_SCREENSHOT_CSS = """
+    .screenshot-card {
+      background: #fff; color: #242424; border: 1.5px solid #000; padding: 28px 32px;
+      box-sizing: border-box; width: fit-content; max-width: min(100%, 786px);
+      margin: 1rem 0; font: 15px/1.5 system-ui, sans-serif; overflow-x: auto;
+    }
+    .screenshot-card.screenshot-card--wide { max-width: min(100%, 1100px); }
+    .screenshot-summary {
+      display: inline-block; margin: 0 0 24px; padding: 5px 9px;
+      background: #ffffcc; border: 1px solid #a52b26; color: #a52b26;
+      font-weight: 650;
+    }
+    .screenshot-fields {
+      display: grid; grid-template-columns: 90px minmax(0, 1fr);
+      gap: 10px 16px; margin: 0;
+    }
+    .screenshot-fields dt { color: #666; }
+    .screenshot-fields dd { margin: 0; overflow-wrap: anywhere; }
+    .screenshot-emphasis { color: #a52b26; font-weight: 650; }
+    .screenshot-card ul { margin-bottom: 0; }
+    .screenshot-card li { white-space: pre-wrap; }
+    .screenshot-step + .screenshot-step { margin-top: 24px; }
+    .screenshot-output {
+      margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+      font: 14px/1.5 ui-monospace, monospace;
+    }
+    .screenshot-output--nowrap { white-space: pre; overflow-wrap: normal; }
+    .screenshot-proof {
+      background: #fff2a8; color: inherit;
+      -webkit-box-decoration-break: clone; box-decoration-break: clone;
+    }
+"""
 
 
 def render_html(findings: list[Finding], incomplete: list[str] | None = None) -> str:
@@ -178,9 +360,10 @@ def render_html(findings: list[Finding], incomplete: list[str] | None = None) ->
       margin: .75rem 0; padding: 1rem; border: 1px solid #dce3ed; border-radius: .6rem;
     }}
     .finding summary {{ cursor: pointer; font-weight: 650; }}
+    {_SCREENSHOT_CSS}
     .copy-controls {{ margin: .75rem 0; }}
     .text {{ white-space: pre-wrap; line-height: 1.55; }}
-    .table-container {{ overflow-x: auto; }}
+    .table-container {{ overflow-x: auto; margin-top: 1rem; }}
     table {{ border-collapse: collapse; width: 100%; }}
     th, td {{ border: 1px solid #dce3ed; padding: .5rem; text-align: left; }}
     .status, #count, footer {{ color: #53647b; }}

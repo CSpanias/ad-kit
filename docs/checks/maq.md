@@ -10,53 +10,49 @@ ad-kit check maq
 !!! info "Prerequisite"
     Requires a valid Standard User account (authenticated).
 
-## Commands run
+## Probes and commands
 
-ad-kit runs NetExec's
-[maq](https://www.netexec.wiki/ldap-protocol/machine-account-quota) module:
+AD-KIT reads the quota and linked policy scopes using Impacket's authenticated
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py),
+then checks linked SYSVOL security templates using its
+[`SMBConnection`](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py)
+for an
+`Authenticated Users` machine-account privilege assignment. This is not an
+effective-policy calculation; the table's Linked Policy Assignment is not proof
+that the assignment applies to a particular domain controller. Unreadable
+policy data is reported as incomplete.
 
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> -M maq
-```
-
-If the Machine Account Quota is greater than zero, ad-kit attempts to create a
-test machine account using NetExec's `add-computer` module:
-
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> -M add-computer -o NAME=<name> PASSWORD=<password>
-```
-
-It then authenticates as the machine account over SMB:
-
-```bash
-nxc smb <dc_ip> -u <name>$ -p <password>
-```
-
-And removes the test machine account using NetExec's `add-computer` module with
-`DELETE=True`:
-
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> -M add-computer -o NAME=<name> PASSWORD=<password> DELETE=True
-```
+If the Machine Account Quota is greater than zero, ad-kit uses Impacket to
+create a test machine account under `CN=Computers` over encrypted NT LAN Manager (NTLM)/Simple Authentication and Security Layer (SASL)
+Lightweight Directory Access Protocol (LDAP), authenticate as the account over Server Message Block (SMB), and delete it over LDAP. The
+password is not recorded in the evidence.
 
 ## What it checks
 
 ad-kit:
 
-1. Reads the [`ms-DS-MachineAccountQuota`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/default-workstation-numbers-join-domain)
-   value and the group permitted to join machines.
+1. Reads the [`ms-DS-MachineAccountQuota`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-ms-ds-machineaccountquota)
+   value and checks for an `Authenticated Users` assignment in linked policies.
 2. If the quota is greater than zero, attempts to create a test machine account.
 3. Authenticates as the machine account, then deletes it and records the
    cleanup method.
 
-If cleanup cannot be confirmed, ad-kit warns with the machine account name and
-the creation evidence path. It may prompt for Domain Administrator credentials
-to retry cleanup over LDAP; otherwise, check whether the account remains and
-remove it.
+If creation is confirmed, ad-kit attempts cleanup even if authentication fails
+or is interrupted. If creation's response is lost, ad-kit warns that the account
+may remain but does not delete it automatically because ownership is uncertain.
+Check the named account manually.
 
-When a finding is generated, the console shows the redacted commands and output
-from the current check, including attempted cleanup, without repeating any
-state-changing commands. Evidence files are retained regardless.
+If the Standard User cannot remove a
+confirmed test account, ad-kit offers a retry with Domain Administrator
+credentials. If cleanup remains unconfirmed, ad-kit warns at the end with the
+account name and creation evidence path. Declining the retry also requires
+manual cleanup.
+
+The progress bar shows each attempted step; administrator cleanup is optional.
+When a finding is generated, the console labels the quota, creation,
+authentication, and attempted cleanup evidence without repeating state-changing
+operations. Full computer-container search results and other evidence are
+retained in evidence files.
 
 ## How it works
 
@@ -79,7 +75,8 @@ represents a deviation from least privilege when left at its default.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check.
+- [Impacket](https://github.com/fortra/impacket): LDAP and SMB probes, including
+  machine creation, authentication and cleanup.
 
 ## References
 

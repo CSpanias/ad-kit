@@ -2,9 +2,8 @@
 User logon script path and permission assessment.
 """
 
-import re
 from pathlib import PureWindowsPath
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from impacket.ldap.ldaptypes import SR_SECURITY_DESCRIPTOR
 from impacket.nt_errors import STATUS_NOT_SUPPORTED
@@ -28,15 +27,12 @@ from impacket.smb3structs import (
 )
 from impacket.smbconnection import SessionError, SMBConnection
 
-from ad_kit.core.checks import run_check
-from ad_kit.core.finding import Finding
+from ad_kit.checks.ldap import authenticated_ldap_search, ldap_attributes
+from ad_kit.core.exceptions import CheckExecutionError
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotEvidence
 from ad_kit.core.findings import load_finding
-from ad_kit.core.util import track_items
+from ad_kit.core.util import count_form, track_items
 
-SCRIPT_PATH_PATTERN = re.compile(
-    r"\bUser:\s*(\S+)\s+ScriptPath:\s*(.*?)\s*$",
-    re.IGNORECASE,
-)
 STATUS_ACCESS_DENIED = 0xC0000022
 STATUS_OBJECT_NAME_NOT_FOUND = 0xC0000034
 STATUS_OBJECT_PATH_NOT_FOUND = 0xC000003A
@@ -75,33 +71,23 @@ class ScriptPathEntry(TypedDict):
     resolved_path: str
     acl_entries: list[str]
     standard_user_writable: Literal["Yes", "No", "Unknown"]
+    access: NotRequired[list[str]]
     error: str | None
 
 
 class _PathPermission(TypedDict):
     acl_entries: list[str]
     standard_user_writable: Literal["Yes", "No", "Unknown"]
+    access: NotRequired[list[str]]
     error: str | None
 
 
-def _parse_script_paths(output: str) -> list[tuple[str, str]]:
-    entries: list[tuple[str, str]] = []
-    seen: set[tuple[str, str]] = set()
-
-    for line in output.splitlines():
-        match = SCRIPT_PATH_PATTERN.search(line)
-        if match is None:
-            continue
-
-        username, script_path = match.groups()
-        script_path = script_path.strip()
-        key = (username.casefold(), script_path.casefold())
-
-        if script_path and key not in seen:
-            entries.append((username, script_path))
-            seen.add(key)
-
-    return entries
+def _access_label(*results: ScriptPathEntry) -> str:
+    granted = {
+        right for result in results for right in result.get("access", [])
+    }
+    ordered = [right for right in ("write", "append") if right in granted]
+    return " and ".join(ordered) if ordered else "write or append"
 
 
 def _allowed_smb_hosts(
@@ -262,10 +248,14 @@ def _probe_write_access(
     connection: SMBConnection,
     tree_id: int,
     path: str,
-) -> tuple[Literal["Yes", "No", "Unknown"], str | None]:
+) -> tuple[Literal["Yes", "No", "Unknown"], str | None, list[str]]:
     denied_count = 0
+    granted: list[str] = []
 
-    for desired_access in (FILE_WRITE_DATA, FILE_APPEND_DATA):
+    for label, desired_access in (
+        ("write", FILE_WRITE_DATA),
+        ("append", FILE_APPEND_DATA),
+    ):
         try:
             handle = connection.openFile(
                 tree_id,
@@ -285,13 +275,16 @@ def _probe_write_access(
                     "Unknown",
                     f"Script file not found on the queried SMB share "
                     f"(NTSTATUS 0x{error_code:08X}).",
+                    granted,
                 )
             return (
                 "Unknown",
                 f"SMB write-access probe failed (NTSTATUS "
                 f"0x{error_code:08X}).",
+                granted,
             )
 
+        granted.append(label)
         try:
             connection.closeFile(tree_id, handle)
         except SessionError as error:
@@ -299,11 +292,12 @@ def _probe_write_access(
                 "Yes",
                 f"Write access was granted, but closing the SMB handle failed "
                 f"(NTSTATUS 0x{error.getErrorCode():08X}).",
+                granted,
             )
 
-        return "Yes", None
-
-    return ("No", None) if denied_count == 2 else ("Unknown", None)
+    if granted:
+        return "Yes", None, granted
+    return ("No", None, granted) if denied_count == 2 else ("Unknown", None, granted)
 
 
 def _inspect_resolved_path(
@@ -318,6 +312,7 @@ def _inspect_resolved_path(
     tree_id: int | None = None
     acl_entries: list[str] = []
     writable: Literal["Yes", "No", "Unknown"] = "Unknown"
+    access: list[str] = []
     errors: list[str] = []
     path_missing = False
     account = username
@@ -348,7 +343,7 @@ def _inspect_resolved_path(
                 )
 
         if not path_missing:
-            writable, probe_error = _probe_write_access(
+            writable, probe_error, access = _probe_write_access(
                 connection,
                 tree_id,
                 path,
@@ -372,6 +367,7 @@ def _inspect_resolved_path(
     return {
         "acl_entries": acl_entries,
         "standard_user_writable": writable,
+        "access": access,
         "error": "; ".join(errors) if errors else None,
     }
 
@@ -392,17 +388,32 @@ def scriptpath_check(
     Domain Controller or the configured domain name.
     """
 
-    ldap_output = run_check(
-        "get-scriptpath",
-        [
-            "nxc", "ldap", dc_ip,
-            "-u", username,
-            "-p", password,
-            "-M", "get-scriptpath",
-        ],
-        sensitive_values=[password],
+    rows, _ = authenticated_ldap_search(
+        "get-scriptpath", dc_ip, domain, username, password,
+        "(scriptPath=*)", ["sAMAccountName", "scriptPath"],
     )
-    script_paths = _parse_script_paths(ldap_output)
+    script_paths = []
+    seen = set()
+    try:
+        for row in rows:
+            attributes = ldap_attributes(row)
+            names = attributes.get("samaccountname", [])
+            paths = attributes.get("scriptpath", [])
+            if len(names) != 1 or not names[0] or len(paths) != 1 or not paths[0]:
+                raise ValueError(
+                    "LDAP returned an object without a unique account and script path."
+                )
+            account = names[0].decode("utf-8")
+            path = paths[0].decode("utf-8").strip()
+            if not path:
+                raise ValueError("LDAP returned an empty script path.")
+            key = (account.casefold(), path.casefold())
+            if key not in seen:
+                script_paths.append((account, path))
+                seen.add(key)
+    except ValueError as exc:
+        message = str(exc).replace(password, "[REDACTED]") if password else str(exc)
+        raise CheckExecutionError("get-scriptpath", [], stderr=message) from None
     allowed_hosts = _allowed_smb_hosts(domain, dc_ips, dc_hostnames)
     permission_cache: dict[tuple[str, str, str], _PathPermission] = {}
     results: list[ScriptPathEntry] = []
@@ -454,6 +465,7 @@ def scriptpath_check(
                 "standard_user_writable": permission[
                     "standard_user_writable"
                 ],
+                "access": permission.get("access", []),
                 "error": permission["error"],
             }
         )
@@ -469,11 +481,28 @@ def scriptpath_check(
         finding = load_finding("scriptpath", "SCRIPT-001")
         for result in writable_results:
             finding.affected_assets.append(result["resolved_path"])
-            finding.evidence.append(
-                f"Standard User '{username}' was granted write or append "
-                f"access to the logon script '{result['resolved_path']}', "
-                f"assigned to '{result['username']}'."
-            )
+            finding.screenshot_evidence.append(ScreenshotEvidence(
+                summary="Standard User can modify a logon script",
+                fields=[
+                    ("User", result["username"]),
+                    ("Script", result["resolved_path"]),
+                    ("Access", f"{_access_label(result).capitalize()} permitted"),
+                ],
+                highlighted_field="Access",
+            ))
+        script_form = count_form(len(writable_results), "login script", "login scripts")
+        access_text = _access_label(*writable_results)
+        finding.evidence_table = EvidenceTable(
+            f"The Standard User `{username}` was granted {access_text} access to "
+            f"the following {script_form}:",
+            ("Asset", "Assigned User"),
+            [
+                (result["resolved_path"], result["username"])
+                for result in writable_results
+            ],
+        )
+        finding.evidence_in_commentary = True
+        finding.show_affected_assets = False
         findings.append(finding)
 
     return results, findings

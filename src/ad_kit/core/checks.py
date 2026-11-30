@@ -10,7 +10,11 @@ import codecs
 import os
 import re
 import shlex
+import socket
+import struct
 import subprocess
+import sys
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
@@ -18,6 +22,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
+import typer
 from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 
 from ad_kit.core.console import console, print_warning
@@ -39,6 +44,7 @@ PASSWORD_POLICY_BASELINE = {
 
 DOMAIN_SID_PATTERN = re.compile(r"\b(S-1-5-21-(?:\d+-){2}\d+)\b(?!-\d)", re.IGNORECASE)
 ANSI_ESCAPE_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+NXC_LDAP_LINE = re.compile(r"^\s*LDAP\s+\S+\s+\d+\s+\S+\s+(.*)$")
 NXC_PROGRESS_PATTERN = re.compile(
     r"^Running nxc against \d+ targets?\s+.*?\s+(\d{1,3})%(?:\s|$)"
 )
@@ -84,11 +90,35 @@ def append_captured_evidence(records: list[CheckEvidence]) -> None:
         captured.extend(records)
 
 
+def clean_check_stderr(stderr: str) -> str:
+    """Remove known interpreter noise without hiding command failures."""
+    lines = stderr.splitlines()
+    cleaned = []
+    skip_source_line = False
+    for line in lines:
+        if re.search(
+            r"(?i)(?:^|[/\\])badldap[/\\]wintypes[/\\]winerror\.py:\d+: "
+            r"SyntaxWarning: .*invalid escape sequence",
+            line,
+        ):
+            skip_source_line = True
+            continue
+        if skip_source_line and re.match(r"\s+0x[0-9A-Fa-f]+:", line):
+            skip_source_line = False
+            continue
+        skip_source_line = False
+        cleaned.append(line)
+    return "\n".join(cleaned).strip()
+
+
 def format_check_evidence(record: CheckEvidence, stdout: str | None = None) -> str:
     output = record.stdout if stdout is None else stdout
-    text = f"$ {shlex.join(record.command)}\n{output.rstrip()}"
-    if record.stderr:
-        text += f"\n[stderr]\n{record.stderr.rstrip()}"
+    text = output.rstrip()
+    if record.command:
+        text = f"$ {shlex.join(record.command)}\n{text}"
+    stderr = clean_check_stderr(record.stderr)
+    if stderr:
+        text += f"\n[stderr]\n{stderr}"
     return ANSI_ESCAPE_PATTERN.sub("", text)
 
 
@@ -174,15 +204,15 @@ def duration_to_minutes(
     value: str,
 ) -> int | None:
     """
-    Convert NetExec duration strings to minutes.
+    Convert duration strings to minutes.
 
-    This helper converts NetExec duration values such as '30 minutes', '2 hours 
+    This helper converts duration values such as '30 minutes', '2 hours
     30 minutes', or '1 day 12 hours' into their equivalent number of minutes to 
     simplify password policy assessment logic.
 
     Args:
         value:
-            NetExec duration string.
+            Duration string.
 
     Returns:
         Duration expressed in minutes, or None if the value cannot be 
@@ -225,8 +255,8 @@ def validate_credentials(
     """
     Validate Active Directory credentials.
 
-    Authentication is performed against the target Domain Controller using 
-    NetExec LDAP authentication.
+    Authentication is performed against the target Domain Controller using
+    an identity-verified LDAP bind.
 
     Args:
         dc_ip:
@@ -247,32 +277,10 @@ def validate_credentials(
         - 'unknown'
     """
 
-    output = run_check(
-        "credential-validation",
-        ["nxc", "ldap", dc_ip,
-            "-u", username,
-            "-p", password,
-        ],
-        sensitive_values=[password],
-    )
+    from ad_kit.checks.ldap import validate_ldap_credentials
+    from ad_kit.core.util import require_session
 
-    for line in output.splitlines():
-
-        lower = line.lower()
-
-        if f"\\{username.lower()}:" not in lower:
-            continue
-
-        if "[+]" in line:
-            return "valid"
-
-        if "user_account_locked" in lower:
-            return "locked"
-
-        if "[-]" in line:
-            return "invalid"
-
-    return "unknown"
+    return validate_ldap_credentials(dc_ip, require_session()["domain"], username, password)
 
 
 def warn_test_artifact_remaining(kind: str, name: str, evidence: str) -> None:
@@ -373,6 +381,45 @@ def _run_nxc_with_progress(command: list[str]) -> subprocess.CompletedProcess[st
     return subprocess.CompletedProcess(command, returncode, output, stderr)
 
 
+def _sync_clock_to_dc(dc: str) -> None:
+    if os.name != "posix":
+        raise RuntimeError("Clock synchronization is supported only on POSIX systems.")
+
+    addresses = socket.getaddrinfo(dc, 123, type=socket.SOCK_DGRAM)
+    if not addresses:
+        raise RuntimeError(f"No NTP address found for {dc}.")
+    family, socktype, protocol, _, address = addresses[0]
+    request = bytearray(48)
+    request[0] = 0x23
+    now = time.time() + 2208988800
+    seconds = int(now)
+    struct.pack_into("!II", request, 40, seconds & 0xFFFFFFFF, int((now - seconds) * 2**32))
+    start = time.monotonic()
+    with socket.socket(family, socktype, protocol) as client:
+        client.settimeout(5)
+        client.connect(address)
+        client.sendall(request)
+        response = client.recv(512)
+    elapsed = time.monotonic() - start
+    if (
+        len(response) < 48
+        or response[0] >> 6 == 3
+        or response[0] & 7 != 4
+        or not 1 <= response[1] <= 15
+        or response[24:32] != request[40:48]
+    ):
+        raise RuntimeError(f"Invalid NTP response from {dc}.")
+    seconds, fraction = struct.unpack_from("!II", response, 40)
+    if seconds == 0 and fraction == 0:
+        raise RuntimeError(f"NTP response from {dc} has no transmit time.")
+    era = round((now - seconds) / 2**32)
+    timestamp = seconds + era * 2**32 - 2208988800 + fraction / 2**32 + elapsed / 2
+    command = ["date", "--set", f"@{timestamp:.6f}"]
+    if os.geteuid() != 0:
+        command.insert(0, "sudo")
+    subprocess.run(command, check=True)
+
+
 def run_check(
     name: str,
     command: list[str],
@@ -380,6 +427,7 @@ def run_check(
     *,
     show_progress: bool = True,
     nxc_progress: bool = False,
+    kerberos_dc: str | None = None,
 ) -> str:
     """
     Execute an assessment check and preserve evidence.
@@ -447,47 +495,78 @@ def run_check(
         else:
             display_command.append(argument)
 
-    try:
-        if nxc_progress and show_progress and console.is_terminal:
-            result = _run_nxc_with_progress(command)
+    evidence_file = get_evidence_dir() / f"{name}.txt"
+    for attempt in range(2):
+        try:
+            if nxc_progress and show_progress and console.is_terminal:
+                result = _run_nxc_with_progress(command)
+            else:
+                activity = (
+                    progress("Running check...")
+                    if show_progress and not nxc_progress else nullcontext()
+                )
+                with activity:
+                    result = subprocess.run(command, capture_output=True, text=True)
+        except FileNotFoundError as exc:
+            raise CheckExecutionError(
+                name=name,
+                command=display_command,
+                stderr=f"command not found: {command[0]}",
+            ) from exc
+
+        output = result.stdout
+        error_output = result.stderr
+        for secret in secrets:
+            output = output.replace(secret, "[REDACTED]")
+            error_output = error_output.replace(secret, "[REDACTED]")
+
+        evidence = f"$ {shlex.join(display_command)}\n\n {output}"
+        if error_output:
+            evidence += f"\n\n[stderr]\n{error_output}"
+        if attempt:
+            with evidence_file.open("a", encoding="utf-8") as file:
+                file.write(f"\n\n[Retry after clock synchronization]\n{evidence}")
         else:
-            activity = (
-                progress("Running check...")
-                if show_progress and not nxc_progress else nullcontext()
+            evidence_file.write_text(evidence, encoding="utf-8")
+
+        records = _evidence_capture.get()
+        if records is not None:
+            records.append(CheckEvidence(name, display_command, output, error_output))
+
+        skew = kerberos_dc is not None and "KRB_AP_ERR_SKEW" in (output + error_output).upper()
+        if skew:
+            if attempt or not sys.stdin.isatty():
+                raise CheckExecutionError(
+                    name, display_command, stderr="Kerberos clock skew; check time on the DC."
+                )
+            print_warning(
+                f"Kerberos clock skew detected for {kerberos_dc}. Synchronizing changes "
+                "this machine's clock using unauthenticated DC time and may affect other services."
             )
-            with activity:
-                result = subprocess.run(command, capture_output=True, text=True)
-    except FileNotFoundError as exc:
-        raise CheckExecutionError(
-            name=name,
-            command=display_command,
-            stderr=f"command not found: {command[0]}",
-        ) from exc
+            console.print()
+            sync_clock = typer.confirm(
+                "Synchronize this machine's clock and retry once?", default=False
+            )
+            console.print()
+            if not sync_clock:
+                raise CheckExecutionError(
+                    name, display_command, stderr="Kerberos clock skew; synchronization declined."
+                )
+            try:
+                _sync_clock_to_dc(kerberos_dc)
+            except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+                raise CheckExecutionError(
+                    name, display_command, stderr=f"Clock synchronization failed: {exc}"
+                ) from exc
+            continue
 
-    output = result.stdout
-    for secret in secrets:
-        output = output.replace(secret, "[REDACTED]")
+        if result.returncode != 0:
+            raise CheckExecutionError(
+                name=name,
+                command=display_command,
+                returncode=result.returncode,
+                stderr=error_output,
+            )
+        return output
 
-    error_output = result.stderr
-    for secret in secrets:
-        error_output = error_output.replace(secret, "[REDACTED]")
-
-    evidence_file = (get_evidence_dir() / f"{name}.txt")
-    evidence = (f"$ {shlex.join(display_command)}\n\n {output}")
-    if error_output:
-        evidence += f"\n\n[stderr]\n{error_output}"
-    evidence_file.write_text(evidence, encoding="utf-8")
-
-    records = _evidence_capture.get()
-    if records is not None:
-        records.append(CheckEvidence(name, display_command, output, error_output))
-
-    if result.returncode != 0:
-        raise CheckExecutionError(
-            name=name,
-            command=display_command,
-            returncode=result.returncode,
-            stderr=error_output,
-        )
-
-    return output
+    raise RuntimeError("Kerberos check exhausted its retry.")

@@ -17,6 +17,36 @@ class EvidenceTable:
 
 
 @dataclass
+class ScreenshotEvidence:
+    summary: str
+    fields: list[tuple[str, str]]
+    highlighted_field: str = ""
+
+
+@dataclass
+class ScreenshotStep:
+    title: str
+    output: str = ""
+    highlights: tuple[str, ...] = ()
+    new_card: bool = False
+    """Start a new screenshot card at this step instead of appending to the
+    previous one. Steps of the same finding default to sharing a single card
+    (used for sequential narratives such as MAQ's numbered steps); set this
+    for an unrelated step, such as a finding's second, independent evidence
+    item."""
+    wide: bool = False
+    """Render this step's card with a wider max-width, for evidence whose
+    lines wrap heavily in the default card width."""
+    wrap: bool = True
+    """Whether this step's output wraps at the card width. Set to False for
+    evidence (such as a long Filter/command line) that should stay on one
+    line, letting the card grow wider instead of taller."""
+    width: int | None = None
+    """Force the card to an exact pixel width instead of sizing to content,
+    for evidence whose natural content width is too narrow for its height."""
+
+
+@dataclass
 class Finding:
     """
     Represents a security finding identified during an
@@ -42,11 +72,18 @@ class Finding:
         show_affected_assets:
             Whether the affected asset list is displayed in reports.
 
+        show_assets_introduction:
+            Whether the affected asset table is preceded by a generic introduction.
+            Disabled when the commentary already introduces the table.
+
         show_evidence:
             Whether the evidence section is displayed in reports.
 
         evidence_in_commentary:
             Whether evidence is displayed within commentary instead of separately.
+
+        show_evidence_heading:
+            Whether an Evidence heading is displayed before evidence content.
 
         commentary_note:
             Optional note displayed after the commentary.
@@ -60,6 +97,12 @@ class Finding:
 
         evidence_introduction:
             Optional introduction to the evidence list.
+
+        screenshot_evidence:
+            Optional structured evidence cards for the HTML report.
+
+        screenshot_steps:
+            Ordered, redacted check output for the HTML screenshot view.
     """
 
     id: str
@@ -74,6 +117,10 @@ class Finding:
     evidence_table: EvidenceTable | None = None
     evidence_introduction: str = ""
     show_affected_assets: bool = True
+    show_assets_introduction: bool = True
     commentary_note: str = ""
     show_evidence: bool = True
     evidence_in_commentary: bool = False
+    screenshot_evidence: list[ScreenshotEvidence] = field(default_factory=list)
+    screenshot_steps: list[ScreenshotStep] = field(default_factory=list)
+    show_evidence_heading: bool = True

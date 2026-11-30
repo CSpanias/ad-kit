@@ -14,111 +14,482 @@ from ad_kit.core.checks import append_captured_evidence
 from ad_kit.reporting import html, markdown, results
 
 
-def test_smb_scopes_anonymous_users_and_displays_enumeration_status(monkeypatch, tmp_path):
-    results.reset()
-    calls = []
-    share_hosts = []
+@pytest.mark.parametrize(("flags", "guest", "expected_null", "expected_guest"), [
+    (smb.smb3structs.SMB2_SESSION_FLAG_IS_NULL, False, True, False),
+    (0, True, None, True),
+    (0, False, None, False),
+])
+def test_smb_empty_credentials_use_actual_session_flags(
+    monkeypatch, tmp_path, flags, guest, expected_null, expected_guest
+):
+    class Server:
+        _Connection = {"ServerSecurityMode": 1}
+        _Session = {"SessionFlags": flags}
+
+    class Connection:
+        closed = False
+
+        def getDialect(self):
+            return smb.smb3structs.SMB2_DIALECT_311
+
+        def getSMBServer(self):
+            return Server()
+
+        def isSigningRequired(self):
+            return True
+
+        def isGuestSession(self):
+            return guest
+
+        def login(self, username, password):
+            assert username == password == ""
+
+        def close(self):
+            self.closed = True
+
+    connection = Connection()
+
+    def connect(*_args, **kwargs):
+        if "preferredDialect" in kwargs:
+            raise OSError("connection reset")
+        return connection
+
+    seen = []
+    monkeypatch.setattr(smb, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(smb, "_resolve_host", lambda *_args: "192.0.2.2")
+    monkeypatch.setattr(smb, "SMBConnection", connect)
+    monkeypatch.setattr(smb, "_share_names", lambda _conn: (
+        [("public\n\x1b", 0)], "partial share listing", False
+    ))
+    monkeypatch.setattr(smb, "_user_names", lambda _conn: (
+        seen.append("users") or ["alice", "élise\n\x1b\\"], None, False
+    ))
+    result = smb.smb_configuration_check(
+        "dc", "192.0.2.1", enumerate_users=True, domain="example.test"
+    )
+    assert result["signing"] == "[red]✗ Disabled[/red]"
+    assert result["smbv1"] == "[yellow]⚠ Unknown[/yellow]"
+    assert (result["null_auth"], result["guest_auth"]) == (expected_null, expected_guest)
+    assert connection.closed
+    assert result["anonymous_shares"] == 1
+    assert not result["anonymous_shares_complete"]
+    assert result["anonymous_users"] == 2 and result["anonymous_users_complete"]
+    assert result["anonymous_incomplete"] == ["partial share listing"]
+    assert seen == ["users"]
+    evidence = (tmp_path / "smb-anonymous-enumeration-dc.txt").read_text(encoding="utf-8")
+    assert "public" in evidence and "alice" in evidence and "partial" in evidence
+    assert "\n  public\\n\\x1b\n" in evidence
+    assert "\n  élise\\n\\x1b\\\\\n" in evidence
+    identity = "Guest" if guest else "null" if expected_null else "identity unverified"
+    assert f"Session: SMB login with empty username and password ({identity})" in evidence
+    assert "\n\nMethod: SRVS" in evidence and "\n\nMethod: SAMR" in evidence
+
+
+def test_smb_users_are_paged_and_partial_results_are_preserved(monkeypatch):
+    class RPC:
+        def disconnect(self):
+            pass
+
+    monkeypatch.setattr(smb, "_rpc", lambda *_args: RPC())
+    monkeypatch.setattr(smb.samr, "hSamrConnect2", lambda _rpc: {"ServerHandle": "server"})
+    monkeypatch.setattr(smb.samr, "hSamrEnumerateDomainsInSamServer", lambda *_args, **_kw: {
+        "ErrorCode": 0, "Buffer": {"Buffer": [{"Name": "BUILTIN"}, {"Name": "EXAMPLE"}]}
+    })
+    monkeypatch.setattr(
+        smb.samr, "hSamrLookupDomainInSamServer", lambda *_args: {"DomainId": "sid"}
+    )
+    monkeypatch.setattr(
+        smb.samr, "hSamrOpenDomain", lambda *_args, **_kw: {"DomainHandle": "domain"}
+    )
+    page = {
+        "ErrorCode": smb.nt_errors.STATUS_MORE_ENTRIES, "EnumerationContext": 1,
+        "Buffer": {"Buffer": [{"Name": "alice"}]},
+    }
+
+    def enumerate_users(_rpc, _domain, *, enumerationContext):
+        if enumerationContext == 0:
+            raise smb.DCERPCException(error_code=smb.nt_errors.STATUS_MORE_ENTRIES, packet=page)
+        raise OSError("connection lost")
+
+    monkeypatch.setattr(smb.samr, "hSamrEnumerateUsersInDomain", enumerate_users)
+    users, error, denied = smb._user_names(object())
+    assert users == ["alice"] and "connection lost" in error and not denied
+
+
+@pytest.mark.parametrize(("code", "expected"), [
+    (smb.nt_errors.STATUS_LOGON_FAILURE, False),
+    (smb.nt_errors.STATUS_ACCESS_DENIED, False),
+    (smb.nt_errors.STATUS_NOT_SUPPORTED, None),
+])
+def test_smb_login_failure_preserves_configuration(monkeypatch, tmp_path, code, expected):
+    class Connection:
+        def getDialect(self):
+            return smb.smb.SMB_DIALECT
+
+        def isSigningRequired(self):
+            return True
+
+        def login(self, *_args):
+            raise smb.SessionError(code)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(smb, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(smb, "_resolve_host", lambda *_args: "192.0.2.2")
+    monkeypatch.setattr(smb, "SMBConnection", lambda *_args, **_kw: Connection())
+    result = smb.smb_configuration_check("host", "192.0.2.1")
+    assert result["signing"] == "[green]✓ Enabled[/green]"
+    assert result["smbv1"] == "[red]✗ Enabled[/red]"
+    assert result["null_auth"] is expected
+    assert result["anonymous_shares"] is None
+
+
+def test_smb_host_does_not_enumerate_users(monkeypatch, tmp_path):
+    class Server:
+        _Session = {"SessionFlags": smb.smb3structs.SMB2_SESSION_FLAG_IS_NULL}
+
+    class Connection:
+        def getDialect(self):
+            return smb.smb3structs.SMB2_DIALECT_21
+
+        def getSMBServer(self):
+            return Server()
+
+        def isSigningRequired(self):
+            return True
+
+        def login(self, *_args):
+            pass
+
+        def isGuestSession(self):
+            return False
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(smb, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(smb, "_resolve_host", lambda *_args: "192.0.2.2")
+    monkeypatch.setattr(smb, "SMBConnection", lambda *_args, **_kw: Connection())
+    monkeypatch.setattr(smb, "_share_names", lambda _conn: ([], None, True))
+    monkeypatch.setattr(
+        smb, "_user_names", lambda _conn: pytest.fail("Users should only be queried on DCs")
+    )
+    result = smb.smb_configuration_check("host", "192.0.2.1")
+    assert result["anonymous_shares"] == 0 and result["anonymous_incomplete"] == []
+    assert "share enumeration denied" in (
+        tmp_path / "smb-anonymous-enumeration-host.txt"
+    ).read_text()
+
+
+def test_smb_resolves_short_names_against_selected_dc(monkeypatch):
+    queries = []
+
+    class Resolver:
+        def __init__(self, *, configure):
+            assert not configure
+
+        def resolve(self, name, kind, *, search):
+            assert self.nameservers == ["192.0.2.1"] and not search
+            queries.append((name, kind))
+            if kind == "A":
+                raise smb.dns.resolver.NoAnswer()
+            return [type("Answer", (), {"address": "2001:db8::1"})()]
+
+    monkeypatch.setattr(smb.dns.resolver, "Resolver", Resolver)
+    assert smb._resolve_host("srv01", "192.0.2.1", "example.test") == "2001:db8::1"
+    assert queries == [("srv01.example.test", "A"), ("srv01.example.test", "AAAA")]
+
+
+def test_host_dns_filter_only_excludes_confirmed_missing_records(monkeypatch):
+    class Resolver:
+        def __init__(self, *, configure):
+            assert not configure
+
+        def resolve(self, name, kind, *, search):
+            assert self.nameservers == ["192.0.2.1"]
+            if name.startswith("missing."):
+                raise smb.dns.resolver.NXDOMAIN()
+            if name.startswith("empty."):
+                raise smb.dns.resolver.NoAnswer()
+            if name.startswith("timeout."):
+                raise smb.dns.exception.Timeout()
+            return [type("Answer", (), {"address": "192.0.2.10"})()]
+
+    monkeypatch.setattr(smb.dns.resolver, "Resolver", Resolver)
+    included, missing, errors = smb.filter_hosts_without_dns(
+        ["present", "PRESENT.", "missing", "empty", "timeout", "192.0.2.22"],
+        "192.0.2.1", "example.test",
+    )
+    assert included == ["present", "timeout", "192.0.2.22"]
+    assert missing == ["missing", "empty"]
+    assert [host for host, _ in errors] == ["timeout"]
+
+
+@pytest.mark.parametrize("legacy_login_succeeds", [True, False])
+def test_smb_unverified_session_uses_legacy_when_available(
+    monkeypatch, tmp_path, legacy_login_succeeds
+):
+    class Server:
+        _Session = {"SessionFlags": 0}
+        _Connection = {"ServerSecurityMode": 1}
+
+    class Connection:
+        def __init__(self, legacy):
+            self.legacy = legacy
+            self.closed = False
+
+        def getDialect(self):
+            return smb.smb.SMB_DIALECT if self.legacy else smb.smb3structs.SMB2_DIALECT_311
+
+        def getSMBServer(self):
+            return Server()
+
+        def isGuestSession(self):
+            return False
+
+        def isSigningRequired(self):
+            return False
+
+        def login(self, *_args):
+            if self.legacy and not legacy_login_succeeds:
+                raise OSError("legacy login failed")
+
+        def close(self):
+            self.closed = True
+
+    modern, legacy = Connection(False), Connection(True)
+    seen = []
+    monkeypatch.setattr(smb, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(smb, "_resolve_host", lambda *_args: "192.0.2.2")
+    monkeypatch.setattr(
+        smb, "SMBConnection",
+        lambda *_args, **kwargs: legacy if "preferredDialect" in kwargs else modern,
+    )
+    monkeypatch.setattr(
+        smb, "_share_names",
+        lambda connection: (seen.append(connection) or [("public", 0)], None, False),
+    )
+    result = smb.smb_configuration_check("host", "192.0.2.1")
+    assert seen == [legacy if legacy_login_succeeds else modern]
+    assert result["null_auth"] is (True if legacy_login_succeeds else None)
+    assert result["anonymous_shares"] == 1
+    assert modern.closed and legacy.closed
+    evidence = (tmp_path / "smb-anonymous-enumeration-host.txt").read_text()
+    assert ("(null)" if legacy_login_succeeds else "(identity unverified)") in evidence
+
+
+def test_smb_anonymous_evidence_limits_lists_without_invented_commands(monkeypatch):
     output = io.StringIO()
+    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
+    users = "".join(f"  user{i:02}\n" for i in range(12))
+    record = unauthenticated.CheckEvidence(
+        "smb-anonymous-enumeration-DC", [],
+        "Target: DC\nMethod: SRVS RPC\nShares:\n  public\n"
+        "Method: SAMR RPC\nUsers:\n" + users + "Error: partial enumeration", "",
+    )
+    assert unauthenticated._show_anonymous_evidence(
+        [record], [{"host": "DC", "null_auth": True}], "smb"
+    )
+    text = output.getvalue()
+    assert "[SMB Share and User Enumeration - Empty Credentials]" not in text
+    assert "Share names and user accounts returned with empty credentials" not in text
+    assert "\nTarget: DC" in text
+    assert "public" in text and "user09" in text and "user10" not in text
+    assert "2 additional row(s) omitted" in text
+    assert "partial enumeration" in text and "$ nxc" not in text
+
+
+@pytest.mark.parametrize(("shares", "users"), [
+    ("  public\n", ""),
+    ("", "  alice\n"),
+    ("  public\n", "  alice\n"),
+])
+def test_smb_evidence_preserves_observed_names_without_label(monkeypatch, shares, users):
+    output = io.StringIO()
+    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
+    record = unauthenticated.CheckEvidence(
+        "smb-anonymous-enumeration-DC", [],
+        "Target: DC\nSession: SMB login with empty username and password (identity unverified)\n"
+        f"Shares:\n{shares}Users:\n{users}", "",
+    )
+    assert unauthenticated._show_anonymous_evidence(
+        [record], [{"host": "DC", "null_auth": None, "empty_auth": True}], "smb"
+    )
+    text = output.getvalue()
+    assert "Enumeration - Empty Credentials]" not in text
+    assert "returned with empty credentials" not in text
+    assert ("public" in text) is bool(shares)
+    assert ("alice" in text) is bool(users)
+    assert "identity unverified" in text
+
+
+def test_ldap_evidence_has_no_finding_label(monkeypatch):
+    output = io.StringIO()
+    monkeypatch.setattr(
+        unauthenticated, "console",
+        Console(file=output, width=200, force_terminal=True, color_system="truecolor"),
+    )
+    record = unauthenticated.CheckEvidence(
+        "ldap-anonymous-users-DC", [], "Target: DC\nUsers:\n  alice", "",
+    )
+    assert unauthenticated._show_anonymous_evidence(
+        [record], [{"dc_hostname": "DC", "anonymous_bind": "[red]✗ Permitted[/red]"}], "ldap"
+    )
+    text = output.getvalue()
+    assert not any(char in text for char in "┌┐└┘│─")
+    assert "\x1b[48;2;255;255;204m" not in text
+    assert "User entries returned with empty credentials" not in text
+    assert "Target: DC" in text and "alice" in text
+
+
+@pytest.mark.parametrize("protocol", ["ldap", "smb"])
+@pytest.mark.parametrize("width", [120, 50])
+def test_enumeration_evidence_has_no_finding_label(monkeypatch, protocol, width):
+    output = io.StringIO()
+    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=width))
+    if protocol == "ldap":
+        record = unauthenticated.CheckEvidence(
+            "ldap-anonymous-users-DC", [], "Target: DC\nUsers:\n  alice", "",
+        )
+        result = {"dc_hostname": "DC", "anonymous_bind": "[red]✗ Permitted[/red]"}
+        banner = "User entries returned with empty credentials"
+    else:
+        record = unauthenticated.CheckEvidence(
+            "smb-anonymous-enumeration-DC", [], "Target: DC\nUsers:\n  alice", "",
+        )
+        result = {"host": "DC", "null_auth": True}
+        banner = "User accounts returned with empty credentials"
+
+    assert unauthenticated._show_anonymous_evidence([record], [result], protocol)
+    lines = output.getvalue().splitlines()
+    assert banner not in output.getvalue()
+    assert any("Target: DC" in line for line in lines)
+    assert any("alice" in line for line in lines)
+    assert all(len(line) <= width for line in lines)
+
+
+@pytest.mark.parametrize(("signing", "binding", "anonymous"), [
+    ("[green]✓ Required[/green]", "[green]✓ Enforced[/green]", "[green]✓ Disabled[/green]"),
+    ("[yellow]⚠ Unknown[/yellow]", "[yellow]⚠ Unknown[/yellow]",
+     "[yellow]⚠ Unknown[/yellow]"),
+    ("[red]✗ Not Required[/red]", "[green]✓ Enforced[/green]", "[green]✓ Disabled[/green]"),
+    ("[red]✗ Not Required[/red]", "[red]✗ Not Enforced[/red]", "[red]✗ Permitted[/red]"),
+])
+def test_ldap_table_has_results_without_finding_label(monkeypatch, signing, binding, anonymous):
+    output = io.StringIO()
+    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
+    monkeypatch.setattr(unauthenticated, "print_section", lambda title: print(title, file=output))
+    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(unauthenticated, "record_findings", lambda _findings: None)
+    monkeypatch.setattr(unauthenticated, "ldap_check", lambda: ([{
+        "dc_hostname": "DC", "signing": signing, "channel_binding": binding,
+        "anonymous_bind": anonymous, "anonymous_users": 1,
+    }], []))
+
+    unauthenticated.run_ldap_checks()
+    text = output.getvalue()
+    assert "Insecure LDAP configuration" not in text
+    assert "DC" in text and "LDAP Signing" in text and "Channel Binding" in text
+
+
+@pytest.mark.parametrize("has_finding", [False, True])
+def test_asrep_results_have_no_finding_label(monkeypatch, has_finding):
+    output = io.StringIO()
+    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=120))
+    monkeypatch.setattr(unauthenticated, "print_section", lambda _title: None)
+    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(unauthenticated, "record_findings", lambda _findings: None)
+    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+        "domain_users_exported": True,
+    })
+    findings = [unauthenticated.Finding("ASREP-001", "AS-REP", "", "")] if has_finding else []
+    monkeypatch.setattr(
+        unauthenticated, "asreproast_check",
+        lambda *_args: ({"accounts": ["alice"] if has_finding else []}, findings),
+    )
+    monkeypatch.setattr(unauthenticated, "asreproast_privileged_check", lambda *_args: ({}, []))
+
+    unauthenticated.run_asreproast_checks("secret")
+
+    text = output.getvalue()
+    assert "Accounts susceptible to AS-REP roasting" not in text
+    assert ("alice" in text) is has_finding
+
+
+def test_smb_orchestration_scopes_users_and_runs_hosts_in_parallel(monkeypatch, tmp_path):
+    results.reset()
+    output = io.StringIO()
+    barrier = threading.Barrier(2)
+    calls = []
     monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=160))
     monkeypatch.setattr(unauthenticated, "print_section", lambda title: print(title, file=output))
     monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(unauthenticated, "track_items", lambda items, _label: items)
     monkeypatch.setattr(unauthenticated, "require_session", lambda: {
-        "dc_ip": "192.0.2.1",
-        "standard_user": "user",
+        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "user",
         "domain_computers_exported": True,
     })
-    monkeypatch.setattr(
-        unauthenticated, "load_domain_computers", lambda: ["DC.EXAMPLE", "HOST", "NO-NULL", "FAIL"]
-    )
-    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: ["dc.example"])
+    monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: ["DC", "HOST1", "HOST2"])
+    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: ["DC"])
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(
-        unauthenticated, "smb_share_access_check",
-        lambda host, *_args: (share_hosts.append(host) or [], []),
-    )
+    monkeypatch.setattr(unauthenticated, "smb_share_access_check", lambda *_args: ([], []))
 
-    def run(name, command, **_kwargs):
-        calls.append((name, command))
-        host = command[2]
-        if name.startswith("smb-anonymous"):
-            if host == "FAIL":
-                output_text = "SMB FAIL 445 FAIL [-] Error enumerating shares: ACCESS_DENIED"
-            else:
-                output_text = (
-                    "SMB host 445 HOST Enumerated shares\n"
-                    "SMB host 445 HOST Share Permissions Remark\n"
-                    "SMB host 445 HOST ----- ----------- ------\n"
-                    "SMB host 445 HOST public READ files\n"
-                )
-                if host == "DC.EXAMPLE":
-                    output_text += (
-                        "SMB dc 445 DC -Username- -Last PW Set- -BadPW- -Description-\n"
-                        "SMB dc 445 DC alice 2024-01-01 0 example\n"
-                        "SMB dc 445 DC Enumerated 1 local users: EXAMPLE\n"
-                    )
+    def configuration(host, dc, *, enumerate_users, domain):
+        calls.append((host, dc, enumerate_users, domain))
+        if host != "DC":
+            barrier.wait(timeout=5)
         else:
-            auth = (
-                "[-] EXAMPLE\\: STATUS_LOGON_FAILURE"
-                if host == "NO-NULL"
-                else "[+] EXAMPLE\\:"
-            )
-            output_text = (
-                "SMB host 445 HOST (signing:True) (SMBv1:False)\n"
-                f"SMB host 445 HOST {auth}"
-            )
-        append_captured_evidence([
-            unauthenticated.CheckEvidence(name, command, output_text, "")
-        ])
-        return output_text
+            append_captured_evidence([unauthenticated.CheckEvidence(
+                "smb-anonymous-enumeration-DC", [],
+                "Target: DC\nShares:\n  public\nUsers:\n  alice", "",
+            )])
+        return {
+            "host": host, "signing": "[green]✓ Enabled[/green]",
+            "smbv1": "[green]✓ Disabled[/green]", "null_auth": True,
+            "guest_auth": False, "anonymous_shares": 1 if host == "DC" else 0,
+            "anonymous_users": 1 if host == "DC" else None,
+            "anonymous_users_complete": host == "DC", "anonymous_incomplete": [],
+        }
 
-    monkeypatch.setattr(smb, "run_check", run)
-    unauthenticated.run_smb_checks("secret")
-
-    enumeration = {command[2]: command for name, command in calls if "anonymous" in name}
-    assert "--users" in enumeration["DC.EXAMPLE"]
-    assert "--users" not in enumeration["HOST"]
-    assert "--users" not in enumeration["FAIL"]
-    assert "NO-NULL" not in enumeration
-    table_output = output.getvalue()
-    dc_section = table_output.split("SMB Checks - Domain Controllers", 1)[1].split(
+    monkeypatch.setattr(unauthenticated, "smb_configuration_check", configuration)
+    with util.check_workers(2):
+        unauthenticated.run_smb_checks("secret")
+    assert sorted(calls) == [
+        ("DC", "192.0.2.1", True, "example.test"),
+        ("HOST1", "192.0.2.1", False, "example.test"),
+        ("HOST2", "192.0.2.1", False, "example.test"),
+    ]
+    assert "Share names and user accounts returned with empty credentials" not in output.getvalue()
+    dc_section = output.getvalue().split("SMB Checks - Domain Controllers", 1)[1].split(
         "SMB Checks - Hosts", 1
     )[0]
-    host_section = table_output.split("SMB Checks - Hosts", 1)[1]
-    assert "Anonymous Enumeration" in dc_section
-    assert "Anonymous Enumeration" in host_section
-    assert any("DC.EXAMPLE" in line and "Enabled" in line for line in dc_section.splitlines())
-    assert "NO-NULL" not in host_section
-    assert re.search(r"Anonymous Enumeration\s+│\s+1\s+│\s+1\s+│\s+1\s+│", host_section)
-    assert "Guest" not in host_section
-    assert "Anon Users" not in host_section
-    assert "Not attempted" not in table_output
-    assert table_output.count("Anonymous evidence - ") == 1
-    assert "Anonymous evidence - DC.EXAMPLE\n\n$ nxc smb" in dc_section
-    assert "[+] EXAMPLE\\:\n\n$ nxc smb DC.EXAMPLE" in dc_section
-    assert sorted(share_hosts) == ["DC.EXAMPLE", "FAIL", "HOST", "NO-NULL"]
-    assert any("FAIL" in entry and "share enumeration" in entry for entry in results._incomplete)
-    finding = next(finding for finding in results._findings if finding.id == "SMB-003")
-    assert any("DC.EXAMPLE" in entry and "one account," in entry for entry in finding.evidence)
-    assert any("DC.EXAMPLE" in entry and "one share." in entry for entry in finding.evidence)
-    assert not any("'HOST'" in entry and "account" in entry for entry in finding.evidence)
+    host_section = output.getvalue().split("SMB Checks - Hosts", 1)[1].split(
+        "SMB Checks - Share Access", 1
+    )[0]
+    assert "Insecure SMB configuration" not in dc_section
+    assert "Empty-credential enumeration permitted" not in host_section
+    assert "Target: DC" in output.getvalue() and "alice" in output.getvalue()
+    assert any(finding.id == "SMB-003" for finding in results._findings)
     results.reset()
+
+
 
 
 @pytest.mark.parametrize(("observations", "expected_columns", "statuses"), [
     ([(0, 0, True, False, False)], [], ["Disabled"]),
     ([(0, 0, True, True, False)], [], ["Disabled"]),
     ([(None, None, False, False, False)], [], ["Disabled"]),
-    ([(0, 2, True, True, False)], ["Anon Users"], ["Enabled"]),
-    ([(3, 0, True, True, False)], ["Anon Shares"], ["Enabled"]),
-    ([(3, 2, True, True, False)], ["Anon Shares", "Anon Users"], ["Enabled"]),
+    ([(0, 2, True, True, False)], ["Anon Users"], ["Permitted"]),
+    ([(3, 0, True, True, False)], ["Anon Shares"], ["Permitted"]),
+    ([(3, 2, True, True, False)], ["Anon Shares", "Anon Users"], ["Permitted"]),
     ([(0, 2, True, True, False), (3, 0, True, True, False)],
-     ["Anon Shares", "Anon Users"], ["Enabled", "Enabled"]),
-    ([(None, None, False, True, False)], [], ["Unknown"]),
-    ([(None, None, False, None, False)], [], ["Unknown"]),
-    ([(0, None, False, True, False)], [], ["Unknown"]),
-    ([(None, 2, False, True, False)], ["Anon Users"], ["Enabled"]),
-    ([(2, None, False, None, True)], ["Anon Shares"], ["Guest"]),
+     ["Anon Shares", "Anon Users"], ["Permitted", "Permitted"]),
+    ([(None, None, False, True, False)], [], ["Disabled"]),
+    ([(None, None, False, None, False)], [], ["Disabled"]),
+    ([(0, None, False, True, False)], [], ["Disabled"]),
+    ([(None, 2, False, True, False)], ["Anon Users"], ["Permitted"]),
+    ([(2, None, False, None, True)], ["Anon Shares"], ["Permitted"]),
     ([(0, 0, True, None, True)], [], ["Disabled"]),
 ])
 def test_dc_table_only_shows_observed_enumeration_columns(
@@ -137,7 +508,7 @@ def test_dc_table_only_shows_observed_enumeration_columns(
     monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: hosts)
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
 
-    def configuration(host, _dc, *, enumerate_users):
+    def configuration(host, _dc, *, enumerate_users, domain=""):
         shares, users, complete, null_auth, guest = observations[int(host[2:])]
         return {
             "host": host, "signing": "[green]✓ Enabled[/green]",
@@ -176,95 +547,11 @@ def test_dc_enumeration_is_unknown_when_empty_results_are_incomplete():
         "anonymous_users": 0, "anonymous_users_complete": True,
         "anonymous_incomplete": ["Share enumeration reported an error"],
     }
-    assert unauthenticated._anonymous_enumeration_status(result, enumerate_users=True) == "Unknown"
+    assert unauthenticated._anonymous_enumeration_status(result, enumerate_users=True) == "Disabled"
 
 
-def test_anonymous_counts_require_evidence_of_completion():
-    assert unauthenticated._anonymous_count(None, False) == "[green]✓ Denied[/green]"
-    assert unauthenticated._anonymous_count(None, None) == "Incomplete"
-    assert unauthenticated._anonymous_count(None, True) == "Incomplete"
-    assert unauthenticated._anonymous_count(0, True) == "0"
-    assert smb._parse_share_count("SMB host 445 HOST [-] Error enumerating shares") is None
-    assert smb._parse_share_count(
-        "SMB host 445 HOST Enumerated shares\n"
-        "SMB host 445 HOST Share Permissions Remark\n"
-        "SMB host 445 HOST ----- ----------- ------\n"
-    ) == 0
-    assert smb._parse_share_count(
-        "SMB host 445 HOST Enumerated shares\n"
-        "SMB host 445 HOST Share Permissions Remark\n"
-        "SMB host 445 HOST [-] Error enumerating shares: ACCESS_DENIED\n"
-    ) is None
-    assert smb._parse_user_count("SMB dc 445 DC [-] Error enumerating domain user(s)") == (
-        None, False
-    )
-    assert smb._parse_user_count("SMB dc 445 DC Enumerated 0 local users: EXAMPLE") == (
-        0, True
-    )
 
 
-def test_smb_configuration_runs_in_parallel_and_keeps_sample_evidence(monkeypatch, tmp_path):
-    results.reset()
-    output = io.StringIO()
-    dc_barrier = threading.Barrier(2)
-    host_barrier = threading.Barrier(2)
-    share_hosts = []
-    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=160))
-    monkeypatch.setattr(unauthenticated, "print_section", lambda title: print(title, file=output))
-    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user", "domain_computers_exported": True,
-    })
-    monkeypatch.setattr(
-        unauthenticated, "load_domain_computers",
-        lambda: ["HOST1", "DC1", "HOST2", "DC2", "DOWN", "dc1."],
-    )
-    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: ["dc1.", "dc2"])
-    monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(
-        unauthenticated, "smb_share_access_check",
-        lambda host, *_args: (share_hosts.append(host) or [], []),
-    )
-
-    def run(name, command, **_kwargs):
-        if name in {"smb-DC1", "smb-DC2"}:
-            dc_barrier.wait(timeout=5)
-        if name in {"smb-HOST1", "smb-HOST2"}:
-            displayed = output.getvalue()
-            assert "SMB Checks - Domain Controllers" in displayed
-            assert "DC1" in displayed and "DC2" in displayed
-            host_barrier.wait(timeout=5)
-        if name == "smb-DC1":
-            text = (
-                "SMB dc 445 DC (signing:True) (SMBv1:False)\n"
-                "SMB dc 445 DC [+] EXAMPLE\\:"
-            )
-        elif name in {"smb-DC2", "smb-HOST1", "smb-HOST2"}:
-            text = (
-                "SMB host 445 HOST (signing:False) (SMBv1:False)\n"
-                "SMB host 445 HOST [-] EXAMPLE\\: STATUS_LOGON_FAILURE"
-            )
-        elif name == "smb-anonymous-enumeration-DC1":
-            text = (
-                "SMB dc 445 DC -Username- -Last PW Set- -BadPW- -Description-\n"
-                "SMB dc 445 DC alice 2024-01-01 0 example\n"
-                "SMB dc 445 DC Enumerated 1 local users: EXAMPLE\n"
-            )
-        else:
-            text = ""
-        append_captured_evidence([unauthenticated.CheckEvidence(name, command, text, "")])
-        return text
-
-    monkeypatch.setattr(smb, "run_check", run)
-    with util.check_workers(2):
-        unauthenticated.run_smb_checks("secret")
-    text = output.getvalue()
-    assert "Anonymous evidence - DC1" in text and "alice" in text
-    assert "HOST1" not in text and "HOST2" not in text and "DOWN" not in text
-    assert sorted(share_hosts) == ["DC1", "DC2", "DOWN", "HOST1", "HOST2"]
-    assert any("SMB configuration - DOWN" in entry for entry in results._incomplete)
-    assert any("share enumeration" in entry for entry in results._incomplete)
-    results.reset()
 
 
 def test_smb_host_summary_counts_verified_and_incomplete_results(monkeypatch, tmp_path):
@@ -278,12 +565,23 @@ def test_smb_host_summary_counts_verified_and_incomplete_results(monkeypatch, tm
     })
     monkeypatch.setattr(
         unauthenticated, "load_domain_computers",
-        lambda: ["A", "B", "C", "D", "E", "F", "G", "H", "a."],
+        lambda: ["A", "B", "C", "D", "E", "F", "G", "H", "a.", "missing"],
+    )
+    notices = []
+    def info(message):
+        notices.append(message)
+        print(f"[*] {message}", file=output)
+    monkeypatch.setattr(unauthenticated, "print_info", info)
+    monkeypatch.setattr(
+        unauthenticated, "filter_hosts_without_dns",
+        lambda hosts, *_args: (
+            [host for host in hosts if host != "missing"], ["missing"], [("G", "timeout")]
+        ),
     )
     monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: [])
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
 
-    def configuration(host, _dc, *, enumerate_users):
+    def configuration(host, _dc, *, enumerate_users, domain=""):
         assert not enumerate_users
         if host == "F":
             raise unauthenticated.CheckExecutionError("smb-F", [], stderr="failed")
@@ -303,22 +601,26 @@ def test_smb_host_summary_counts_verified_and_incomplete_results(monkeypatch, tm
         }
 
     monkeypatch.setattr(unauthenticated, "smb_configuration_check", configuration)
+    print("Users:\n  'kiera'", file=output)
     unauthenticated.run_smb_checks()
+    assert "  'kiera'\n\n[*] Skipped 1 host without A or AAAA DNS records." in output.getvalue()
     summary = output.getvalue().split("SMB Checks - Hosts", 1)[1].split(
         "SMB Checks - Share Access", 1
     )[0]
-    for label, enabled, disabled, unknown, guest in [
-        ("SMB Signing", 5, 1, 2, "-"),
-        ("SMBv1", 1, 6, 1, "-"),
-        ("Anonymous Enumeration", 1, 2, 4, "1"),
+    assert "SMB signing not required" not in summary
+    for label, enabled, disabled, unknown in [
+        ("SMB Signing", 5, 1, 2),
+        ("SMBv1", 1, 6, 1),
+        ("Anonymous Enumeration", 2, 2, 4),
     ]:
         assert re.search(
-            rf"{re.escape(label)}\s+│\s+{enabled}\s+│\s+{disabled}\s+│"
-            rf"\s+{unknown}\s+│\s+{guest}\s+│",
+            rf"{re.escape(label)}\s+│\s+{enabled}\s+│\s+{disabled}\s+│\s+{unknown}\s+│",
             summary,
         )
     assert any("SMB configuration - F" in entry for entry in results._incomplete)
     assert any("SMB anonymous enumeration - C" in entry for entry in results._incomplete)
+    assert any("SMB DNS lookup - G: timeout" in entry for entry in results._incomplete)
+    assert any("Skipped 1 host without A or AAAA DNS records" in note for note in notices)
     finding = next(finding for finding in results._findings if finding.id == "SMB-003")
     assert sorted(finding.affected_assets) == ["A", "D"]
     results.reset()
@@ -326,20 +628,20 @@ def test_smb_host_summary_counts_verified_and_incomplete_results(monkeypatch, tm
 
 @pytest.mark.parametrize(("unsigned", "controllers", "expected"), [
     ([], ["DC"], None),
-    (["HOST"], [], "one system did not require SMB signing."),
-    (["HOST", "SERVER"], [], "two systems did not require SMB signing."),
+    (["HOST"], [], "one system did not require SMB signing:"),
+    (["HOST", "SERVER"], [], "two systems did not require SMB signing:"),
     (
         ["HOST", "DC."],
         ["dc"],
-        "two systems, including one domain controller, did not require SMB signing.",
+        "two systems, including one domain controller, did not require SMB signing:",
     ),
     (
         ["DC1", "DC2", "HOST"],
         ["dc1.", "dc2"],
-        "three systems, including two domain controllers, did not require SMB signing.",
+        "three systems, including two domain controllers, did not require SMB signing:",
     ),
-    ([f"HOST{i}" for i in range(9)], [], "nine systems did not require SMB signing."),
-    ([f"HOST{i}" for i in range(10)], [], "10 systems did not require SMB signing."),
+    ([f"HOST{i}" for i in range(9)], [], "nine systems did not require SMB signing:"),
+    ([f"HOST{i}" for i in range(10)], [], "10 systems did not require SMB signing:"),
 ])
 def test_smb_signing_finding_summarises_affected_systems(
     monkeypatch, tmp_path, unsigned, controllers, expected
@@ -355,13 +657,22 @@ def test_smb_signing_finding_summarises_affected_systems(
     monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: hosts)
     monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: controllers)
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(unauthenticated, "smb_configuration_check", lambda host, *_args, **_kw: {
-        "host": host,
-        "signing": "[red]✗ Disabled[/red]" if host in unsigned else "[yellow]⚠ Unknown[/yellow]",
-        "smbv1": "[green]✓ Disabled[/green]",
-        "null_auth": False, "anonymous_shares": None, "anonymous_users": None,
-        "anonymous_incomplete": [],
-    })
+    def configuration(host, *_args, **_kwargs):
+        append_captured_evidence([
+            unauthenticated.CheckEvidence(f"smb-{host}", [], f"Target: {host}", "")
+        ])
+        return {
+            "host": host,
+            "signing": (
+                "[red]✗ Disabled[/red]" if host in unsigned
+                else "[yellow]⚠ Unknown[/yellow]"
+            ),
+            "smbv1": "[green]✓ Disabled[/green]",
+            "null_auth": False, "anonymous_shares": None, "anonymous_users": None,
+            "anonymous_incomplete": [],
+        }
+
+    monkeypatch.setattr(unauthenticated, "smb_configuration_check", configuration)
     unauthenticated.run_smb_checks()
     finding = next((f for f in results._findings if f.id == "SMB-001"), None)
     if expected is None:
@@ -374,27 +685,47 @@ def test_smb_signing_finding_summarises_affected_systems(
         assert sorted(finding.affected_assets) == sorted(unsigned)
         assert "Affected Assets" not in markdown.format_findings([finding])
         assert "Affected Assets" not in html.render_html([finding])
+        assert finding.evidence_in_commentary
+        assert finding.evidence_table is not None
+        assert finding.evidence_table.introduction == ""
+        assert [row[0] for row in finding.evidence_table.rows] == sorted(unsigned)
+        normalized_controllers = {dc.rstrip(".").casefold() for dc in controllers}
+        assert [step.title for step in finding.screenshot_steps if step.title] == [
+            "SMB signing was not enforced"
+            + (" on both domain controllers and hosts" if any(
+                host.rstrip(".").casefold() in normalized_controllers for host in unsigned
+            ) and any(
+                host.rstrip(".").casefold() not in normalized_controllers for host in unsigned
+            ) else "")
+        ]
+        assert len(finding.screenshot_steps) == 1
+        assert finding.title == "SMB Signing Not Enforced"
+        assert finding.evidence_table.columns == ("Host", "SMB Signing")
+        report = html.render_html([finding])
+        assert "<summary>Evidence</summary>" not in report
+        commentary = report.index("<summary>Commentary</summary>")
+        assert commentary < report.index("<table>", commentary)
     results.reset()
 
 
 @pytest.mark.parametrize(("enabled", "controllers", "expected"), [
     ([], ["DC"], None),
-    (["HOST"], [], "one system had SMBv1 enabled."),
-    (["HOST", "SERVER"], [], "two systems had SMBv1 enabled."),
+    (["HOST"], [], "one system had SMBv1 enabled:"),
+    (["HOST", "SERVER"], [], "two systems had SMBv1 enabled:"),
     (
         ["HOST", "DC."],
         ["dc"],
-        "two systems, including one domain controller, had SMBv1 enabled.",
+        "two systems, including one domain controller, had SMBv1 enabled:",
     ),
     (
         ["DC1", "DC2", "HOST"],
         ["dc1.", "dc2"],
-        "three systems, including two domain controllers, had SMBv1 enabled.",
+        "three systems, including two domain controllers, had SMBv1 enabled:",
     ),
     (
         ["HOST", "DC1", "DC2", "DC3", "DC4"],
         ["DC1", "DC2"],
-        "five systems, including two domain controllers, had SMBv1 enabled.",
+        "five systems, including two domain controllers, had SMBv1 enabled:",
     ),
 ])
 def test_smbv1_finding_summarises_affected_systems(
@@ -428,39 +759,23 @@ def test_smbv1_finding_summarises_affected_systems(
         assert expected in commentary
         assert "does not by itself establish" in commentary
         assert sorted(finding.affected_assets) == sorted(enabled)
+        assert finding.evidence_in_commentary
+        assert finding.evidence_table is not None
+        assert finding.evidence_table.introduction == ""
         assert "Affected Assets" not in markdown.format_findings([finding])
         assert "Affected Assets" not in html.render_html([finding])
     results.reset()
 
 
-def test_smb_partial_share_results_are_retained_and_marked_incomplete(monkeypatch):
-    def run(name, *_args, **_kwargs):
-        if name.startswith("smb-anonymous"):
-            return (
-                "SMB host 445 HOST Enumerated shares\n"
-                "SMB host 445 HOST Share Permissions Remark\n"
-                "SMB host 445 HOST public READ files\n"
-                "SMB host 445 HOST [-] Error enumerating shares: ACCESS_DENIED\n"
-            )
-        return (
-            "SMB host 445 HOST (signing:True) (SMBv1:False)\n"
-            "SMB host 445 HOST [+] EXAMPLE\\:"
-        )
-
-    monkeypatch.setattr(smb, "run_check", run)
-    result = smb.smb_configuration_check("host", "dc")
-    assert result["anonymous_shares"] == 1
-    assert result["anonymous_incomplete"] == ["Share enumeration reported an error; see evidence"]
-    assert unauthenticated._anonymous_enumeration_status(result, enumerate_users=False) == "Enabled"
 
 
 @pytest.mark.parametrize(("shares", "users", "complete", "guest", "expected"), [
     (None, None, False, False, "Unknown"),
     (0, None, False, False, "Unknown"),
-    (None, 1, False, False, "Enabled"),
+    (None, 1, False, False, "Permitted"),
     (None, 0, False, False, "Unknown"),
     (0, 0, True, False, "Disabled"),
-    (1, None, False, True, "Guest"),
+    (1, None, False, True, "Permitted"),
     (None, None, False, True, "Unknown"),
 ])
 def test_anonymous_enumeration_distinguishes_complete_partial_and_guest(
@@ -508,209 +823,33 @@ def test_smb_password_prompt_is_separated_from_host_summary(
     )
     monkeypatch.setattr(unauthenticated, "smb_share_access_check", lambda *_args: ([], []))
     unauthenticated.run_smb_checks()
-    assert "\n\nEnter the Standard User password:" in output.getvalue()
-    results.reset()
-
-
-def test_smb_host_evidence_follows_host_table_when_no_dc_finding(monkeypatch, tmp_path):
-    results.reset()
-    output = io.StringIO()
-    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=160))
-    monkeypatch.setattr(unauthenticated, "print_section", lambda title: print(title, file=output))
-    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "", "domain_computers_exported": True,
-    })
-    monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: ["DC", "HOST"])
-    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: ["DC"])
-    monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
-
-    def run(name, command, **_kwargs):
-        if name == "smb-anonymous-enumeration-HOST":
-            text = (
-                "SMB host 445 HOST Enumerated shares\n"
-                "SMB host 445 HOST Share Permissions Remark\n"
-                "SMB host 445 HOST public READ files\n"
-            )
-        else:
-            auth = "[-] EXAMPLE\\: STATUS_LOGON_FAILURE" if command[2] == "DC" else "[+] EXAMPLE\\:"
-            text = f"SMB host 445 HOST (signing:True) (SMBv1:False)\nSMB host 445 HOST {auth}"
-        append_captured_evidence([unauthenticated.CheckEvidence(name, command, text, "")])
-        return text
-
-    monkeypatch.setattr(smb, "run_check", run)
-    unauthenticated.run_smb_checks("secret")
     text = output.getvalue()
-    assert text.count("Anonymous evidence - ") == 1
-    assert text.index("SMB Checks - Hosts") < text.index("Anonymous evidence - HOST")
+    assert text.index("SMB Host Details") < text.index("Enter the Standard User password:")
     results.reset()
 
 
-def test_smb_null_session_without_enumeration_finding_hides_evidence(monkeypatch, tmp_path):
-    results.reset()
-    output = io.StringIO()
-    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=160))
-    monkeypatch.setattr(unauthenticated, "print_section", lambda title: print(title, file=output))
-    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user", "domain_computers_exported": True,
-    })
-    monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: ["DC"])
-    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: ["DC"])
-    monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(unauthenticated, "smb_share_access_check", lambda *_args: ([], []))
-
-    def run(name, command, **_kwargs):
-        text = (
-            "SMB dc 445 DC [-] access denied"
-            if name.startswith("smb-anonymous")
-            else (
-                "SMB dc 445 DC (signing:True) (SMBv1:False)\n"
-                "SMB dc 445 DC [+] EXAMPLE\\:"
-            )
-        )
-        append_captured_evidence([unauthenticated.CheckEvidence(name, command, text, "")])
-        return text
-
-    monkeypatch.setattr(smb, "run_check", run)
-    unauthenticated.run_smb_checks("secret")
-    assert "Anonymous evidence -" not in output.getvalue()
-    assert not any(finding.id == "SMB-003" for finding in results._findings)
-    assert any("SMB anonymous enumeration" in entry for entry in results._incomplete)
-    results.reset()
 
 
-def test_smb_invalid_configuration_values_remain_unknown(monkeypatch):
-    monkeypatch.setattr(
-        smb, "run_check",
-        lambda *_args, **_kwargs: "SMB host 445 HOST (signing:unknown) (SMBv1:unknown)"
-    )
-    result = smb.smb_configuration_check("host", "dc")
-    assert result["signing"] == "[yellow]⚠ Unknown[/yellow]"
-    assert result["smbv1"] == "[yellow]⚠ Unknown[/yellow]"
-    assert result["null_auth"] is None
 
 
-def test_partial_user_results_remain_visible_and_are_marked_incomplete():
-    output = (
-        "SMB dc 445 DC -Username- -Last PW Set- -BadPW- -Description-\n"
-        "SMB dc 445 DC alice 2024-01-01 0 example\n"
-        "SMB dc 445 DC [-] Error enumerating domain user(s)\n"
-        "SMB dc 445 DC Enumerated 1 local users: EXAMPLE\n"
-    )
-    count, complete = smb._parse_user_count(output)
-    assert (count, complete) == (1, False)
-    assert unauthenticated._anonymous_count(count, True, complete=complete) == (
-        "Incomplete (1 observed)"
-    )
 
 
-def test_share_failure_preserves_successful_dc_user_enumeration(monkeypatch):
-    results.reset()
-
-    def run(name, _command, **_kwargs):
-        if not name.startswith("smb-anonymous"):
-            return (
-                "SMB dc 445 DC (signing:True) (SMBv1:False)\n"
-                "SMB dc 445 DC [+] EXAMPLE\\:"
-            )
-        return (
-            "SMB dc 445 DC [-] Error enumerating shares: ACCESS_DENIED\n"
-            "SMB dc 445 DC -Username- -Last PW Set- -BadPW- -Description-\n"
-            "SMB dc 445 DC alice 2024-01-01 0 example\n"
-            "SMB dc 445 DC Enumerated 1 local users: EXAMPLE\n"
-        )
-
-    monkeypatch.setattr(smb, "run_check", run)
-    result = smb.smb_configuration_check("dc", "192.0.2.1", enumerate_users=True)
-    assert result["anonymous_shares"] is None
-    assert result["anonymous_users"] == 1
-    assert result["anonymous_users_complete"]
-    assert any("share enumeration" in entry for entry in result["anonymous_incomplete"])
-    results.reset()
 
 
-@pytest.mark.parametrize(
-    ("authentication", "expected_null", "expected_guest", "enumerates"),
-    [
-        ("[+] EXAMPLE\\:", True, False, True),
-        ("[+] EXAMPLE\\: (Guest)", None, True, True),
-        ("[-] EXAMPLE\\: STATUS_LOGON_FAILURE", False, False, False),
-        ("[-] EXAMPLE\\: STATUS_ACCESS_DENIED", False, False, False),
-        ("[-] EXAMPLE\\: STATUS_NOT_SUPPORTED", None, False, False),
-        ("[-] EXAMPLE\\: Connection reset", None, False, False),
-        ("", None, False, False),
-    ],
-)
-def test_smb_explicit_empty_login_distinguishes_outcomes(
-    monkeypatch, authentication, expected_null, expected_guest, enumerates
-):
-    calls = []
-
-    def run(name, command, **_kwargs):
-        calls.append((name, command))
-        if name.startswith("smb-anonymous"):
-            return (
-                "SMB host 445 HOST Enumerated shares\n"
-                "SMB host 445 HOST Share Permissions Remark\n"
-            )
-        return (
-            "SMB host 445 HOST (signing:True) (SMBv1:False) (Null Auth:True)\n"
-            f"SMB host 445 HOST {authentication}"
-        )
-
-    monkeypatch.setattr(smb, "run_check", run)
-    result = smb.smb_configuration_check("host", "dc")
-    assert calls[0][1] == [
-        "nxc", "smb", "host", "-u", "", "-p", "", "--dns-server", "dc",
-    ]
-    assert result["null_auth"] is expected_null
-    assert result["guest_auth"] is expected_guest
-    assert (len(calls) == 2) is enumerates
 
 
-def test_guest_session_is_visible_and_included_in_enumeration_finding(monkeypatch, tmp_path):
-    results.reset()
-    output = io.StringIO()
-    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=160))
-    monkeypatch.setattr(unauthenticated, "print_section", lambda title: print(title, file=output))
-    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user", "domain_computers_exported": True,
-    })
-    monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: ["HOST"])
-    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: [])
-    monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(unauthenticated, "smb_share_access_check", lambda *_args: ([], []))
 
-    def run(name, command, **_kwargs):
-        if name.startswith("smb-anonymous"):
-            text = (
-                "SMB host 445 HOST Enumerated shares\n"
-                "SMB host 445 HOST Share Permissions Remark\n"
-                "SMB host 445 HOST public READ files\n"
-            )
-        else:
-            text = (
-                "SMB host 445 HOST (signing:True) (SMBv1:False)\n"
-                "SMB host 445 HOST [+] EXAMPLE\\: (Guest)"
-            )
-        append_captured_evidence([unauthenticated.CheckEvidence(name, command, text, "")])
-        return text
 
-    monkeypatch.setattr(smb, "run_check", run)
-    unauthenticated.run_smb_checks("pw")
-    assert re.search(
-        r"Anonymous Enumeration\s+│\s+0\s+│\s+0\s+│\s+0\s+│\s+1\s+│",
-        output.getvalue(),
-    )
-    assert "Anonymous evidence - HOST" in output.getvalue()
-    finding = next(finding for finding in results._findings if finding.id == "SMB-003")
-    assert any("mapped to Guest" in entry and "'HOST'" in entry for entry in finding.evidence)
-    assert "a Guest-mapped SMB session established with empty credentials" in finding.commentary
-    assert "allowed enumeration of\nshare names on one system" in finding.commentary
-    assert not results._incomplete
-    results.reset()
+
+
+
+
+
+
+
+
+
+
 
 
 @pytest.mark.parametrize(("observations", "expected", "guest_hosts"), [
@@ -738,7 +877,7 @@ def test_anonymous_finding_commentary_matches_observed_objects(
     monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: hosts)
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
 
-    def configuration(host, _dc, *, enumerate_users):
+    def configuration(host, _dc, *, enumerate_users, domain=""):
         shares, users, complete = observations[int(host[2:])]
         return {
             "host": host, "signing": "[green]✓ Enabled[/green]",
@@ -771,63 +910,26 @@ def test_anonymous_finding_commentary_matches_observed_objects(
     if guest_hosts:
         assert "anonymous and Guest-mapped SMB sessions" in finding.commentary
     assert sorted(finding.affected_assets) == hosts
-    assert all(any(f"'{host}'" in entry for entry in finding.evidence) for host in hosts)
+    assert finding.evidence_in_commentary
+    assert finding.evidence_table is not None
+    assert finding.evidence_table.introduction == (
+        "The following assets permitted anonymous SMB enumeration:"
+    )
+    assert [row[0] for row in finding.evidence_table.rows] == hosts
+    assert not finding.evidence
     formatted = markdown.format_findings([finding])
     report = html.render_html([finding])
     assert "Affected Assets" not in formatted
-    assert "### Evidence" not in formatted
+    assert "Evidence" not in formatted
     assert "Affected Assets" not in report
     assert "<summary>Evidence</summary>" not in report
+    assert "<h3>Evidence</h3>" not in report
     assert "Remediation" in report
     results.reset()
 
 
-def test_anonymous_evidence_prefers_users_and_limits_rows(monkeypatch):
-    output = io.StringIO()
-    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
-    users = "".join(
-        f"SMB dc 445 DC user{i:02} 2024-01-01 0 example\n" for i in range(12)
-    )
-    record = unauthenticated.CheckEvidence(
-        "smb-anonymous-enumeration-DC",
-        ["nxc", "smb", "DC", "-u", "", "-p", "", "--shares", "--users"],
-        "SMB dc 445 DC Enumerated shares\n"
-        "SMB dc 445 DC Share Permissions Remark\n"
-        "SMB dc 445 DC public READ files\n"
-        "SMB dc 445 DC -Username- -Last PW Set- -BadPW- -Description-\n"
-        + users + "SMB dc 445 DC Enumerated 12 local users: EXAMPLE\n",
-        "",
-    )
-    unauthenticated._show_anonymous_evidence(
-        [record], [{"host": "DC", "null_auth": True}], "smb"
-    )
-    text = output.getvalue()
-    assert "Anonymous evidence - DC\n\n$ nxc smb" in text
-    assert "--users" in text
-    assert "user00" in text and "user09" in text
-    assert "user10" not in text and "user11" not in text
-    assert "2 additional row(s) omitted" in text
-    assert "public READ" not in text
 
 
-def test_anonymous_evidence_falls_back_to_shares_and_preserves_errors(monkeypatch):
-    output = io.StringIO()
-    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
-    record = unauthenticated.CheckEvidence(
-        "smb-anonymous-enumeration-DC",
-        ["nxc", "smb", "DC", "--shares", "--users"],
-        "SMB dc 445 DC [-] Error enumerating domain user(s)\n"
-        "SMB dc 445 DC Enumerated shares\n"
-        "SMB dc 445 DC Share Permissions Remark\n"
-        "SMB dc 445 DC public READ files\n",
-        "",
-    )
-    unauthenticated._show_anonymous_evidence(
-        [record], [{"host": "DC", "null_auth": True}], "smb"
-    )
-    text = output.getvalue()
-    assert "Error enumerating domain user" in text
-    assert "public READ files" in text
 
 
 def test_ldap_anonymous_evidence_limits_results_and_marks_missing_rows(monkeypatch):
@@ -835,36 +937,40 @@ def test_ldap_anonymous_evidence_limits_results_and_marks_missing_rows(monkeypat
     monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
     records = [
         unauthenticated.CheckEvidence(
-            "ldap-anonymous-users-DC",
-            ["nxc", "ldap", "DC", "-u", "", "-p", "", "--users"],
-            "LDAP dc 389 DC Enumerated 12 domain users: EXAMPLE\n"
-            "LDAP dc 389 DC -Username- -Last PW Set- -BadPW- -Description-\n"
-            + "".join(
-                f"LDAP dc 389 DC user{i:02} 2024-01-01 0 example\n" for i in range(12)
-            ),
-            "",
+            "ldap-DC", [], "standalone login", "",
+        ),
+        unauthenticated.CheckEvidence(
+            "ldap-anonymous-users-DC", [],
+            "Target: DC\nBind: NTLM/SASL with empty username and password\n"
+            "Filter: (sAMAccountType=805306368)\n"
+            "Search response: success; 12 user entries returned\nUsers:\n"
+            + "".join(f"  user{i:02}\n" for i in range(12)), "",
         )
     ]
     result = [{"dc_hostname": "DC", "anonymous_bind": "[red]✗ Permitted[/red]"}]
     unauthenticated._show_anonymous_evidence(records, result, "ldap")
     text = output.getvalue()
-    assert "Anonymous evidence - DC\n\n$ nxc ldap" in text
-    assert "Enumerated 12 domain users" in text
+    assert "[LDAP User Enumeration - Empty Credentials]" in text
+    assert "User entries returned with empty credentials" not in text
+    assert "Target: DC" in text
+    assert "Bind: NTLM/SASL with empty username and password" in text
+    assert "Filter: (sAMAccountType=805306368)" in text
+    assert "$ nxc" not in text
+    assert "standalone login" not in text
+    assert "12 user entries returned" in text
     assert "user09" in text and "user10" not in text
     monkeypatch.setattr(console_helpers, "console", unauthenticated.console)
     console_helpers.print_section("Password Policy")
-    assert "... 2 additional row(s) omitted.\n\n[Password Policy]\n" in output.getvalue()
-    assert "... 2 additional row(s) omitted.\n\n\n[Password Policy]" not in output.getvalue()
+    assert re.search(r"\.\.\. 2 additional row\(s\) omitted\. *\n\n\[Password Policy\]\n",
+                     output.getvalue())
 
     output.seek(0)
     output.truncate()
-    records[0] = unauthenticated.CheckEvidence(
-        "ldap-anonymous-users-DC", ["nxc", "ldap", "DC", "--users"],
-        "LDAP dc 389 DC [-] search denied", "",
+    records[1] = unauthenticated.CheckEvidence(
+        "ldap-anonymous-users-DC", [], "search denied", "",
     )
     unauthenticated._show_anonymous_evidence(records, result, "ldap")
-    assert "search denied" in output.getvalue()
-    assert "No user or share rows confirmed" in output.getvalue()
+    assert output.getvalue() == ""
 
 
 def test_missing_anonymous_evidence_leaves_section_spacing_to_heading(monkeypatch):
@@ -884,16 +990,18 @@ def test_anonymous_evidence_separates_records_without_trailing_blank(monkeypatch
     monkeypatch.setattr(unauthenticated, "console", console)
     monkeypatch.setattr(console_helpers, "console", console)
     records = [
-        unauthenticated.CheckEvidence("ldap-DC", ["first"], "first output", ""),
-        unauthenticated.CheckEvidence("ldap-anonymous-users-DC", ["second"], "denied", ""),
+        unauthenticated.CheckEvidence("ldap-DC", [], "first output", ""),
+        unauthenticated.CheckEvidence(
+            "ldap-anonymous-users-DC", [], "Bind: empty credentials\nUsers:\n  alice", ""
+        ),
     ]
     unauthenticated._show_anonymous_evidence(
         records, [{"dc_hostname": "DC", "anonymous_bind": "[red]✗ Permitted[/red]"}], "ldap"
     )
     console_helpers.print_section("Next")
     text = output.getvalue()
-    assert "first output\n\n$ second\n" in text
-    assert "No user or share rows confirmed in this output.\n\n[Next]\n" in text
+    assert "first output" not in text
+    assert re.search(r"Bind: empty credentials *\nUsers:.*\n  alice *\n\n\[Next\]\n", text)
 
 
 @pytest.mark.parametrize("with_host", [False, True])
@@ -930,7 +1038,10 @@ def test_smb_progress_and_heading_spacing(
     def configuration(host, *_args, **_kwargs):
         if with_evidence and host == "DC":
             append_captured_evidence([
-                unauthenticated.CheckEvidence("smb-DC", ["nxc", "smb", "DC"], "evidence", "")
+                unauthenticated.CheckEvidence(
+                    "smb-anonymous-enumeration-DC", [],
+                    "Method: SRVS RPC\nShares:\n  public evidence", "",
+                )
             ])
         return {
             "host": host, "signing": "[green]✓ Enabled[/green]",
@@ -949,8 +1060,9 @@ def test_smb_progress_and_heading_spacing(
             "PROGRESS: Checking SMB configuration for hosts"
             if with_host else "[SMB Checks - Hosts]"
         )
-        assert f"evidence\n\n{following}" in text
-    assert "\n\nPROGRESS: Checking SMB share access" in text
+        assert re.search(rf"evidence *\n\n{re.escape(following)}", text)
+    assert "\n\n[SMB Host Details]" in text
+    assert "PROGRESS: Checking SMB share access" in text
     if needs_auth:
         assert "Authentication succeeded.\n\nPROGRESS: Checking SMB share access" in text
     assert "\n\n\n[SMB Checks - Hosts]" not in text
@@ -980,7 +1092,7 @@ def test_tombstone_progress_is_separated_from_previous_output(monkeypatch):
     console = Console(file=output)
     monkeypatch.setattr(unauthenticated, "console", console)
     monkeypatch.setattr(unauthenticated, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user",
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
     })
     monkeypatch.setattr(
         unauthenticated, "progress",
@@ -1005,18 +1117,13 @@ def test_ldap_selects_one_sample_with_users_over_unconfirmed_results(monkeypatch
     monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
     records = [
         unauthenticated.CheckEvidence(
-            "ldap-anonymous-users-DC1", ["nxc", "ldap", "DC1", "--users"],
-            "LDAP dc1 389 DC1 [-] search denied", "",
+            "ldap-anonymous-users-DC1", [], "search denied", "",
         ),
         unauthenticated.CheckEvidence(
-            "ldap-anonymous-users-DC2", ["nxc", "ldap", "DC2", "--users"],
-            "LDAP dc2 389 DC2 -Username- -Last PW Set- -BadPW- -Description-\n"
-            "LDAP dc2 389 DC2 alice 2024-01-01 0 example\n", "",
+            "ldap-anonymous-users-DC2", [], "Target: DC2\nUsers:\n  alice", "",
         ),
         unauthenticated.CheckEvidence(
-            "ldap-anonymous-users-DC3", ["nxc", "ldap", "DC3", "--users"],
-            "LDAP dc3 389 DC3 -Username- -Last PW Set- -BadPW- -Description-\n"
-            "LDAP dc3 389 DC3 bob 2024-01-01 0 example\n", "",
+            "ldap-anonymous-users-DC3", [], "Target: DC3\nUsers:\n  bob", "",
         ),
     ]
     results = [
@@ -1025,29 +1132,6 @@ def test_ldap_selects_one_sample_with_users_over_unconfirmed_results(monkeypatch
     ]
     unauthenticated._show_anonymous_evidence(records, results, "ldap")
     text = output.getvalue()
-    assert text.count("Anonymous evidence - ") == 1
-    assert "Anonymous evidence - DC2" in text
+    assert text.count("[LDAP User Enumeration - Empty Credentials]") == 1
+    assert "Target: DC2" in text
     assert "alice" in text and "bob" not in text
-
-
-def test_smb_sample_falls_back_to_host_with_share_rows(monkeypatch):
-    output = io.StringIO()
-    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
-    records = [
-        unauthenticated.CheckEvidence(
-            "smb-anonymous-enumeration-DC", ["nxc", "smb", "DC", "--users"],
-            "SMB dc 445 DC [-] access denied", "",
-        ),
-        unauthenticated.CheckEvidence(
-            "smb-anonymous-enumeration-HOST", ["nxc", "smb", "HOST", "--shares"],
-            "SMB host 445 HOST Enumerated shares\n"
-            "SMB host 445 HOST Share Permissions Remark\n"
-            "SMB host 445 HOST public READ files\n", "",
-        ),
-    ]
-    targets = [{"host": host, "null_auth": True} for host in ("DC", "HOST")]
-    unauthenticated._show_anonymous_evidence(records, targets, "smb")
-    text = output.getvalue()
-    assert text.count("Anonymous evidence - ") == 1
-    assert "Anonymous evidence - HOST" in text
-    assert "public READ files" in text

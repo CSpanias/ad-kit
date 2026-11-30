@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 from ad_kit.core.finding import Finding
-from ad_kit.reporting.markdown import format_evidence, format_paragraphs
+from ad_kit.reporting.markdown import _format_table, format_evidence, format_paragraphs
 
 _findings: list[dict[str, str]] = []
 
@@ -19,11 +19,14 @@ _findings: list[dict[str, str]] = []
 def integration_finding(finding: Finding) -> dict[str, str]:
     """Convert a finding to the integration export format."""
     description = format_paragraphs(finding.commentary).strip()
+    if finding.show_affected_assets and not finding.show_assets_introduction:
+        assets = _format_table(("Asset",), [(asset,) for asset in finding.affected_assets])
+        description = "\n\n".join(part for part in (description, assets) if part)
     if finding.commentary_note:
         note = "Note: " + format_paragraphs(finding.commentary_note).strip()
         description = "\n\n".join(part for part in (description, note) if part)
     if finding.evidence_in_commentary:
-        evidence = format_evidence(finding, "###")
+        evidence = format_evidence(finding, "")
         description = "\n\n".join(part for part in (description, evidence) if part)
     return {"id": finding.id, "description": description}
 

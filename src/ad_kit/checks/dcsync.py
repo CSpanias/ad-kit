@@ -5,9 +5,10 @@ Checks for unexpected Active Directory replication rights.
 import re
 from typing import Literal, NotRequired, TypedDict
 
-from ad_kit.core.checks import parse_domain_sid, run_check
+from ad_kit.checks.ldap import domain_sid, sid_entries
+from ad_kit.core.checks import run_check
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import (
     format_counted_commentary,
     load_finding,
@@ -189,34 +190,26 @@ def _default_trustee_sids(domain_sid: str) -> set[str]:
     }
 
 
-def _account_status(output: str) -> Literal["enabled", "disabled", "group"]:
-    entries = 0
-    attributes: dict[str, str] = {}
-    for line in ANSI_ESCAPE_PATTERN.sub("", output).splitlines():
-        match = re.match(r"^\s*LDAP\s+\S+\s+\d+\s+\S+\s+(.*)$", line)
-        if not match:
-            continue
-        payload = match.group(1).strip()
-        if payload.startswith(("[-]", "[!]")):
-            raise ValueError("LDAP reported an error while looking up the trustee.")
-        if re.match(r"^\[\+\]\s+Response for object:", payload, re.IGNORECASE):
-            entries += 1
-            continue
-        attribute = re.match(r"^(sAMAccountType|userAccountControl)\s+(\d+)\s*$",
-                             payload, re.IGNORECASE)
-        if attribute:
-            key = attribute.group(1).casefold()
-            if key in attributes:
-                raise ValueError("LDAP returned duplicate account attributes.")
-            attributes[key] = attribute.group(2)
-    if entries != 1 or "samaccounttype" not in attributes:
-        raise ValueError("LDAP did not return one trustee with a readable account type.")
-    account_type = int(attributes["samaccounttype"])
+def _account_status(attributes: dict[str, list[bytes]]) -> Literal["enabled", "disabled", "group"]:
+    types = attributes.get("samaccounttype", [])
+    controls = attributes.get("useraccountcontrol", [])
+    if len(types) != 1 or len(controls) > 1:
+        raise ValueError("LDAP did not return a unique account type and status.")
+    account_type_text = types[0].decode("ascii").strip()
+    if not account_type_text.isdecimal():
+        raise ValueError("LDAP returned an invalid account type.")
+    account_type = int(account_type_text)
     if account_type in GROUP_TYPES:
         return "group"
-    if account_type not in ACCOUNT_TYPES or "useraccountcontrol" not in attributes:
+    if account_type not in ACCOUNT_TYPES or len(controls) != 1:
         raise ValueError("LDAP did not return a readable account status.")
-    return "disabled" if int(attributes["useraccountcontrol"]) & ACCOUNT_DISABLED else "enabled"
+    control = controls[0].decode("ascii").strip()
+    if not control.isdecimal():
+        raise ValueError("LDAP returned an invalid account status.")
+    flags = int(control)
+    if flags > 0xFFFFFFFF:
+        raise ValueError("LDAP returned an invalid account status.")
+    return "disabled" if flags & ACCOUNT_DISABLED else "enabled"
 
 
 def dcsync_check(
@@ -236,17 +229,7 @@ def dcsync_check(
     excluded. Groups and trustees with unknown status remain visible.
     """
 
-    sid_output = run_check(
-        "dcsync-domain-sid",
-        [
-            "nxc", "ldap", dc_ip,
-            "-u", username,
-            "-p", password,
-            "--get-sid",
-        ],
-        sensitive_values=[password],
-    )
-    domain_sid = parse_domain_sid(sid_output)
+    sid = domain_sid("dcsync-domain-sid", dc_ip, domain, username, password)
     target_credential = f"{domain}/{username}:{password}"
     dacl_output = run_check(
         "dcsync-rights",
@@ -255,7 +238,7 @@ def dcsync_check(
             "-action", "read",
             "-rights", "DCSync",
             "-ace-type", "allowed",
-            "-target-sid", domain_sid,
+            "-target-sid", sid,
             "-dc-ip", dc_ip,
             target_credential,
         ],
@@ -264,7 +247,7 @@ def dcsync_check(
 
     default_sids = {
         sid.casefold()
-        for sid in _default_trustee_sids(domain_sid)
+        for sid in _default_trustee_sids(sid)
     }
     default_names = {
         "domain admins",
@@ -289,26 +272,33 @@ def dcsync_check(
     ]
 
     filtered: list[DCSyncTrustee] = []
-    for trustee in trustees:
-        sid = trustee["sid"]
+    for start in range(0, len(trustees), 50):
+        batch = trustees[start:start + 50]
         try:
-            status_output = run_check(
-                f"dcsync-account-status-{sid}",
-                [
-                    "nxc", "ldap", dc_ip, "-u", username, "-p", password,
-                    "--query", f"(objectSid={sid})", "sAMAccountType userAccountControl",
-                ],
-                sensitive_values=[password],
+            entries = sid_entries(
+                f"dcsync-account-status-{start // 50 + 1}", dc_ip, domain, username, password,
+                [trustee["sid"] for trustee in batch], ["sAMAccountType", "userAccountControl"],
             )
-            status = _account_status(status_output)
-        except (CheckExecutionError, ValueError) as exc:
-            record_incomplete("DCSync account status", sid, str(exc))
-            trustee["account_status"] = "unknown"
-        else:
-            if status == "disabled":
-                continue
-            trustee["account_status"] = status
-        filtered.append(trustee)
+            search_error = None
+        except CheckExecutionError as exc:
+            entries = {}
+            search_error = str(exc)
+        for trustee in batch:
+            trustee_sid = trustee["sid"]
+            try:
+                if search_error is not None:
+                    raise ValueError(search_error)
+                if trustee_sid.upper() not in entries:
+                    raise ValueError("LDAP did not return the trustee.")
+                status = _account_status(entries[trustee_sid.upper()])
+            except ValueError as exc:
+                record_incomplete("DCSync account status", trustee_sid, str(exc))
+                trustee["account_status"] = "unknown"
+            else:
+                if status == "disabled":
+                    continue
+                trustee["account_status"] = status
+            filtered.append(trustee)
 
     return filtered
 
@@ -330,30 +320,31 @@ def dcsync_findings(trustees: list[DCSyncTrustee]) -> list[Finding]:
                 finding.remediation.strip() + "\n\n" + definition["generic_all_remediation"].strip()
             )
             finding.evidence_introduction = (
-                f"The following {trustee_form} found to have GenericAll on the domain "
-                "naming context or the complete core DCSync right set "
-                "(DS-Replication-Get-Changes, DS-Replication-Get-Changes-All):"
+                f"The following {trustee_form} found to have `GenericAll` on the domain "
+                "naming context or the complete core DCSync right set:"
             )
         else:
             finding.evidence_introduction = (
-                f"The following {trustee_form} found to have the complete core DCSync right set "
-                "(DS-Replication-Get-Changes, DS-Replication-Get-Changes-All):"
+                f"The following {trustee_form} found to have the complete core DCSync right set:"
             )
 
+        rows = []
         for trustee in complete_trustees:
-            evidence = f"`{trustee['name']}` ({trustee['sid']})"
-            if has_generic_all:
-                labels = []
-                if "GenericAll" in trustee["rights"]:
-                    labels.append("GenericAll")
-                if {DCSYNC_RIGHTS[guid] for guid in REQUIRED_DCSYNC_RIGHTS}.issubset(
-                    trustee["rights"]
-                ):
-                    labels.append("explicit core DCSync rights")
-                evidence += " - " + "; ".join(labels)
-            if trustee.get("account_status") == "unknown":
-                evidence += " - account status unknown"
-            finding.evidence.append(evidence)
+            rights = ", ".join(trustee["rights"])
+            rows.append((
+                trustee["name"],
+                trustee["sid"],
+                rights,
+                trustee.get("account_status", "unknown").capitalize(),
+            ))
+        finding.evidence_table = EvidenceTable(
+            finding.evidence_introduction,
+            ("Trustee", "SID", "Rights", "Status"),
+            rows,
+        )
+        finding.evidence_introduction = ""
+        finding.evidence_in_commentary = True
+        finding.show_evidence_heading = False
 
         findings.append(finding)
 

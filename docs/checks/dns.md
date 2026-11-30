@@ -1,7 +1,7 @@
 # DNS Check
 
 Checks whether authenticated users can create records within Active
-Directory-integrated DNS (ADIDNS) zones.
+Directory (AD)-integrated Domain Name System (DNS) zones (ADIDNS).
 
 ```bash
 ad-kit check dns
@@ -13,11 +13,11 @@ ad-kit check dns
 
 ## Commands run
 
-ad-kit uses bloodyAD to add, confirm, then remove a temporary `dnsRecord`:
+ad-kit uses bloodyAD to add and remove a temporary
+[`dnsRecord`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-dnsrecord):
 
 ```bash
 bloodyAD -u <username> -p <password> -d <domain> --dc-ip <dc_ip> add dnsRecord <name> <ip>
-bloodyAD -u <username> -p <password> -d <domain> --dc-ip <dc_ip> get dnsDump
 bloodyAD -u <username> -p <password> -d <domain> --dc-ip <dc_ip> remove dnsRecord <name> <ip>
 ```
 
@@ -26,18 +26,26 @@ The [`add dnsRecord`](https://github.com/CravateRouge/bloodyAD/wiki/User-Guide#a
 ## What it checks
 
 ad-kit verifies whether a standard domain user can modify DNS data by adding a
-temporary `dnsRecord` entry, checking the DNS dump for its exact name and A
-value, and attempting to remove it. A DNS dump confirms the directory record,
-not DNS resolution. A failed or inconclusive confirmation is marked incomplete
-and does not prevent cleanup or invalidate a confirmed creation. If removal cannot be
+temporary
+[`dnsRecord`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-dnsrecord)
+entry, checking the exact node and A value using an
+authenticated Lightweight Directory Access Protocol (LDAP) base search with Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+in the default domain DNS partition, and
+attempting to remove it. This confirms the directory record, not DNS
+resolution.
+
+A failed or inconclusive confirmation is marked incomplete and does not
+prevent cleanup or invalidate a confirmed creation. If removal cannot be
 confirmed, it warns with the record name and creation evidence path. It may
 prompt for Domain Administrator credentials to retry cleanup; otherwise, check
 whether the record remains and remove it.
 
 When a finding is generated, the console shows the redacted commands and
-output, including attempted cleanup, without repeating state-changing commands.
-The DNS dump is filtered to the test record in the console; the full redacted
-output is retained in the evidence directory.
+output under numbered creation, confirmation, and cleanup headings, without
+repeating state-changing commands.
+The console shows the decoded A values; the LDAP response is retained in the
+evidence directory.
 
 ## How it works
 
@@ -51,7 +59,7 @@ impersonate a service, or support further attacks.
 
 DNS names are widely trusted by domain systems, so the ability to create or
 modify records can be leveraged for traffic redirection, spoofed services such
-as WPAD, or availability disruption.
+as Web Proxy Auto-Discovery (WPAD), or availability disruption.
 
 ## Findings
 

@@ -20,12 +20,20 @@ ad-kit runs Impacket
 GetUserSPNs.py <domain>/<username>:<password> -dc-ip <dc_ip> -request -outputfile <outfile>
 ```
 
+AD-KIT also uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+for authenticated group membership searches and records the search evidence.
+
 ## What it checks
 
 ad-kit enumerates SPN-associated accounts and requests their Kerberos service
 tickets, then cross-references the results against the monitored privileged
-groups.
-The results table lists the affected account names alongside the count.
+groups, querying the monitored groups together.
+
+The results table lists each affected account once and adds a Privileged
+Group column when direct, nested, or primary-group membership is identified.
+If membership cannot be assessed, it is shown as unknown and recorded as
+incomplete; the account finding is retained.
 
 ## How it works
 

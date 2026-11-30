@@ -1,11 +1,12 @@
 """Collect findings from checks and write the requested reports."""
 
+from dataclasses import replace
 from pathlib import Path
 
-from ad_kit.core.console import print_warning
-from ad_kit.core.finding import Finding
+from ad_kit.core.console import console, print_warning
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.util import count_form
-from ad_kit.reporting import html, json, sureformat
+from ad_kit.reporting import html, json, screenshots, sureformat
 
 _findings: list[Finding] = []
 _incomplete: list[str] = []
@@ -21,6 +22,22 @@ def reset() -> None:
     json.reset()
 
 
+def finding_count() -> int:
+    return len(_findings)
+
+
+def finding_ids_since(start: int) -> list[str]:
+    return [f.id for f in _findings[start:]]
+
+
+def incomplete_count() -> int:
+    return len(_incomplete)
+
+
+def last_incomplete() -> str:
+    return _incomplete[-1] if _incomplete else ""
+
+
 def record_check_failure() -> None:
     """Mark a check that could not be executed."""
     global _failed_checks
@@ -31,10 +48,55 @@ def has_failed_checks() -> bool:
     return _failed_checks
 
 
+_SUPERSEDED_BY = {"ASREP-002": "ASREP-001", "KERB-002": "KERB-001"}
+
+
 def record_findings(findings: list[Finding]) -> None:
     """Collect all findings for the HTML and JSON exports."""
     _findings.extend(findings)
     json.collect(findings)
+
+
+def _fold_base_findings(findings: list[Finding]) -> list[Finding]:
+    """Merge each base finding (-001) into its privileged variant (-002).
+
+    The privileged variant already implies the base finding, so the HTML
+    report shows one finding listing every account, with privileged group
+    membership where it applies.
+    """
+    by_id = {finding.id: finding for finding in findings}
+    folded: dict[str, Finding] = {}
+    for variant_id, base_id in _SUPERSEDED_BY.items():
+        variant, base = by_id.get(variant_id), by_id.get(base_id)
+        if variant is None or base is None:
+            continue
+        merged = replace(variant)
+        if base.evidence_table and variant.evidence_table:
+            groups = {
+                row[0].casefold(): row[1] for row in variant.evidence_table.rows
+            }
+            merged.evidence_table = EvidenceTable(
+                base.evidence_table.introduction,
+                ("Account", "Privileged Group"),
+                [
+                    (row[0], groups.get(row[0].casefold(), "-"))
+                    for row in base.evidence_table.rows
+                ],
+            )
+        merged.affected_assets = sorted(
+            set(variant.affected_assets) | set(base.affected_assets)
+        )
+        known = {(step.title, step.output) for step in merged.screenshot_steps}
+        merged.screenshot_steps = merged.screenshot_steps + [
+            step for step in base.screenshot_steps
+            if (step.title, step.output) not in known
+        ]
+        folded[variant_id] = merged
+    return [
+        folded.get(finding.id, finding)
+        for finding in findings
+        if finding.id not in {_SUPERSEDED_BY[v] for v in folded}
+    ]
 
 
 def record_incomplete(
@@ -49,12 +111,22 @@ def record_incomplete(
 
 def write_reports(
     directory: Path, *, run_name: str = "all", domain: str | None = None,
-    session: dict[str, object] | None = None,
+    session: dict[str, object] | None = None, export_images: bool = False,
 ) -> None:
     """Write the full HTML report and the selected integration export."""
     basename = f"ad-kit_findings_{run_name}"
-    html.write_report(_findings, directory / f"{basename}.html", _incomplete)
+    folded = _fold_base_findings(_findings)
+    html.write_report(folded, directory / f"{basename}.html", _incomplete)
+    if export_images:
+        written = screenshots.export_screenshot_images(folded, directory)
+        if written:
+            console.print()
+            console.print(
+                f"Wrote {written} screenshot-evidence {count_form(written, 'image', 'images')} "
+                f"to {directory / 'images'}"
+            )
     if _incomplete:
+        console.print()
         print_warning(
             f"Assessment incomplete: {len(_incomplete)} coverage "
             f"{count_form(len(_incomplete), 'gap', 'gaps')}. "

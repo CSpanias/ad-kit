@@ -6,11 +6,11 @@ the uv tool management system.
 """
 
 import subprocess
-from pathlib import Path
 from shutil import which
 
 from rich.console import Console
 
+from ad_kit.config import INSTALL_DIR
 from ad_kit.core.console import print_info, print_success
 from ad_kit.core.exceptions import InstallationError
 from ad_kit.installers.base import Installer
@@ -70,7 +70,7 @@ class UVInstaller(Installer):
             else None
         )
 
-        uv_bin = str(Path.home() / ".local" / "bin")
+        uv_bin = str(INSTALL_DIR)
 
         if existing and not existing.startswith(uv_bin):
             raise InstallationError(

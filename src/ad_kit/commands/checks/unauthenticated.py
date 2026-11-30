@@ -1,4 +1,4 @@
-import re
+from collections.abc import Mapping, Sequence
 
 from rich.table import Table
 from rich.text import Text
@@ -10,20 +10,30 @@ from ad_kit.checks.asreproast import (
 from ad_kit.checks.ldap import ldap_check
 from ad_kit.checks.smb import (
     ShareAccess,
+    filter_hosts_without_dns,
     smb_configuration_check,
     smb_share_access_check,
 )
 from ad_kit.checks.tombstone import tombstone_check
 from ad_kit.core.checks import (
     CheckEvidence,
+    append_captured_evidence,
     capture_check_evidence,
     format_check_evidence,
     load_dc_hostnames,
     load_domain_computers,
 )
-from ad_kit.core.console import console, object_text, print_info, print_section, print_warning
+from ad_kit.core.console import (
+    account_group_table,
+    console,
+    object_text,
+    print_info,
+    print_section,
+    print_warning,
+)
+from ad_kit.core.evidence_view import cap_listing, sample_ldap_objects
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import EvidenceTable, Finding
+from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.findings import format_counted_commentary, load_finding
 from ad_kit.core.util import (
     count_form,
@@ -41,105 +51,87 @@ from ad_kit.reporting.results import record_findings, record_incomplete
 from .credentials import authenticate_standard_user
 
 
-def _enumeration_excerpt(output: str, kind: str) -> tuple[str, bool]:
-    """Return a NetExec table with at most ten result rows."""
-    header = None
-    rows = []
-    messages = []
-    for line in output.splitlines():
-        plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", line)
-        match = re.match(r"^\s*(?:SMB|LDAP|LDAPS)\s+\S+\s+\d+\s+\S+\s+(.*)$", plain, re.I)
-        if not match:
-            continue
-        payload = match.group(1).strip()
-        lower = payload.lower()
-        if payload.startswith("[-]") or lower.startswith("enumerated "):
-            messages.append(plain)
-            if header:
-                break
-            continue
-        is_header = (
-            "username" in lower and "last pw set" in lower
-            if kind == "users"
-            else all(word in lower for word in ("share", "permissions", "remark"))
-        )
-        if is_header:
-            header = plain
-            continue
-        if header:
-            if kind == "shares" and "username" in lower and "last pw set" in lower:
-                break
-            if not payload or re.fullmatch(r"[-\s]+", payload):
-                continue
-            if payload.startswith(("[+]", "[*]", "[!]")):
-                break
-            rows.append(plain)
-    if not rows:
-        return "", False
-    lines = messages + [header] + rows[:10]
-    if len(rows) > 10:
-        lines.append(f"... {len(rows) - 10} additional row(s) omitted.")
-    return "\n".join(lines), True
-
-
 def _show_anonymous_evidence(
-    records: list[CheckEvidence], results: list[dict], protocol: str
+    records: list[CheckEvidence], results: Sequence[Mapping[str, object]], protocol: str
 ) -> bool:
-    sample: tuple[str, tuple[str, str], list[CheckEvidence]] | None = None
-    best_rank = 3
-    for result in results:
-        host = result["dc_hostname"] if protocol == "ldap" else result["host"]
-        permitted = (
-            result["anonymous_bind"] == "[red]✗ Permitted[/red]"
-            if protocol == "ldap"
-            else result["null_auth"] is True or result.get("guest_auth", False)
-        )
-        if not permitted:
-            continue
-        names = (
-            (f"ldap-{host}", f"ldap-anonymous-users-{host}")
-            if protocol == "ldap"
-            else (f"smb-{host}", f"smb-anonymous-enumeration-{host}")
-        )
-        selected = [record for record in records if record.name in names]
-        if not selected:
-            continue
-        enumeration = next((record for record in selected if record.name == names[1]), None)
-        rank = 2
-        if enumeration:
-            if _enumeration_excerpt(enumeration.stdout, "users")[1]:
-                rank = 0
-            elif protocol == "smb" and _enumeration_excerpt(enumeration.stdout, "shares")[1]:
-                rank = 1
-        if rank < best_rank:
-            sample = (host, names, selected)
-            best_rank = rank
-            if rank == 0:
-                break
+    if protocol == "smb":
+        smb_sample: str | None = None
+        best_rank = 3
+        for result in results:
+            if not (
+                result["null_auth"] is True or result.get("guest_auth", False)
+                or result.get("empty_auth", False)
+            ):
+                continue
+            host = result["host"]
+            if not isinstance(host, str):
+                raise TypeError("SMB evidence host must be a string")
+            record = next(
+                (item for item in records if item.name == f"smb-anonymous-enumeration-{host}"),
+                None,
+            )
+            if record is None:
+                continue
+            lines = record.stdout.splitlines()
+            excerpt = []
+            kinds = set()
+            index = 0
+            while index < len(lines):
+                line = lines[index]
+                excerpt.append(line)
+                index += 1
+                if line not in ("Shares:", "Users:"):
+                    continue
+                rows = []
+                while index < len(lines) and lines[index].startswith("  "):
+                    rows.append(lines[index])
+                    index += 1
+                if rows:
+                    kinds.add(line[:-1].lower())
+                excerpt.extend(rows[:10])
+                if len(rows) > 10:
+                    excerpt.append(f"... {len(rows) - 10} additional row(s) omitted.")
+            rank = 0 if len(kinds) == 2 else 1 if "users" in kinds else 2
+            if kinds and rank < best_rank:
+                smb_sample = "\n".join(excerpt)
+                best_rank = rank
+                if rank == 0:
+                    break
+        if smb_sample is None:
+            return False
+        console.print()
+        console.print(smb_sample, markup=False, highlight=False)
+        return True
 
-    if sample is None:
-        return False
-    host, names, selected = sample
-    console.print(f"\nAnonymous evidence - {host}\n", markup=False)
-    for index, record in enumerate(selected):
-        if index:
-            console.print()
-        if record.name == names[0]:
-            excerpt = record.stdout
-        else:
-            excerpt, found = _enumeration_excerpt(record.stdout, "users")
-            if not found and protocol == "smb":
-                excerpt, found = _enumeration_excerpt(record.stdout, "shares")
-            if not found:
-                lines = record.stdout.splitlines()
-                excerpt = "\n".join(lines[:10])
-                if len(lines) > 10:
-                    excerpt += "\n... Additional output omitted."
-                excerpt += "\nNo user or share rows confirmed in this output."
-        console.print(
-            format_check_evidence(record, excerpt), markup=False, highlight=False
+    for result in results:
+        host = result["dc_hostname"]
+        if result["anonymous_bind"] != "[red]✗ Permitted[/red]":
+            continue
+        ldap_record = next(
+            (item for item in records if item.name == f"ldap-anonymous-users-{host}"),
+            None,
         )
-    return True
+        if ldap_record is None:
+            continue
+        lines = ldap_record.stdout.splitlines()
+        try:
+            users_index = lines.index("Users:")
+        except ValueError:
+            continue
+        rows = lines[users_index + 1:]
+        if not rows:
+            continue
+        excerpt_lines = lines[:users_index + 1] + rows[:10]
+        if len(rows) > 10:
+            excerpt_lines.append(f"... {len(rows) - 10} additional row(s) omitted.")
+        console.print(
+            "\n[LDAP User Enumeration - Empty Credentials]\n",
+            style="bold cyan",
+            markup=False,
+        )
+        console.print("\n".join(excerpt_lines), markup=False, highlight=False)
+        return True
+    return False
 
 
 def run_ldap_checks() -> None:
@@ -169,7 +161,7 @@ def run_ldap_checks() -> None:
     table.add_column("DC", style="cyan")
     table.add_column("LDAP Signing", style="green")
     table.add_column("Channel Binding", style="green")
-    table.add_column("Anonymous Bind", style="green")
+    table.add_column("Anonymous User Enumeration", style="green")
 
     for result in ldap_results:
 
@@ -183,6 +175,20 @@ def run_ldap_checks() -> None:
     console.print(table)
     _show_anonymous_evidence(evidence, ldap_results, "ldap")
 
+    for finding in ldap_findings:
+        prefix = "ldap-anonymous-users-" if finding.id == "LDAP-003" else "ldap-"
+        names = {f"{prefix}{host}" for host in finding.affected_assets}
+        proof = {
+            "LDAP-001": (
+                r"(?<=empty username and password\n)Response: bind succeeded",
+            ),
+            "LDAP-002": (r"^Channel binding result: Never",),
+            "LDAP-003": (r"^Bind response: success", r"^Search response: success"),
+        }.get(finding.id, ())
+        finding.screenshot_steps.extend(
+            ScreenshotStep(finding.title, format_check_evidence(record), proof)
+            for record in evidence if record.name in names
+        )
     record_findings(ldap_findings)
 
 def run_tombstone_checks(
@@ -191,8 +197,7 @@ def run_tombstone_checks(
     """
     Check whether the Standard User can query deleted AD objects.
 
-    The check uses the tombstone module's query action only; it never restores
-    or deletes objects.
+    The check is read-only; it never restores or deletes objects.
     """
 
     session_data = require_session()
@@ -205,6 +210,7 @@ def run_tombstone_checks(
         return
 
     if std_pass is None:
+        console.print()
         std_pass = authenticate_standard_user(trailing_blank=False)
 
     dc_ips = sorted(set(session_data.get("dc_ips") or [session_data["dc_ip"]]))
@@ -212,7 +218,9 @@ def run_tombstone_checks(
     findings = []
 
     console.print()
-    with progress("Checking Standard User access to deleted objects..."):
+    with capture_check_evidence() as tombstone_evidence, progress(
+        "Checking Standard User access to deleted objects..."
+    ):
 
         for dc_ip in track_items(dc_ips, "Deleted-object domain controllers"):
             results.append(
@@ -220,26 +228,18 @@ def run_tombstone_checks(
                     dc_ip,
                     standard_user,
                     std_pass,
+                    session_data["domain"],
                 )
             )
 
     print_section("Deleted AD Object Access")
 
-    table = Table()
-    table.add_column("Domain Controller", style="cyan")
-    table.add_column("Deleted Objects", style="yellow")
-    table.add_column("Standard User Access", style="green")
-    table.add_column("Named Objects", style="yellow")
-
     for result in results:
         deleted_objects = result["deleted_objects"]
+        table = Table()
+        table.add_column("Standard User Access", style="green")
+        table.add_column("Named Objects", style="yellow")
         table.add_row(
-            result["dc_hostname"],
-            (
-                str(deleted_objects)
-                if deleted_objects is not None
-                else "N/A"
-            ),
             result["status"],
             object_text(
                 result["sam_account_names"]
@@ -247,8 +247,26 @@ def run_tombstone_checks(
                 else []
             ),
         )
-
-    console.print(table)
+        console.print(table)
+        if deleted_objects is not None:
+            print_info(
+                f"A total of {deleted_objects} deleted "
+                f"{count_form(deleted_objects, 'object was', 'objects were')} identified "
+                f"on the {result['dc_hostname']} DC."
+            )
+        else:
+            print_info(
+                f"The number of deleted objects could not be determined on the "
+                f"{result['dc_hostname']} DC."
+            )
+    if any(
+        result["deleted_objects"] is not None
+        and result["deleted_objects"] > len(result["sam_account_names"])
+        for result in results
+    ):
+        print_info(
+            "Only returned sAMAccountName values are listed; other objects may not have one."
+        )
 
     accessible_objects = [
         result
@@ -264,51 +282,70 @@ def run_tombstone_checks(
             finding, len(affected), "Domain Controller (DC)", "Domain Controllers (DCs)"
         )
 
+        rows = []
         for result in accessible_objects:
             dc_hostname = result["dc_hostname"]
             deleted_objects = result["deleted_objects"]
-            evidence = (
-                f"Standard User '{standard_user}' enumerated "
-                f"{count_text(deleted_objects)} deleted "
-                f"{count_form(deleted_objects, 'object', 'objects')} "
-                f"on '{dc_hostname}'."
-            )
-            sam_account_names = result["sam_account_names"]
-            if sam_account_names:
-                evidence += (
-                    " Returned `sAMAccountName` values:\n"
-                    + "\n".join(
-                        f"  - {name}"
-                        for name in sam_account_names
-                    )
-                )
-            finding.evidence.append(evidence)
+            names = result["sam_account_names"]
+            shown = ", ".join(names[:4])
+            if len(names) > 4:
+                shown += f" (+{len(names) - 4} more)"
+            rows.append((
+                dc_hostname,
+                str(deleted_objects),
+                shown or "-",
+            ))
             finding.affected_assets.append(dc_hostname)
+        finding.evidence_table = EvidenceTable(
+            f"The Standard User `{standard_user}` enumerated deleted objects on the "
+            f"following {count_form(len(rows), 'Domain Controller (DC)', 'Domain Controllers (DCs)')}:",
+            ("Host", "Deleted Objects", "sAMAccountNames"),
+            rows,
+        )
+        finding.evidence_in_commentary = True
+        finding.show_affected_assets = False
 
         finding.affected_assets = sorted(set(finding.affected_assets))
+        for dc_ip, result in zip(dc_ips, results, strict=True):
+            name = f"tombstone-{dc_ip.replace(':', '-')}"
+            for record in tombstone_evidence:
+                if result not in accessible_objects or record.name != name:
+                    continue
+                output = "\n".join(
+                    "  description: [REDACTED]"
+                    if line.lstrip().lower().startswith("description:") else line
+                    for line in record.stdout.splitlines()
+                )
+                finding.screenshot_steps.append(ScreenshotStep(
+                    "Deleted object access",
+                    format_check_evidence(record, sample_ldap_objects(output)),
+                    (
+                        r"^Control: show deleted objects", r"^Search response: success",
+                        r"^  sAMAccountName:",
+                    ),
+                ))
         findings.append(finding)
 
     record_findings(findings)
 
 def _anonymous_enumeration_status(result: dict, *, enumerate_users: bool) -> str:
     if result["anonymous_shares"] or result["anonymous_users"]:
-        return "Guest" if result.get("guest_auth", False) else "Enabled"
+        return "Permitted"
     if result["null_auth"] is False:
         return "Disabled"
     if (
-        (result["null_auth"] is True or result.get("guest_auth", False))
-        and result["anonymous_shares"] == 0
-        and (
-            not enumerate_users
-            or (
-                result["anonymous_users"] == 0
-                and result.get("anonymous_users_complete", False)
+        result["anonymous_shares"] is None
+        or not result.get("anonymous_shares_complete", True)
+        or (
+            enumerate_users
+            and (
+                result["anonymous_users"] is None
+                or not result.get("anonymous_users_complete", True)
             )
         )
-        and not result["anonymous_incomplete"]
     ):
-        return "Disabled"
-    return "Unknown"
+        return "Unknown"
+    return "Disabled"
 
 
 def _summarise_smb_systems(finding: Finding, hosts: list[str], dcs: set[str]) -> None:
@@ -327,6 +364,15 @@ def _summarise_smb_systems(finding: Finding, hosts: list[str], dcs: set[str]) ->
     finding.show_affected_assets = False
 
 
+def _place_note_before_summary(finding: Finding, note: str) -> None:
+    # The summary sentence ends with a colon introducing the evidence table,
+    # so the note must precede it rather than separate the two.
+    if not note:
+        return
+    head, marker, tail = finding.commentary.rpartition("During the assessment")
+    finding.commentary = f"{head}{note}\n\n{marker}{tail}"
+
+
 def _anonymous_count(
     count: int | None, null_auth: bool | None, *, complete: bool = True
 ) -> str:
@@ -337,15 +383,95 @@ def _anonymous_count(
     return "[green]✓ Denied[/green]" if null_auth is False else "Incomplete"
 
 
+def _smb_result_value(value: str) -> str:
+    return {
+        "[green]✓ Enabled[/green]": "Enabled",
+        "[red]✗ Enabled[/red]": "Enabled",
+        "[red]✗ Disabled[/red]": "Disabled",
+        "[green]✓ Disabled[/green]": "Disabled",
+        "[yellow]⚠ Unknown[/yellow]": "Unknown",
+    }.get(value, "Unknown")
+
+
+def _anonymous_count_value(
+    count: int | None, null_auth: bool | None, *, complete: bool = True,
+    applicable: bool = True,
+) -> str:
+    if not applicable:
+        return "N/A"
+    if not complete and count is not None:
+        return f"Incomplete ({count} observed)"
+    if count is not None:
+        return str(count)
+    return "Denied" if null_auth is False else "Incomplete"
+
+
+def _smb_evidence_table(
+    results: list[dict], affected_hosts: list[str], dcs: set[str], introduction: str,
+    kind: str,
+) -> EvidenceTable:
+    affected = {host.rstrip(".").casefold() for host in affected_hosts}
+    rows = []
+    show_shares = any(result["anonymous_shares"] for result in results)
+    show_users = any(result["anonymous_users"] for result in results)
+    columns = ["Host"]
+    if kind == "signing":
+        columns.append("SMB Signing")
+    elif kind == "smbv1":
+        columns.append("SMBv1")
+    else:
+        columns.append("Anonymous Enumeration")
+        if show_shares:
+            columns.append("Anon Shares (count)")
+        if show_users:
+            columns.append("Anon Users (count)")
+
+    for result in sorted(results, key=lambda item: item["host"].casefold()):
+        host = result["host"]
+        if host.rstrip(".").casefold() not in affected:
+            continue
+        is_dc = host.rstrip(".").casefold() in dcs
+        row = [host]
+        if kind == "signing":
+            row.append(_smb_result_value(result["signing"]))
+        elif kind == "smbv1":
+            row.append(_smb_result_value(result["smbv1"]))
+        else:
+            status = _anonymous_enumeration_status(result, enumerate_users=is_dc)
+            row.append(status)
+            if show_shares:
+                row.append("N/A" if status == "Disabled" else _anonymous_count_value(
+                    result["anonymous_shares"],
+                    result["null_auth"],
+                    complete=result.get("anonymous_shares_complete", True),
+                ))
+            if show_users:
+                row.append("N/A" if status == "Disabled" else _anonymous_count_value(
+                    result["anonymous_users"],
+                    result["null_auth"],
+                    complete=result.get("anonymous_users_complete", True),
+                    applicable=is_dc,
+                ))
+        rows.append(tuple(row))
+    return EvidenceTable(introduction, tuple(columns), rows)
+
+
 def _check_share_access(
-    hosts: list[str], dc_ip: str, username: str, password: str
+    hosts: list[str], dc_ip: str, username: str, password: str, domain: str = "",
 ) -> list[tuple[str, list[ShareAccess], list[str]]]:
     targets = unique_hosts(hosts)
+
+    def check(host: str) -> tuple[tuple[list[ShareAccess], list[str]], list[CheckEvidence]]:
+        with capture_check_evidence() as records:
+            result = smb_share_access_check(host, dc_ip, username, password, domain)
+        return result, records
+
     checked = parallel_items(
-        targets, "SMB share-access hosts",
-        lambda host: smb_share_access_check(host, dc_ip, username, password),
+        targets, "SMB share-access hosts", check,
     )
-    return [(host, *result) for host, result in zip(targets, checked)]
+    for _, records in checked:
+        append_captured_evidence(records)
+    return [(host, *result) for host, (result, _) in zip(targets, checked, strict=True)]
 
 
 def run_smb_checks(
@@ -383,7 +509,18 @@ def run_smb_checks(
     unknown_hosts = []
     anonymous_failed_hosts = []
 
-    hosts = load_domain_computers()
+    hosts, no_dns_hosts, dns_errors = filter_hosts_without_dns(
+        load_domain_computers(), session_data["dc_ip"], session_data.get("domain", "")
+    )
+    for host, error in dns_errors:
+        record_incomplete("SMB DNS lookup", host, error, notify=False)
+    if no_dns_hosts:
+        count = len(no_dns_hosts)
+        console.print()
+        print_info(
+            f"Skipped {count} {count_form(count, 'host', 'hosts')} "
+            "without A or AAAA DNS records."
+        )
     dcs = {dc.rstrip(".").casefold() for dc in load_dc_hostnames()}
     targets = unique_hosts(hosts)
     dc_targets = [host for host in targets if host.rstrip(".").casefold() in dcs]
@@ -396,6 +533,7 @@ def run_smb_checks(
                     host,
                     session_data["dc_ip"],
                     enumerate_users=host.rstrip(".").casefold() in dcs,
+                    domain=session_data.get("domain", ""),
                 )
             except CheckExecutionError as exc:
                 return host, None, str(exc), captured
@@ -420,6 +558,9 @@ def run_smb_checks(
                 continue
             if result is None:
                 raise RuntimeError(f"No SMB configuration result for {host}")
+            for reason in result.get("configuration_incomplete", []):
+                record_incomplete("SMB configuration", host, reason, notify=False)
+                unknown_hosts.append(host)
             for reason in result["anonymous_incomplete"]:
                 record_incomplete("SMB anonymous enumeration", host, reason, notify=False)
 
@@ -429,7 +570,9 @@ def run_smb_checks(
                     (result["signing"] == "[yellow]⚠ Unknown[/yellow]", "signing"),
                     (result["smbv1"] == "[yellow]⚠ Unknown[/yellow]", "SMBv1"),
                     (
-                        result["null_auth"] is None and not result.get("guest_auth", False),
+                        result["null_auth"] is None
+                        and not result.get("guest_auth", False)
+                        and not result.get("empty_auth", False),
                         "anonymous access",
                     ),
                 )
@@ -441,10 +584,11 @@ def run_smb_checks(
                     "SMB configuration", host, f"Unknown: {', '.join(unknown)}",
                     notify=False,
                 )
-            if len(unknown) == 3:
-                continue
             is_dc = host.rstrip(".").casefold() in dcs
-            if (result["null_auth"] or result.get("guest_auth", False)) and (
+            if (
+                result["null_auth"] or result.get("guest_auth", False)
+                or result.get("empty_auth", False)
+            ) and (
                 result["anonymous_incomplete"]
                 or result["anonymous_shares"] is None
                 or (
@@ -485,14 +629,16 @@ def run_smb_checks(
             result["signing"],
             result["smbv1"],
             {
-                "Enabled": "[red]✗ Enabled[/red]",
+                "Permitted": "[red]✗ Permitted[/red]",
                 "Disabled": "[green]✓ Disabled[/green]",
                 "Unknown": "[yellow]⚠ Unknown[/yellow]",
-                "Guest": "[yellow]⚠ Guest[/yellow]",
             }[status],
         ]
         if show_shares:
-            row.append(_anonymous_count(result["anonymous_shares"], result["null_auth"]))
+            row.append(_anonymous_count(
+                result["anonymous_shares"], result["null_auth"],
+                complete=result.get("anonymous_shares_complete", True),
+            ))
         if show_users:
             row.append(_anonymous_count(
                 result["anonymous_users"],
@@ -527,9 +673,6 @@ def run_smb_checks(
         _anonymous_enumeration_status(result, enumerate_users=False)
         for result in host_results
     ]
-    guest = statuses.count("Guest")
-    if guest:
-        host_table.add_column("Guest", justify="right")
 
     for label, key in (("SMB Signing", "signing"), ("SMBv1", "smbv1")):
         enabled_status = "[green]✓ Enabled[/green]" if key == "signing" else "[red]✗ Enabled[/red]"
@@ -539,18 +682,14 @@ def run_smb_checks(
         enabled = sum(result[key] == enabled_status for result in host_results)
         disabled = sum(result[key] == disabled_status for result in host_results)
         row = [label, str(enabled), str(disabled), str(len(host_targets) - enabled - disabled)]
-        if guest:
-            row.append("-")
         host_table.add_row(*row)
 
-    enabled = statuses.count("Enabled")
+    permitted = statuses.count("Permitted")
     disabled = statuses.count("Disabled")
     row = [
-        "Anonymous Enumeration", str(enabled), str(disabled),
-        str(len(host_targets) - enabled - disabled - guest),
+        "Anonymous Enumeration", str(permitted), str(disabled),
+        str(len(host_targets) - permitted - disabled),
     ]
-    if guest:
-        row.append(str(guest))
     host_table.add_row(*row)
 
     console.print(host_table)
@@ -558,7 +697,8 @@ def run_smb_checks(
         count = len({host.casefold() for host in unknown_hosts})
         print_warning(
             "SMB configuration could not be fully assessed on "
-            f"{count} {count_form(count, 'host', 'hosts')}. "
+            f"{count} {count_form(count, 'host', 'hosts')} because one or more SMB checks "
+            "returned unknown or incomplete results. "
             "See the HTML report for details."
         )
 
@@ -590,14 +730,47 @@ def run_smb_checks(
         if result["anonymous_shares"] or result["anonymous_users"]:
             anonymous_enumeration.append(result)
 
+    smb_results = dc_results + host_results
+    host_result_by_name = {
+        result["host"].rstrip(".").casefold(): result for result in host_results
+    }
+    host_detail_table = Table()
+    host_detail_table.add_column("Host", style="cyan")
+    host_detail_table.add_column("SMB Signing")
+    host_detail_table.add_column("SMBv1")
+    for host in host_targets:
+        result = host_result_by_name.get(host.rstrip(".").casefold())
+        host_detail_table.add_row(
+            host,
+            _smb_result_value(result["signing"]) if result else "Unknown",
+            _smb_result_value(result["smbv1"]) if result else "Unknown",
+        )
+    print_section("SMB Host Details")
+    console.print(host_detail_table)
+
+    host_target_names = {host.rstrip(".").casefold() for host in host_targets}
+    unknown_host_count = len({
+        host.rstrip(".").casefold() for host in unknown_hosts
+        if host.rstrip(".").casefold() in host_target_names
+    })
+    assessment_note = ""
+    if unknown_host_count:
+        assessment_note = (
+            f"A total of {count_text(unknown_host_count)} "
+            f"{count_form(unknown_host_count, 'host', 'hosts')} could not be fully assessed "
+            "because one or more SMB checks returned unknown or incomplete results."
+        )
+
     share_access_results = []
     share_failed_hosts = []
+    share_evidence: list[CheckEvidence] = []
     standard_user = session_data.get("standard_user", "")
     share_checks_run = False
     if hosts:
         if standard_user:
             if std_pass is None:
                 try:
+                    console.print()
                     std_pass = authenticate_standard_user(trailing_blank=False)
                     console.print()
                 except CheckExecutionError as exc:
@@ -606,13 +779,16 @@ def run_smb_checks(
                 share_checks_run = True
 
             if share_checks_run:
-                with progress("Checking SMB share access..."):
+                with capture_check_evidence() as share_evidence, progress(
+                    "Checking SMB share access..."
+                ):
 
                     for host, shares, errors in _check_share_access(
                         hosts,
                         session_data["dc_ip"],
                         standard_user,
                         std_pass,
+                        session_data.get("domain", ""),
                     ):
                         if errors:
                             share_failed_hosts.append(host)
@@ -637,6 +813,12 @@ def run_smb_checks(
     share_table.add_column("Shares", style="yellow")
     share_table.add_column("Permissions", style="yellow")
 
+    writable_shares = [
+        (result["host"], share)
+        for result in share_access_results
+        for share in result["shares"]
+        if any(permission.startswith("WRITE") for permission in share["permissions"])
+    ]
     displayed_shares = False
     for result in share_access_results:
         grouped: dict[tuple[str, ...], list[str]] = {}
@@ -657,15 +839,11 @@ def run_smb_checks(
             )
 
     console.print(share_table)
-    if share_checks_run or share_failed_hosts:
-        console.print()
-
     if share_checks_run:
         if not displayed_shares and not share_failed_hosts:
             print_info("No reportable SMB shares found for the Standard User.")
         print_info(
-            "Read-only IPC$ and print$ shares are omitted; writable entries remain visible. "
-            "Full command output is available in the evidence directory."
+            "Read-only IPC$ and print$ shares are omitted; writable entries remain visible."
         )
 
     if share_failed_hosts:
@@ -685,12 +863,30 @@ def run_smb_checks(
 
         finding = load_finding("smb", "SMB-001")
         _summarise_smb_systems(finding, smb_signing_disabled, dcs)
+        finding.evidence_table = _smb_evidence_table(
+            smb_results,
+            smb_signing_disabled,
+            dcs,
+            "",
+            "signing",
+        )
+        finding.evidence_in_commentary = True
+        _place_note_before_summary(finding, assessment_note)
         findings.append(finding)
 
     if smbv1_enabled:
 
         finding = load_finding("smb", "SMB-002")
         _summarise_smb_systems(finding, smbv1_enabled, dcs)
+        finding.evidence_table = _smb_evidence_table(
+            smb_results,
+            smbv1_enabled,
+            dcs,
+            "",
+            "smbv1",
+        )
+        finding.evidence_in_commentary = True
+        _place_note_before_summary(finding, assessment_note)
         findings.append(finding)
 
     if anonymous_enumeration:
@@ -706,8 +902,18 @@ def run_smb_checks(
             enumerated_information = "user account information"
         count = len(anonymous_enumeration)
         guest_sessions = any(result.get("guest_auth", False) for result in anonymous_enumeration)
-        null_sessions = any(not result.get("guest_auth", False) for result in anonymous_enumeration)
-        if guest_sessions and null_sessions:
+        null_sessions = any(result.get("null_auth") is True for result in anonymous_enumeration)
+        unverified_sessions = any(
+            result.get("empty_auth", False)
+            and result.get("null_auth") is None
+            and not result.get("guest_auth", False)
+            for result in anonymous_enumeration
+        )
+        if unverified_sessions:
+            session_description = count_form(
+                count, "an SMB session", "SMB sessions"
+            ) + " established with empty credentials"
+        elif guest_sessions and null_sessions:
             session_description = "anonymous and Guest-mapped SMB sessions"
         elif guest_sessions:
             session_description = count_form(
@@ -734,47 +940,22 @@ def run_smb_checks(
             ),
         )
         finding.show_affected_assets = False
-        finding.show_evidence = False
+        finding.evidence_table = _smb_evidence_table(
+            smb_results,
+            [result["host"] for result in anonymous_enumeration],
+            dcs,
+            "The following assets permitted anonymous SMB enumeration:",
+            "anonymous",
+        )
+        finding.evidence_in_commentary = True
+        finding.commentary_note = assessment_note
 
         for result in anonymous_enumeration:
-
-            host = result["host"]
-            share_count = result["anonymous_shares"]
-            user_count = result["anonymous_users"]
-            access = (
-                "SMB access mapped to Guest with empty credentials"
-                if result.get("guest_auth", False)
-                else "Unauthenticated SMB access"
-            )
-
-            if share_count:
-                finding.evidence.append(
-                    f"{access} on '{host}' enumerated "
-                    f"{count_text(share_count)} {count_form(share_count, 'share', 'shares')}."
-                )
-
-            if user_count:
-                account_access = (
-                    access if result.get("guest_auth", False)
-                    else "Unauthenticated account enumeration"
-                )
-                finding.evidence.append(
-                    f"{account_access} on '{host}' returned "
-                    f"{count_text(user_count)} {count_form(user_count, 'account', 'accounts')}, "
-                    "as reported by NetExec."
-                )
-
-            finding.affected_assets.append(host)
+            finding.affected_assets.append(result["host"])
 
         finding.affected_assets = sorted(set(finding.affected_assets))
         findings.append(finding)
 
-    writable_shares = [
-        (result["host"], share)
-        for result in share_access_results
-        for share in result["shares"]
-        if any(permission.startswith("WRITE") for permission in share["permissions"])
-    ]
     if writable_shares:
 
         finding = load_finding("smb", "SMB-004")
@@ -792,7 +973,7 @@ def run_smb_checks(
         finding.evidence_table = EvidenceTable(
             introduction=(
                 "The following shares had write-related permissions reported "
-                f"for Standard User '{standard_user}':"
+                f"for Standard User `{standard_user}`:"
             ),
             columns=("Hostname or IP address", "Share(s)", "Permissions"),
             rows=[
@@ -804,6 +985,11 @@ def run_smb_checks(
                 for (host, _permissions), shares in grouped_shares.items()
             ],
         )
+        finding.evidence_in_commentary = True
+        if assessment_note:
+            finding.commentary_note = "\n\n".join(filter(
+                None, (finding.commentary_note, assessment_note)
+            ))
 
         for host, share in writable_shares:
             finding.affected_assets.append(host)
@@ -811,6 +997,69 @@ def run_smb_checks(
         finding.affected_assets = sorted(set(finding.affected_assets))
         findings.append(finding)
 
+    config_evidence = dc_evidence + host_evidence
+    screenshot_labels = {
+        "SMB-001": "SMB signing was not enforced",
+        "SMB-002": "SMBv1 was enabled",
+        "SMB-003": "Anonymous SMB enumeration was permitted",
+        "SMB-004": "SMB shares were writable by the Standard User",
+    }
+    for finding in findings:
+        if finding.id in {"SMB-001", "SMB-002"}:
+            records = config_evidence
+            record_names = {f"smb-{host}" for host in finding.affected_assets}
+        elif finding.id == "SMB-003":
+            records = config_evidence
+            record_names = {
+                f"smb-anonymous-enumeration-{host}" for host in finding.affected_assets
+            }
+        elif finding.id == "SMB-004":
+            records = share_evidence
+            record_names = {f"smb-share-access-{host}" for host in finding.affected_assets}
+        else:
+            continue
+        matching = [record for record in records if record.name in record_names]
+        proof = {
+            "SMB-001": (r"^SMB signing required: no",),
+            "SMB-002": (r"^SMBv1 negotiation: accepted",),
+            "SMB-003": (r"^Method:",),
+            "SMB-004": (r"^Share: .*permissions:.*\bWRITE\b",),
+        }.get(finding.id, ())
+        if finding.id == "SMB-004":
+            dc_matches = [
+                record for record in matching
+                if record.name.removeprefix("smb-share-access-").rstrip(".").casefold() in dcs
+            ]
+            host_matches = [
+                record for record in matching
+                if record.name.removeprefix("smb-share-access-").rstrip(".").casefold() not in dcs
+            ]
+            for group, noun in ((dc_matches, "DCs"), (host_matches, "hosts")):
+                if not group:
+                    continue
+                output = format_check_evidence(group[0])
+                if len(group) > 1:
+                    output += f"\n\n(+{len(group) - 1} more {noun})"
+                finding.screenshot_steps.append(ScreenshotStep("", output, proof))
+        else:
+            for record in matching[:1]:
+                output = format_check_evidence(record)
+                if finding.id == "SMB-003":
+                    output = cap_listing(output)
+                if len(matching) > 1:
+                    output += f"\n\n(+{len(matching) - 1} more hosts)"
+                finding.screenshot_steps.append(ScreenshotStep("", output, proof))
+        if finding.screenshot_steps:
+            affected_dcs = any(
+                host.rstrip(".").casefold() in dcs for host in finding.affected_assets
+            )
+            affected_hosts = any(
+                host.rstrip(".").casefold() not in dcs for host in finding.affected_assets
+            )
+            label = screenshot_labels[finding.id]
+            if affected_dcs and affected_hosts:
+                label += " on both domain controllers and hosts"
+            finding.screenshot_steps[0].title = label
     record_findings(findings)
 
     return std_pass
@@ -831,7 +1080,9 @@ def run_asreproast_checks(
 
     print_section("AS-REP Roasting")
 
-    with progress("Checking for AS-REP roastable accounts..."):
+    with capture_check_evidence() as asrep_evidence, progress(
+        "Checking for AS-REP roastable accounts..."
+    ):
 
         asrep_results, findings = (
             asreproast_check(
@@ -840,19 +1091,24 @@ def run_asreproast_checks(
             )
         )
 
+    for finding in findings:
+        finding.screenshot_steps.extend(
+            ScreenshotStep("AS-REP responses", format_check_evidence(record))
+            for record in asrep_evidence if record.name == "asreproast-hashes"
+        )
     record_findings(findings)
-    privileged_accounts: list[str] = []
-    privileged_assessed = True
+    groups: dict[str, list[str]] | None = {}
     if asrep_results["accounts"]:
         try:
             if std_pass is None:
+                console.print()
                 std_pass = authenticate_standard_user()
 
             with progress(
                 "Checking AS-REP roastable accounts for privileged group "
                 "membership..."
             ):
-                privileged_accounts, privileged_findings = (
+                groups, privileged_findings = (
                     asreproast_privileged_check(
                         session_data["dc_ip"],
                         asrep_results["accounts"],
@@ -860,28 +1116,16 @@ def run_asreproast_checks(
                         std_pass,
                     )
                 )
+            for finding in privileged_findings:
+                finding.screenshot_steps.extend(
+                    ScreenshotStep("AS-REP responses", format_check_evidence(record))
+                    for record in asrep_evidence if record.name == "asreproast-hashes"
+                )
             record_findings(privileged_findings)
         except CheckExecutionError as exc:
             record_incomplete("AS-REP privileged membership", "", str(exc))
-            privileged_assessed = False
+            groups = None
 
-    table = Table()
-
-    table.add_column("Setting", style="cyan")
-    table.add_column("Value", style="green")
-    table.add_column("Object", style="yellow")
-
-    table.add_row(
-        "AS-REP Roastable Accounts",
-        str(asrep_results["account_count"]),
-        object_text(asrep_results["accounts"]),
-    )
-    table.add_row(
-        "Privileged AS-REP Roastable Accounts",
-        str(len(privileged_accounts)) if privileged_assessed else "Unknown",
-        object_text(privileged_accounts) if privileged_assessed else "Unknown",
-    )
-
-    console.print(table)
+    console.print(account_group_table(asrep_results["accounts"], groups))
 
     return std_pass

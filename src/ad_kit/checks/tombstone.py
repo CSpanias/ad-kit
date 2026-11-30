@@ -1,11 +1,14 @@
-"""
-Checks for Standard User access to deleted Active Directory objects.
-"""
+"""Checks for Standard User access to deleted Active Directory objects."""
 
-import re
 from typing import TypedDict
 
-from ad_kit.core.checks import run_check
+from ad_kit.checks.ldap import (
+    LDAPQueryError,
+    authenticated_ldap_search,
+    domain_base_dn,
+    ldap_attributes,
+)
+from ad_kit.core.exceptions import CheckExecutionError
 
 
 class TombstoneResult(TypedDict):
@@ -19,87 +22,51 @@ def tombstone_check(
     dc_ip: str,
     username: str,
     password: str,
+    domain: str,
 ) -> TombstoneResult:
-    """
-    Query deleted objects on a Domain Controller without modifying them.
-    """
+    """Query deleted objects on a Domain Controller without modifying them."""
+    name = f"tombstone-{dc_ip.replace(':', '-')}"
+    try:
+        rows, hostname = authenticated_ldap_search(
+            name, dc_ip, domain, username, password, "(isDeleted=TRUE)",
+            ["sAMAccountName", "description", "name", "isDeleted", "lastKnownParent"],
+            deleted_objects=True,
+        )
+    except LDAPQueryError as exc:
+        if exc.stage != "search" or exc.ldap_code not in (32, 50):
+            raise
+        return {
+            "dc_hostname": exc.hostname,
+            "deleted_objects": None,
+            "sam_account_names": [],
+            "status": "Container not found" if exc.ldap_code == 32 else "Access denied",
+        }
 
-    output = run_check(
-        f"tombstone-{dc_ip.replace(':', '-')}",
-        [
-            "nxc", "ldap", dc_ip,
-            "-u", username,
-            "-p", password,
-            "-M", "tombstone",
-            "-o", "ACTION=query",
-        ],
-        sensitive_values=[password],
-    )
-
-    lower_output = output.lower()
-    hostname_match = re.search(r"\(name:([^)]+)\)", output, re.IGNORECASE)
-    dc_hostname = hostname_match.group(1).strip() if hostname_match else dc_ip
-    sam_account_names = [
-        value.strip()
-        for value in re.findall(
-            r"\bsAMAccountName[ \t]*:[ \t]*([^\r\n]*)",
-            output,
-            re.IGNORECASE,
-        )
-        if value.strip()
-    ]
-
-    if "could not find the deleted objects container" in lower_output:
-        deleted_objects = None
-        status = "Container not found"
-    elif "no objects are in a tombstone state" in lower_output:
-        deleted_objects = 0
-        status = "No deleted objects"
-    else:
-        access_denied = any(
-            marker in lower_output
-            for marker in (
-                "insufficientaccessrights",
-                "insufficient access rights",
-                "access_denied",
-                "access denied",
-                "permission denied",
-            )
-        )
-        count_match = re.search(
-            r"Found\s+(\d+)\s+deleted objects",
-            output,
-            re.IGNORECASE,
-        )
-        detail_count = len(
-            re.findall(
-                r"isDeleted\s*:\s*TRUE",
-                output,
-                re.IGNORECASE,
-            )
-        )
-        deleted_objects = max(
-            int(count_match.group(1)) if count_match else 0,
-            detail_count,
-            len(sam_account_names),
-        )
-        if deleted_objects:
-            status = "Enumerated"
-        elif access_denied:
-            status = "Access denied"
-            deleted_objects = None
-        elif "error" in lower_output or "failed" in lower_output:
-            status = "Unknown"
-            deleted_objects = None
-        elif count_match:
-            status = "No deleted objects"
-        else:
-            status = "Unknown"
-            deleted_objects = None
+    deleted_base = f"CN=Deleted Objects,{domain_base_dn(domain)}".casefold()
+    accounts = []
+    count = 0
+    try:
+        for row in rows:
+            if str(row["objectName"]).casefold() == deleted_base:
+                continue
+            count += 1
+            values = ldap_attributes(row).get("samaccountname", [])
+            if len(values) > 1:
+                raise ValueError("A deleted object has multiple account names.")
+            if values:
+                account = values[0].decode("utf-8")
+                if not account:
+                    raise ValueError("A deleted object has an empty account name.")
+                accounts.append(account)
+    except ValueError as exc:
+        message = str(exc).replace(password, "[REDACTED]") if password else str(exc)
+        raise CheckExecutionError(name, [], stderr=message) from None
 
     return {
-        "dc_hostname": dc_hostname,
-        "deleted_objects": deleted_objects,
-        "sam_account_names": sam_account_names,
-        "status": status,
+        "dc_hostname": hostname,
+        "deleted_objects": count if rows else None,
+        "sam_account_names": accounts,
+        "status": (
+            "Enumerated" if count else "No deleted objects" if rows else "Container not found"
+        ),
     }

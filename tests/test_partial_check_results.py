@@ -4,11 +4,11 @@ from contextlib import contextmanager
 import pytest
 from rich.console import Console
 
-from ad_kit.checks import ldap, nopac, smb
+from ad_kit.checks import kerberoast, ldap, nopac
 from ad_kit.commands import check
-from ad_kit.commands.checks import privileged, unauthenticated
+from ad_kit.commands.checks import policy, privileged, unauthenticated
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.reporting import results
 
 
@@ -19,6 +19,46 @@ def no_progress(_message):
 
 def failure(name):
     return CheckExecutionError(name, [], returncode=2, stderr="command failed")
+
+
+def test_final_incomplete_warning_is_separated_from_evidence(monkeypatch, tmp_path):
+    results.reset()
+    output = io.StringIO()
+    monkeypatch.setattr(results, "console", Console(file=output, width=160))
+    monkeypatch.setattr(results, "print_warning", lambda message: print(message, file=output))
+    results.record_incomplete("Coercion", "DC", "probe failed", notify=False)
+    print("SPOOLER service enabled", file=output)
+    results.write_reports(tmp_path)
+    assert "SPOOLER service enabled\n\nAssessment incomplete: 1 coverage gap." in output.getvalue()
+    results.reset()
+
+
+def test_html_folds_base_finding_into_privileged_variant(tmp_path):
+    from ad_kit.reporting import json as json_report
+
+    base = Finding("KERB-001", "Kerberoast", "", "")
+    base.evidence_table = EvidenceTable("All:", ("Account", "Privileged Group"), [
+        ("svc", "-"), ("adm", "Domain Admins"),
+    ])
+    variant = Finding("KERB-002", "Kerberoast", "", "")
+    variant.evidence_table = EvidenceTable("Priv:", ("Account", "Privileged Group"), [
+        ("adm", "Domain Admins"),
+    ])
+    other = Finding("PASS-001", "Other", "", "")
+
+    folded = results._fold_base_findings([base, variant, other])
+
+    assert [f.id for f in folded] == ["KERB-002", "PASS-001"]
+    assert folded[0].evidence_table.rows == [("svc", "-"), ("adm", "Domain Admins")]
+    assert variant.evidence_table.rows == [("adm", "Domain Admins")]
+    assert [f.id for f in results._fold_base_findings([base, other])] == [
+        "KERB-001", "PASS-001"
+    ]
+
+    results.reset()
+    results.record_findings([base, variant])
+    assert [f["id"] for f in json_report.get_findings()] == ["KERB-001", "KERB-002"]
+    results.reset()
 
 
 def test_smb_keeps_successes_and_reports_each_incomplete_host(monkeypatch, tmp_path):
@@ -34,7 +74,7 @@ def test_smb_keeps_successes_and_reports_each_incomplete_host(monkeypatch, tmp_p
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
     monkeypatch.setattr(unauthenticated, "progress", no_progress)
 
-    def configuration(host, _dc, *, enumerate_users):
+    def configuration(host, _dc, *, enumerate_users, domain=""):
         if host == "B":
             raise failure("smb-B")
         return {
@@ -77,11 +117,14 @@ def test_smb_summarises_multiple_partial_and_unknown_hosts(monkeypatch, tmp_path
         "dc_ip": "dc", "standard_user": "tester", "domain_computers_exported": True,
     })
     monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: ["A", "B", "C"])
+    monkeypatch.setattr(
+        unauthenticated, "filter_hosts_without_dns", lambda hosts, *_args: (hosts, [], [])
+    )
     monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: [])
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
     monkeypatch.setattr(unauthenticated, "progress", no_progress)
 
-    def configuration(host, _dc, *, enumerate_users):
+    def configuration(host, _dc, *, enumerate_users, domain=""):
         unknown = "[yellow]⚠ Unknown[/yellow]"
         return {
             "host": host,
@@ -104,6 +147,54 @@ def test_smb_summarises_multiple_partial_and_unknown_hosts(monkeypatch, tmp_path
     results.reset()
 
 
+def test_smb_unverified_identity_does_not_make_completed_checks_unknown(monkeypatch, tmp_path):
+    results.reset()
+    warnings = []
+    monkeypatch.setattr(unauthenticated, "print_warning", warnings.append)
+    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "tester", "domain_computers_exported": True,
+    })
+    monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: ["DC"])
+    monkeypatch.setattr(
+        unauthenticated, "filter_hosts_without_dns", lambda hosts, *_: (hosts, [], [])
+    )
+    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: ["DC"])
+    monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(unauthenticated, "progress", no_progress)
+    monkeypatch.setattr(unauthenticated, "smb_share_access_check", lambda *_args: ([], []))
+    monkeypatch.setattr(unauthenticated, "smb_configuration_check", lambda host, *_args, **_kw: {
+        "host": host, "signing": "[green]✓ Enabled[/green]",
+        "smbv1": "[green]✓ Disabled[/green]", "null_auth": None, "guest_auth": False,
+        "empty_auth": True, "anonymous_shares": 0, "anonymous_users": 0,
+        "anonymous_shares_complete": True, "anonymous_users_complete": True,
+        "anonymous_incomplete": [],
+    })
+    unauthenticated.run_smb_checks("secret")
+    assert not warnings
+    assert not results._incomplete
+    assert not (tmp_path / "findings-smb-unknown-hosts.txt").read_text()
+    results.reset()
+
+
+def test_local_admin_dns_skip_notice_follows_table(monkeypatch):
+    output = io.StringIO()
+    monkeypatch.setattr(policy, "console", Console(file=output, width=160))
+    monkeypatch.setattr(policy, "print_section", lambda *_args: None)
+    monkeypatch.setattr(policy, "print_info", lambda message: print(f"[*] {message}", file=output))
+    monkeypatch.setattr(policy, "progress", no_progress)
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+        "domain_computers_exported": True,
+    })
+    monkeypatch.setattr(policy, "local_admin_check", lambda *_args: {
+        "hosts": [], "domain_controllers": [], "no_dns_hosts": ["A", "B"],
+    })
+    monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
+    policy.run_local_admin_checks("secret")
+    text = output.getvalue()
+    assert "┘\n[*] Skipped 2 hosts without A or AAAA DNS records." in text
+
+
 def test_smb_configuration_warnings_precede_share_access(monkeypatch, tmp_path):
     results.reset()
     output = io.StringIO()
@@ -121,7 +212,7 @@ def test_smb_configuration_warnings_precede_share_access(monkeypatch, tmp_path):
     monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: [])
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
 
-    def configuration(host, _dc, *, enumerate_users):
+    def configuration(host, _dc, *, enumerate_users, domain=""):
         if host == "B":
             raise failure("smb-B")
         return {
@@ -148,136 +239,47 @@ def test_smb_configuration_warnings_precede_share_access(monkeypatch, tmp_path):
     results.reset()
 
 
-def test_smb_omits_hosts_without_usable_results_but_retains_coverage(monkeypatch, tmp_path):
-    results.reset()
-    output = io.StringIO()
-    share_hosts = []
-    monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=160))
-    monkeypatch.setattr(unauthenticated, "print_section", lambda title: print(title, file=output))
-    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "tester", "domain_computers_exported": True,
-    })
-    hosts = ["OFFLINE", "DC-FAIL", "FILTERED", "PARTIAL", "AVAILABLE"]
-    monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: hosts)
-    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: ["DC-FAIL"])
-    monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(unauthenticated, "progress", no_progress)
-    monkeypatch.setattr(unauthenticated, "track_items", lambda items, _label: items)
-    monkeypatch.setattr(
-        unauthenticated, "smb_share_access_check",
-        lambda host, *_args: (share_hosts.append(host) or [], []),
-    )
-
-    def run(name, _command, **_kwargs):
-        if name == "smb-DC-FAIL":
-            raise failure(name)
-        if name == "smb-FILTERED":
-            return "SMB FILTERED 445 FILTERED [-] Connection failed"
-        if name == "smb-PARTIAL":
-            return "SMB PARTIAL 445 PARTIAL (signing:False)"
-        if name == "smb-AVAILABLE":
-            return (
-                "SMB AVAILABLE 445 AVAILABLE (signing:True) (SMBv1:False)\n"
-                "SMB AVAILABLE 445 AVAILABLE [-] EXAMPLE\\: STATUS_LOGON_FAILURE"
-            )
-        return ""
-
-    monkeypatch.setattr(smb, "run_check", run)
-    unauthenticated.run_smb_checks("secret")
-    tables = output.getvalue().split("SMB Checks - Share Access")[0]
-    assert all(host not in tables for host in ("OFFLINE", "DC-FAIL", "FILTERED"))
-    assert "PARTIAL" not in tables and "AVAILABLE" not in tables
-    assert "SMB Signing" in tables and "Unknown" in tables
-    assert sorted(share_hosts) == sorted(hosts)
-    for host in ("OFFLINE", "DC-FAIL", "FILTERED", "PARTIAL"):
-        assert any(f"SMB configuration - {host}:" in entry for entry in results._incomplete)
-    assert (tmp_path / "findings-smb-unknown-hosts.txt").read_text().splitlines() == [
-        "DC-FAIL", "FILTERED", "OFFLINE", "PARTIAL",
-    ]
-    assert any(finding.id == "SMB-001" for finding in results._findings)
-    results.reset()
 
 
-def test_failed_anonymous_enumeration_keeps_smb_configuration(monkeypatch):
-    results.reset()
-    warnings = []
-    monkeypatch.setattr(results, "print_warning", warnings.append)
-    def run(name, _command, **_kwargs):
-        if name.startswith("smb-anonymous"):
-            raise failure(name)
-        return (
-            "SMB dc 445 HOST (signing:False) (SMBv1:False)\n"
-            "SMB dc 445 HOST [+] EXAMPLE\\:"
-        )
-
-    monkeypatch.setattr(smb, "run_check", run)
-    result = smb.smb_configuration_check("host", "dc")
-    assert result["signing"] == "[red]✗ Disabled[/red]"
-    assert result["anonymous_shares"] is None
-    assert "smb-anonymous-enumeration-host" in result["anonymous_incomplete"][0]
-    assert not warnings
-    results.reset()
 
 
-def test_smb_summarises_anonymous_enumeration_failures(monkeypatch, tmp_path):
-    results.reset()
-    warnings = []
-    monkeypatch.setattr(results, "print_warning", warnings.append)
-    monkeypatch.setattr(unauthenticated, "print_warning", warnings.append)
-    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "tester", "domain_computers_exported": True,
-    })
-    monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: ["A", "B"])
-    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: [])
-    monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(unauthenticated, "progress", no_progress)
-    monkeypatch.setattr(unauthenticated, "smb_share_access_check", lambda *_args: ([], []))
-
-    def run(name, _command, **_kwargs):
-        if name.startswith("smb-anonymous"):
-            raise failure(name)
-        return (
-            "SMB dc 445 HOST (signing:True) (SMBv1:False)\n"
-            "SMB dc 445 HOST [+] EXAMPLE\\:"
-        )
-
-    monkeypatch.setattr(smb, "run_check", run)
-    unauthenticated.run_smb_checks("secret")
-    assert len(warnings) == 1
-    assert "SMB anonymous enumeration could not be completed on 2 hosts" in warnings[0]
-    assert len(results._incomplete) == 2
-    assert "SMB anonymous enumeration - A" in results._incomplete[0]
-    assert "SMB anonymous enumeration - B" in results._incomplete[1]
-    results.reset()
 
 
-def test_ldap_and_nopac_continue_after_failed_controller(monkeypatch):
+def test_ldap_and_nopac_continue_after_failed_controller(monkeypatch, tmp_path):
     results.reset()
     monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: ["DC1.EXAMPLE", "DC2.EXAMPLE"])
+    monkeypatch.setattr(ldap, "require_session", lambda: {"domain": "example.test"})
 
-    def ldap_run(name, _command, **_kwargs):
-        if name.endswith("DC2.EXAMPLE"):
-            raise failure(name)
-        return (
-            "LDAP (signing:None) (channel binding:Always)\n"
-            "LDAP successful bind must be completed"
-        )
+    def ldap_check(host, _domain):
+        failed = host == "DC2.EXAMPLE"
+        return ({
+            "dc_hostname": host,
+            "signing": "[yellow]⚠ Unknown[/yellow]" if failed else "[red]✗ Not Required[/red]",
+            "channel_binding": "Always",
+            "anonymous_bind": "[yellow]⚠ Unknown[/yellow]",
+            "anonymous_users": None,
+        }, [("LDAP", "connection failed")] if failed else [], [])
 
-    monkeypatch.setattr(ldap, "run_check", ldap_run)
+    monkeypatch.setattr(ldap, "_check_controller", ldap_check)
     ldap_results, ldap_findings = ldap.ldap_check()
     assert ldap_findings[0].affected_assets == ["DC1.EXAMPLE"]
     assert ldap_results[1]["signing"] == "[yellow]⚠ Unknown[/yellow]"
 
-    def nopac_run(name, _command, sensitive_values):
-        if name.endswith("2"):
-            raise failure(name)
-        return "TGT with PAC size 1800\nTGT without PAC size 1700\nVULNERABLE"
+    monkeypatch.setattr(nopac, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(nopac, "append_captured_evidence", lambda *_args: None)
 
-    monkeypatch.setattr(nopac, "run_check", nopac_run)
-    nopac_results, nopac_findings = nopac.nopac_check(["192.0.2.1", "192.0.2.2"], "user", "secret")
+    def nopac_get_tgt(client_name, password, domain, lmhash, nthash, kdcHost=None, requestPAC=True):
+        if kdcHost == "192.0.2.2":
+            raise OSError("KDC unavailable")
+        return (b"\x00" * (1800 if requestPAC else 1700), None, b"", b"")
+
+    monkeypatch.setattr(nopac, "getKerberosTGT", nopac_get_tgt)
+    nopac_results, nopac_findings = nopac.nopac_check(
+        ["192.0.2.1", "192.0.2.2"], "user", "secret", "example.test"
+    )
     assert nopac_findings[0].affected_assets == ["192.0.2.1"]
     assert nopac_results[1]["status"] == "Unable to assess"
-    assert len(results._incomplete) == 3
+    assert len(results._incomplete) == 2
     results.reset()
 
 
@@ -303,6 +305,102 @@ def test_asrep_finding_survives_privileged_lookup_failure(monkeypatch, tmp_path)
     assert "ASREP-001" in report
     assert "AS-REP privileged membership" in report
     results.reset()
+
+
+def test_kerberoast_finding_survives_privileged_lookup_failure(monkeypatch, tmp_path):
+    results.reset()
+    header = f"{'ServicePrincipalName':<32}  {'Name':<16}  {'MemberOf':<12}  PasswordLastSet"
+    row = f"{'HTTP/web.example.test':<32}  {'websvc':<16}  {'':<12}  <never>"
+    monkeypatch.setattr(kerberoast, "run_check", lambda *_args, **_kwargs: header + "\n" + row)
+    monkeypatch.setattr(kerberoast, "get_artefacts_dir", lambda: tmp_path)
+
+    def failed_lookup(*_args):
+        raise failure("privileged-lookup")
+
+    monkeypatch.setattr(kerberoast, "get_account_privileged_groups", failed_lookup)
+    result, findings = kerberoast.kerberoast_check("dc", "example.test", "user", "pw")
+    assert result["accounts"] == ["websvc"] and result["privileged_groups"] is None
+    assert [finding.id for finding in findings] == ["KERB-001"]
+    assert any("Kerberoast privileged membership" in entry for entry in results._incomplete)
+    results.reset()
+
+
+@pytest.mark.parametrize(("check_name", "run_name", "finding_id"), [
+    ("password_not_required_check", "run_password_not_required_checks", "PASS-002"),
+    ("password_never_expires_check", "run_password_never_expires_checks", "PASS-003"),
+])
+@pytest.mark.parametrize("lookup_result", [
+    {}, {"admin": ["Domain Admins", "DNSAdmins"]}, None,
+])
+def test_password_checks_preserve_findings_and_show_memberships(
+    monkeypatch, check_name, run_name, finding_id, lookup_result
+):
+    results.reset()
+    output = io.StringIO()
+    monkeypatch.setattr(policy, "console", Console(file=output, width=160))
+    monkeypatch.setattr(policy, "print_section", lambda *_args: None)
+    monkeypatch.setattr(policy, "progress", no_progress)
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
+    })
+    finding = Finding(finding_id, "Password", "Comment", "Fix")
+    finding.evidence_table = EvidenceTable(
+        "Affected accounts:",
+        ("Enabled Account", "Status"),
+        [("ordinary", "Status"), ("Admin", "Status")],
+    )
+    monkeypatch.setattr(policy, check_name, lambda *_args: (
+        {"accounts": ["ordinary", "Admin"], "account_count": 2}, [finding]
+    ))
+
+    def lookup(*_args):
+        if lookup_result is None:
+            raise failure("privileged-lookup")
+        return lookup_result
+
+    monkeypatch.setattr(policy, "get_account_privileged_groups", lookup)
+    getattr(policy, run_name)("secret")
+    text = output.getvalue()
+    assert "ordinary" in text and "Admin" in text
+    assert ("Privileged Group" in text) == (lookup_result is None or bool(lookup_result))
+    assert results._findings == [finding]
+    if lookup_result:
+        assert "Domain Admins" in text and "DNSAdmins" in text
+        assert any(
+            row[0] == "Admin" and row[-1] == "Domain Admins, DNSAdmins"
+            for row in finding.evidence_table.rows
+        )
+    if lookup_result is None:
+        assert text.count("Unknown") == 2
+        assert any(row[0] == "Admin" and row[-1] == "Unknown" for row in finding.evidence_table.rows)
+        assert any("privileged membership" in entry for entry in results._incomplete)
+    else:
+        assert not results._incomplete
+    results.reset()
+
+
+@pytest.mark.parametrize(("check_name", "run_name"), [
+    ("password_not_required_check", "run_password_not_required_checks"),
+    ("password_never_expires_check", "run_password_never_expires_checks"),
+])
+def test_password_checks_skip_membership_lookup_without_accounts(monkeypatch, check_name, run_name):
+    output = io.StringIO()
+    monkeypatch.setattr(policy, "console", Console(file=output, width=160))
+    monkeypatch.setattr(policy, "print_section", lambda *_args: None)
+    monkeypatch.setattr(policy, "progress", no_progress)
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
+    })
+    monkeypatch.setattr(policy, check_name, lambda *_args: ({"accounts": []}, []))
+    monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
+
+    def unexpected_lookup(*_args):
+        raise AssertionError("Group queries must be skipped when there are no affected accounts")
+
+    monkeypatch.setattr(policy, "get_account_privileged_groups", unexpected_lookup)
+    getattr(policy, run_name)("secret")
+    assert "None found" in output.getvalue()
+    assert "Privileged Group" not in output.getvalue()
 
 
 def test_privileged_finding_survives_later_subcheck_failure(monkeypatch, tmp_path):

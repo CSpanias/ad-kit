@@ -126,7 +126,9 @@ def generate_scp_command(
     for index, (interface, address) in enumerate(addresses, 1):
         console.print(f"  {index}. {interface}: {address}")
     while True:
+        console.print()
         selection = typer.prompt("Interface address number", type=int)
+        console.print()
         if 1 <= selection <= len(addresses):
             break
         print_warning(f"Choose a number between 1 and {len(addresses)}.")
@@ -149,7 +151,6 @@ def generate_scp_command(
     ]
     command = shlex.join(["scp", *sources, "./"])
 
-    console.print()
     print_info(
         "From your local Kali VM, execute the following command to retrieve "
         "the assessment artefacts:"
@@ -204,6 +205,15 @@ def unique_hosts(hosts: Sequence[str]) -> list[str]:
             unique.append(host)
             seen.add(key)
     return unique
+
+
+def escape_evidence_value(value: str) -> str:
+    """Keep printable characters readable while escaping controls and backslashes."""
+    return "".join(
+        "\\\\" if char == "\\" else char if char.isprintable()
+        else char.encode("unicode_escape").decode("ascii")
+        for char in value
+    )
 
 
 @contextmanager

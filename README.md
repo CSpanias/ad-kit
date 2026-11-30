@@ -82,6 +82,7 @@ $ ad-kit -h
  Active Directory Assessment Toolkit.
 
 ╭─Options──────────────────────────────────────────────────────────────────────╮
+│ --version          <bool>  Show the installed version and exit.              │
 │ --help  -h      <bool>  Show this message and exit.                          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─Commands─────────────────────────────────────────────────────────────────────╮
@@ -100,7 +101,8 @@ $ ad-kit -h
 
      ad-kit check all
      ad-kit check ldap
-     ad-kit check run ldap pass-pol
+     ad-kit check ldap smb pass-pol
+     ad-kit check all --exclude maq dns
 ```
 
 `tools` displays all tools registered in AD-Kit and their installation source:
@@ -124,7 +126,6 @@ Perform basic domain enumeration:
 
 • Discover the target domain
 • Enumerate domain controllers
-• Configure NetExec\'s audit mode
 • Validate a standard user account
 • Validate a Domain Admin account
 • Create user and machine account lists
@@ -144,7 +145,12 @@ $ ad-kit check -h
 
  Usage: ad-kit check [OPTIONS] COMMAND [ARGS]...
 
- Execute assessment checks.
+ Execute all checks or select multiple checks, e.g. 'ad-kit check ldap smb'.
+
+╭─Options──────────────────────────────────────────────────────────────────────╮
+│ --workers   Parallel check workers (1-16; default: 4).                       │
+│ --exclude   Exclude space-separated checks; place this option last.          │
+╰──────────────────────────────────────────────────────────────────────────────╯
 
 ╭─Commands─────────────────────────────────────────────────────────────────────╮
 │ all                    Execute all assessment checks.                        │
@@ -167,6 +173,6 @@ $ ad-kit check -h
 │ local-admin            Execute local-admin assessment checks.                │
 │ ldap-info              Execute ldap-info assessment checks.                  │
 │ coercion               Execute coercion assessment checks.                   │
-│ run                    Execute selected assessment modules.                  │
+│ script-path            Execute user logon script path checks (alias).         │
 ╰─────────────────────────────────────────────────────────────────────────────╯
 ```

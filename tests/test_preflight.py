@@ -21,19 +21,93 @@ def test_preflight_reports_only_selected_missing_tools_and_inventory(monkeypatch
 
     preflight.check_preflight(["smb", "dns"])
 
-    assert set(seen) == {"nxc", "bloodyAD"}
-    assert any("ad-kit tools install netexec" in warning for warning in warnings)
+    assert set(seen) == {"bloodyAD", "bloodyad"}
+    assert not any("ad-kit tools install netexec" in warning for warning in warnings)
     assert any("ad-kit tools install bloodyad" in warning for warning in warnings)
     assert any("domain-computers.txt" in warning for warning in warnings)
     assert any("Domain computer collection is incomplete" in warning for warning in warnings)
     assert not any("domain-users-filtered.txt" in warning for warning in warnings)
 
 
+def test_ldap_preflight_requires_domain_but_not_netexec(monkeypatch, tmp_path):
+    warnings = []
+    seen = []
+    monkeypatch.setattr(preflight, "ARTEFACTS_DIR", tmp_path)
+    monkeypatch.setattr(preflight, "print_warning", warnings.append)
+    monkeypatch.setattr(preflight, "which", lambda command: seen.append(command) or None)
+    (tmp_path / "dc-hostnames.txt").write_text("dc.example.test")
+    (tmp_path / "session.json").write_text(json.dumps({"domain": "example.test"}))
+
+    preflight.check_preflight(["ldap"])
+
+    assert not seen
+    assert not warnings
+    (tmp_path / "session.json").write_text("{}")
+    preflight.check_preflight(["ldap"])
+    assert any("no domain" in warning for warning in warnings)
+    assert not any("Domain Controller IP" in warning for warning in warnings)
+
+
+def test_privileged_preflight_does_not_require_bloodyad(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(preflight, "ARTEFACTS_DIR", tmp_path)
+    monkeypatch.setattr(preflight, "which", lambda command: seen.append(command) or command)
+    (tmp_path / "session.json").write_text(json.dumps({
+        "domain": "example.test", "dc_ip": "192.0.2.1", "standard_user": "alice",
+    }))
+    preflight.check_preflight(["privileged"])
+    assert set(seen) == {"dacledit.py"}
+
+
+@pytest.mark.parametrize(
+    "module", ["pass-pol", "maq", "smb", "pre2k", "tombstone", "nopac", "local-admin"]
+)
+def test_direct_check_preflight_does_not_require_netexec(monkeypatch, tmp_path, module):
+    seen = []
+    monkeypatch.setattr(preflight, "ARTEFACTS_DIR", tmp_path)
+    monkeypatch.setattr(preflight, "which", lambda command: seen.append(command) or command)
+    (tmp_path / "session.json").write_text(json.dumps({
+        "domain": "example.test", "dc_ip": "192.0.2.1", "standard_user": "alice",
+    }))
+    preflight.check_preflight([module])
+    assert not seen
+
+
+@pytest.mark.parametrize("module", ["coercion"])
+def test_netexec_checks_warn_when_it_is_missing(monkeypatch, tmp_path, module):
+    seen = []
+    warnings = []
+    monkeypatch.setattr(preflight, "ARTEFACTS_DIR", tmp_path)
+    monkeypatch.setattr(preflight, "print_warning", warnings.append)
+    monkeypatch.setattr(preflight, "which", lambda command: seen.append(command) or None)
+    (tmp_path / "session.json").write_text(json.dumps({
+        "domain": "example.test", "dc_ip": "192.0.2.1", "standard_user": "alice",
+    }))
+    preflight.check_preflight([module])
+    assert seen == ["nxc", "netexec", "nxc", "netexec"]
+    assert any("ad-kit tools install netexec" in warning for warning in warnings)
+
+
+def test_netexec_check_preflight_configures_audit_mode(monkeypatch, tmp_path):
+    config_dir = tmp_path / ".nxc"
+    config_dir.mkdir()
+    config = config_dir / "nxc.conf"
+    config.write_text("[nxc]\naudit_mode =\nother = value\n")
+    monkeypatch.setattr(preflight.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(preflight, "ARTEFACTS_DIR", tmp_path)
+    monkeypatch.setattr(preflight, "which", lambda command: command)
+    (tmp_path / "session.json").write_text(json.dumps({
+        "domain": "example.test", "dc_ip": "192.0.2.1", "standard_user": "alice",
+    }))
+    preflight.check_preflight(["coercion"])
+    assert config.read_text() == "[nxc]\naudit_mode = *\nother = value\n"
+
+
 def test_enum_preflight_checks_only_selected_optional_tools(monkeypatch):
     seen = []
     monkeypatch.setattr(preflight, "which", lambda command: seen.append(command) or command)
     preflight.enum_preflight(collect=False, dump_ntds=True, retrieval=False)
-    assert "nxc" in seen and "secretsdump.py" in seen
+    assert "nxc" not in seen and "secretsdump.py" in seen
     assert "rusthound-ce" not in seen and "ip" not in seen
 
 
@@ -52,10 +126,13 @@ def test_invalid_session_is_advisory(monkeypatch, tmp_path, contents):
 def test_impact_confirmation_gates_selected_checks(monkeypatch, answer, expected):
     calls = []
     monkeypatch.setattr(cli, "check_preflight", lambda modules: calls.append(("preflight", modules)))
-    monkeypatch.setattr(check, "run_selected_checks", lambda modules: calls.append(("run", modules)) or True)
-    result = CliRunner().invoke(cli.app, ["check", "run", "ldap,dns"], input=answer)
+    monkeypatch.setattr(
+        check, "run_selected_checks",
+        lambda modules, **_kwargs: calls.append(("run", modules)) or True,
+    )
+    result = CliRunner().invoke(cli.app, ["check", "ldap", "dns"], input=answer)
     assert result.exit_code == expected
-    assert "temporary DNS record" in result.output
+    assert "Active checks" in result.output and "dns" in result.output
     assert "manual removal" in result.output
     if expected:
         assert result.output.count("Assessment cancelled.") == 1
@@ -67,8 +144,10 @@ def test_impact_confirmation_gates_selected_checks(monkeypatch, answer, expected
 def test_read_only_selection_does_not_prompt_or_include_excluded_impact(monkeypatch):
     calls = []
     monkeypatch.setattr(cli, "check_preflight", lambda modules: calls.append(modules))
-    monkeypatch.setattr(check, "run_selected_checks", lambda modules: calls.append(modules) or True)
-    result = CliRunner().invoke(cli.app, ["check", "run", "ldap,dns", "--exclude", "dns"])
+    monkeypatch.setattr(
+        check, "run_selected_checks", lambda modules, **_kwargs: calls.append(modules) or True
+    )
+    result = CliRunner().invoke(cli.app, ["check", "ldap", "dns", "--exclude", "dns"])
     assert result.exit_code == 0, result.output
     assert "temporary DNS record" not in result.output
     assert "Continue with these checks?" not in result.output

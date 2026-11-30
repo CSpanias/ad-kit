@@ -1,7 +1,7 @@
 # Local Administrator Check
 
 Determines whether the configured Standard User has local administrator access
-on any domain-joined systems, including Domain Controllers.
+on any domain-joined systems, including Domain Controllers (DCs).
 
 ```bash
 ad-kit check local-admin
@@ -12,28 +12,36 @@ ad-kit check local-admin
 
 ## Commands run
 
-ad-kit first builds a host list with NetExec:
+ad-kit uses the computer inventory created by `ad-kit enum`. If the inventory
+file is missing, it falls back to an authenticated Lightweight Directory Access Protocol (LDAP) search for computer
+accounts with Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py).
 
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> --computers
-```
+Computer accounts with confirmed missing A and AAAA records are skipped and
+counted in the console. Other Domain Name System (DNS) failures remain incomplete; they are not
+treated as proof that records are missing. The account inventory is unchanged.
 
-Then it attempts an SMB login with the Standard User against each host:
+Then, for each host, ad-kit authenticates over Server Message Block (SMB) with the Standard User using
+Impacket's
+[`SMBConnection`](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py)
+and connects to the `ADMIN$` share. Successful access is treated as an
+indicator of local administrator rights; no files are created. Because share
+access control lists (ACLs) and remote-access restrictions can vary, neither access nor its absence is
+absolute proof.
 
-```bash
-nxc smb <hosts_file> -u <username> -p <password>
-```
+A denied `ADMIN$` connection means the account is not treated
+as a local administrator on that host and is not recorded as a coverage gap. A
+login failure, a Guest-mapped session, or another failed connection is
+recorded as incomplete rather than asserted as a definitive result.
 
-For interactive multi-host scans, ad-kit displays NetExec's progress when
-available. Otherwise, it keeps the activity spinner. NetExec controls its own
-thread count; ad-kit's `--workers` does not limit this bulk scan.
-The results table lists affected hosts and Domain Controllers.
+Host checks run in parallel, bounded by ad-kit's `--workers` setting. The
+results table lists affected hosts and DCs.
 
 ## What it checks
 
-ad-kit attempts an SMB login with the Standard User against each host and
-detects success (`Pwn3d!`). Results are split into member systems and Domain
-Controllers.
+ad-kit authenticates with the Standard User over SMB against each host and
+detects success by connecting to the `ADMIN$` share. Results are split into
+member systems and DCs.
 
 ## How it works
 
@@ -41,8 +49,8 @@ Local administrator access grants control of a system: installing software,
 modifying services, reading sensitive local data, and interacting with other
 sessions. An account with local admin on one host can be used to harvest
 credentials and move further through the environment. Administrative access to
-a Domain Controller is far more significant because it provides direct access
-to Active Directory data.
+a DC is far more significant because it provides direct access to Active
+Directory data.
 
 ## Why it matters
 
@@ -54,12 +62,12 @@ accounts reduces the impact of a compromised Standard User.
 
 | Finding ID | Title |
 |------------|-------|
-| LA-001 | Standard User Has Local Administrator Access |
-| LA-002 | Standard User Has Administrative Access to Domain Controller |
+| LA-001 | Indicated Standard User Local Administrator Access |
+| LA-002 | Indicated Standard User Administrative Access to Domain Controller |
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check.
+- [Impacket](https://github.com/fortra/impacket): used by this check.
 
 ## References
 

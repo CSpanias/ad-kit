@@ -1,6 +1,6 @@
 [project]
 name = "ad-kit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Active Directory Pentest Toolkit Manager"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -26,6 +26,9 @@ ad-kit = "ad_kit.cli:app"
 [project.optional-dependencies]
 docs = [
     "mkdocs-material",
+]
+images = [
+    "playwright>=1.47.0",
 ]
 
 [build-system]

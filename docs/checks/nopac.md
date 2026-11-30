@@ -1,10 +1,11 @@
 # NoPAC Check
 
-Tests each discovered Domain Controller for the NoPAC vulnerability chain
+Tests each discovered Domain Controller (DC) for the NoPAC vulnerability chain
 ([`CVE-2021-42278`](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42278)
 and
 [`CVE-2021-42287`](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42287))
-by comparing PAC and non-PAC TGT responses.
+by comparing Privilege Attribute Certificate (PAC) and non-PAC Ticket
+Granting Ticket (TGT) responses.
 
 ```bash
 ad-kit check nopac
@@ -15,31 +16,32 @@ ad-kit check nopac
 
 ## Commands run
 
-ad-kit runs NetExec against each Domain Controller:
-
-```bash
-nxc smb <dc_ip> -u <username> -p <password> -M nopac
-```
+ad-kit requests two Kerberos TGTs for the Standard User against each DC using
+Impacket's
+[`getKerberosTGT`](https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py):
+one with a PAC requested and one without. It
+then compares the encoded ticket sizes in-process; no separate command is run.
 
 ## What it checks
 
-ad-kit compares the size of a TGT returned with a Privilege Attribute
-Certificate (PAC) against one returned without it. A "without PAC" TGT smaller
-than the "with PAC" TGT indicates the controller is vulnerable.
+ad-kit compares the size of a TGT returned with a PAC against one returned
+without it. A "without PAC" TGT smaller than the "with PAC" TGT indicates the
+controller is vulnerable.
 
 ## How it works
 
 NoPAC chains two issues:
 
 - [`CVE-2021-42278`](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42278)
-  is `sAMAccountName` spoofing: an account can be renamed to match a Domain
-  Controller (minus the trailing `$`).
+  is [`sAMAccountName`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-samaccountname)
+  spoofing: an account can be renamed to match a
+  DC (minus the trailing `$`).
 - [`CVE-2021-42287`](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42287)
-  is a KDC lookup flaw: requesting a service ticket for a nonexistent account
+  is a Key Distribution Centre (KDC) lookup flaw: requesting a service ticket for a nonexistent account
   causes the KDC to append `$` and resolve the matching machine account,
   mis-associating the ticket.
 
-The PAC carries the user's security information (SID, groups, rights). A
+The PAC carries the user's security information: the security identifier (SID), groups, and rights. A
 controller that returns a TGT without a PAC can be induced to issue tickets
 that bypass normal PAC validation, enabling the `S4U2Self` flow to impersonate
 a privileged user such as Administrator.
@@ -47,9 +49,13 @@ a privileged user such as Administrator.
 ## Why it matters
 
 A vulnerable controller can be abused to escalate a standard domain account up
-to Domain Administrator. NoPAC and `sAMAccountName` spoofing are independent
+to Domain Administrator. NoPAC and
+[`sAMAccountName`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-samaccountname)
+spoofing are independent
 conditions: a controller may be NoPAC-vulnerable while still blocking the
-rename (for example with `ms-DS-MachineAccountQuota` set to zero). Patching is
+rename (for example with
+[`ms-DS-MachineAccountQuota`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-ms-ds-machineaccountquota)
+set to zero). Patching is
 the only complete fix.
 
 ## Findings
@@ -60,7 +66,7 @@ the only complete fix.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): `-M nopac` (used by this check).
+- [Impacket](https://github.com/fortra/impacket): `getKerberosTGT` (used by this check).
 - [noPac](https://github.com/cube0x0/noPac): scanner and exploitation.
 
 ## References

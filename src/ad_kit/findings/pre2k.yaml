@@ -40,7 +40,7 @@ PRE2K-001:
   remediation: |
     To mitigate the risk associated with pre-Windows 2000 computer account
     credentials, identify all computer accounts configured with the 
-    PASSWD_NOTREQD attribute (userAccountControl=4128) and determine whether 
+    `PASSWD_NOTREQD` flag (`userAccountControl=4128`) and determine whether 
     they remain operationally required.
 
     Any unused or legacy computer accounts should be disabled or removed. For 

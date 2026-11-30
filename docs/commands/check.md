@@ -9,28 +9,37 @@ ad-kit check
 ad-kit check all
 
 # Execute one or more selected assessment modules
-ad-kit check run ldap,smb,pass-pol
+ad-kit check ldap smb pass-pol
 
-# Skip checks using a comma-separated list
-ad-kit check all --exclude ldap,smb
-ad-kit check --exclude ldap run ldap smb
+# Skip checks using a space-separated list at the end
+ad-kit check all --exclude ldap smb
+ad-kit check ldap smb --exclude ldap
 
 # Limit concurrent target checks; 1 runs them sequentially
-ad-kit check --workers 2 run ldap smb
+ad-kit check --workers 2 ldap smb
 ad-kit check smb --workers 8
 ```
 
-Selected modules may be separated by commas or spaces and are executed in the
-order provided. Checks requiring a Standard User
-account will prompt for credentials once and reuse them across subsequent 
-checks. Some checks (e.g., MAQ) may prompt for DA credentials.
+Selected modules are separated by spaces and executed in the order provided,
+with one combined report. The former `check run` syntax and comma-separated
+check selection are no longer supported; use `ad-kit check ldap smb` instead.
+Before checks start, ad-kit shows a Credentials panel listing which checks need
+no credentials, the Standard User password, or Domain Administrator
+credentials (with the reason, for example password-policy Fine-Grained Password Policy (FGPP) assessment or
+Machine Account Quota (MAQ)/Domain Name System (DNS) cleanup). It then asks once for each and reuses them for the whole run,
+so checks never prompt again. Declining the Standard User password skips the
+checks that need it; declining Domain Administrator credentials skips only the
+optional Domain Administrator (DA) steps (MAQ and DNS cleanup then needs manual follow-up).
+`ldap` needs no credentials; the unauthenticated parts of `smb` (signing,
+SMB version 1 (SMBv1)) and `asreproast` (roasting) also run without them.
 
-`--exclude` accepts the exact check names listed below, separated by commas.
-Specify it once and quote the list if it contains spaces.
-It is available before or after `all`, `run`, and individual check commands.
+`--exclude` accepts the exact check names listed below, separated by spaces.
+Specify it once, after selected checks and all other options. Without selected
+checks, it applies to the full assessment. Comma-separated exclusions are no
+longer supported.
 Unknown names and excluding every selected check are errors.
 `script-path` is an alias for the existing `scriptPath` check and can also be
-used in `run` and `--exclude` lists. Report filenames retain `scriptPath`.
+used in selected checks and `--exclude` lists. Report filenames retain `scriptPath`.
 
 Commands return a nonzero exit status for invalid input or a check that could
 not run. Remaining checks still execute and reports are written with coverage
@@ -40,22 +49,31 @@ to run; review the incomplete checks in the HTML report.
 Before checks start, an advisory preflight warns about known missing local tools,
 session data and required inventory files. It does not test connectivity, tool
 versions or credentials, and does not stop the remaining checks.
-The impact summary lists selected checks and asks for confirmation when they may
-create temporary objects, request roastable Kerberos material, or actively probe
-NoPAC or authentication coercion. MAQ and DNS attempt cleanup, but manual
+The impact notice lists only the selected checks that may probe targets, request
+roastable Kerberos material or create temporary objects, and asks for
+confirmation (default yes). MAQ and DNS attempt cleanup, but manual
 removal may be needed if cleanup fails. Declining cancels the run.
 
-Checks show progress through known targets, groups, script paths or queries where
-available. Counts represent items processed, including incomplete checks.
-External commands without measurable progress display an activity indicator
-instead; they may continue running between progress updates.
+If Pre2k, NoPAC, Authentication Service Response (AS-REP) roasting or Kerberoasting reports Kerberos clock skew,
+AD-KIT offers to set the local system clock from that Domain Controller (DC)'s unauthenticated Network Time Protocol (NTP)
+response and retry the command once. This affects other processes, needs
+permission to set the clock and requires UDP port 123 to the DC. Declining,
+an unavailable time source or continued skew leaves the check incomplete.
 
-LDAP configuration, SMB configuration, and SMB share access use up to four
+Checks no longer print their verbose output to the terminal. A live progress
+bar shows the current check and an `n/total` counter, and each completed check
+prints one result line: `●` (red) with the finding count and IDs, `✔` (green)
+for clean, or `!` (yellow) for skipped or incomplete with the reason. A summary
+line follows. Full details are in the HTML report. Counts represent checks
+processed, including incomplete ones.
+
+Lightweight Directory Access Protocol (LDAP) configuration, Server Message Block (SMB) configuration, and SMB share access use up to four
 workers by default. `--workers` accepts one through 16; select a lower value
 for sensitive environments. Dependent operations on each target remain
-ordered, and check modules themselves still run sequentially.
+ordered, and check modules themselves still run sequentially. The two
+coercion NetExec modules also run concurrently within the limit.
 
-MAQ and DNS display current-run command evidence after their tables. LDAP and
+MAQ and DNS display current-run command evidence in the HTML report. LDAP and
 SMB each display one anonymous enumeration sample with up to ten result rows;
 the checks still cover every target. Known passwords are redacted; review
 other potentially sensitive output before sharing screenshots.
@@ -71,6 +89,21 @@ Report filenames identify the checks in the current run:
 
 Each run replaces the matching report files; reports with other suffixes are
 not removed.
+
+With `--screenshot-images`, each finding's screenshot evidence (the "ss evidence"
+cards in the HTML report) is also rasterized to a PNG under `ad-kit/images/`,
+one file per finding ID, instead of manually screenshotting the HTML. This
+needs the optional `playwright` dependency and its Chromium browser:
+
+```bash
+pip install ad-kit[images]
+playwright install chromium
+```
+
+Before running checks, ad-kit checks for Playwright and its Chromium browser.
+If either is missing, it offers to install the missing dependencies using `uv`
+in AD-Kit's current Python environment and Playwright's browser installer.
+Declining, an installation failure, or an unusable Chromium stops the assessment.
 
 When a command or host check cannot be completed, ad-kit preserves confirmed
 findings and lists incomplete checks in the console and HTML report. The JSON
@@ -93,9 +126,9 @@ includes them.
 | SMB | `ad-kit check smb` | SMB signing, SMBv1, anonymous shares, DC users, readable and writable shares |
 | AS-REP Roasting | `ad-kit check asreproast` | AS-REP roastable accounts + privileged membership |
 | Kerberoasting | `ad-kit check kerberoast` | Kerberoastable accounts + privileged membership |
-| AD CS | `ad-kit check adcs` | Certificate template/CA misconfigurations (ESC) |
+| AD CS | `ad-kit check adcs` | Certificate template/Certification Authority (CA) misconfigurations (ESC) |
 | NoPAC | `ad-kit check nopac` | NoPAC vulnerability on Domain Controllers |
-| DNS | `ad-kit check dns` | ADIDNS record creation permissions |
+| DNS | `ad-kit check dns` | Active Directory-integrated DNS (ADIDNS) record creation permissions |
 | Pre-Windows 2000 | `ad-kit check pre2k` | Pre-2000 computer account passwords |
 | Script Path | `ad-kit check script-path` | User logon script path write access (`scriptPath` remains supported) |
 | Privileged Groups | `ad-kit check privileged` | Privileged group membership + DCSync rights |
@@ -104,7 +137,7 @@ includes them.
 | Password Not Required | `ad-kit check password-not-required` | PASSWD_NOTREQD accounts |
 | Password Never Expires | `ad-kit check password-never-expires` | Non-expiring password accounts |
 | Machine Account Quota | `ad-kit check maq` | Machine account creation quota |
-| Tombstone | `ad-kit check tombstone` | Deleted AD object access |
+| Tombstone | `ad-kit check tombstone` | Deleted Active Directory (AD) object access |
 | Local Administrator | `ad-kit check local-admin` | Local admin access on domain hosts |
 | LDAP Info Exposure | `ad-kit check ldap-info` | Sensitive LDAP attribute exposure |
-| Authentication Coercion | `ad-kit check coercion` | Coercion attack paths + Print Spooler |
+| Authentication Coercion | `ad-kit check coercion` | Coercion attack paths |

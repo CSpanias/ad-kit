@@ -2,6 +2,7 @@ import io
 import struct
 from contextlib import nullcontext
 
+import pytest
 from impacket.ldap.ldaptypes import (
     ACCESS_ALLOWED_ACE,
     ACCESS_MASK,
@@ -16,19 +17,19 @@ from rich.console import Console
 
 from ad_kit.checks import scriptpath
 from ad_kit.commands.checks import hosts
+from ad_kit.core.exceptions import CheckExecutionError
+from ad_kit.core.finding import Finding
 
 
 def test_scriptpath_check_reports_paths_and_writable_scripts(monkeypatch):
-    commands = []
-
-    def fake_run_check(name, command, sensitive_values):
-        commands.append((name, command, sensitive_values))
-        return (
-            "GET-SCRI... 192.0.2.1 389 DC01 [+] User: OPAL_POPE "
-            "ScriptPath: test.ps1"
-        )
-
-    monkeypatch.setattr(scriptpath, "run_check", fake_run_check)
+    queries = []
+    monkeypatch.setattr(
+        scriptpath, "authenticated_ldap_search",
+        lambda *args: (queries.append(args) or [object()], "DC01"),
+    )
+    monkeypatch.setattr(scriptpath, "ldap_attributes", lambda _row: {
+        "samaccountname": [b"OPAL_POPE"], "scriptpath": [b"test.ps1"],
+    })
     monkeypatch.setattr(
         scriptpath,
         "_inspect_resolved_path",
@@ -53,18 +54,38 @@ def test_scriptpath_check_reports_paths_and_writable_scripts(monkeypatch):
     )
     assert results[0]["standard_user_writable"] == "Yes"
     assert [finding.id for finding in findings] == ["SCRIPT-001"]
-    assert commands[0][1] == [
-        "nxc",
-        "ldap",
-        "192.0.2.1",
-        "-u",
-        "poppy",
-        "-p",
-        "Password123!",
-        "-M",
-        "get-scriptpath",
+    assert findings[0].evidence == []
+    assert findings[0].evidence_in_commentary
+    table = findings[0].evidence_table
+    assert table.introduction == (
+        "The Standard User `poppy` was granted write or append access to "
+        "the following login script:"
+    )
+    assert table.columns == ("Asset", "Assigned User")
+    assert table.rows == [(r"\\192.0.2.1\NETLOGON\test.ps1", "OPAL_POPE")]
+    card = findings[0].screenshot_evidence[0]
+    assert card.fields == [
+        ("User", "OPAL_POPE"),
+        ("Script", r"\\192.0.2.1\NETLOGON\test.ps1"),
+        ("Access", "Write or append permitted"),
     ]
-    assert commands[0][2] == ["Password123!"]
+    assert queries == [(
+        "get-scriptpath", "192.0.2.1", "example.test", "poppy", "Password123!",
+        "(scriptPath=*)", ["sAMAccountName", "scriptPath"],
+    )]
+
+
+def test_scriptpath_rejects_missing_path_before_smb_checks(monkeypatch):
+    monkeypatch.setattr(scriptpath, "authenticated_ldap_search", lambda *_args: ([object()], "dc"))
+    monkeypatch.setattr(scriptpath, "ldap_attributes", lambda _row: {
+        "samaccountname": [b"alice"],
+    })
+    monkeypatch.setattr(
+        scriptpath, "_inspect_resolved_path",
+        lambda *_args: pytest.fail("SMB must not be queried for malformed LDAP results"),
+    )
+    with pytest.raises(CheckExecutionError, match="script path"):
+        scriptpath.scriptpath_check("dc", ["dc"], ["dc"], "example.test", "user", "password")
 
 
 def test_scriptpath_resolution_rejects_untrusted_unc_and_traversal():
@@ -123,9 +144,12 @@ def test_write_access_probe_opens_then_closes_without_writing():
         "test.ps1",
     )
 
-    assert result == ("Yes", None)
-    assert connection.opened_access == [scriptpath.FILE_WRITE_DATA]
-    assert connection.closed == [b"handle"]
+    assert result == ("Yes", None, ["write", "append"])
+    assert connection.opened_access == [
+        scriptpath.FILE_WRITE_DATA,
+        scriptpath.FILE_APPEND_DATA,
+    ]
+    assert connection.closed == [b"handle", b"handle"]
 
 
 def test_missing_script_file_is_reported_without_crashing(monkeypatch):
@@ -239,7 +263,7 @@ def test_raw_smb3_acl_error_is_reported_and_write_probe_continues(monkeypatch):
     )
     assert result["standard_user_writable"] == "Yes"
     assert "ACL query failed (NTSTATUS 0xC000000D)" in result["error"]
-    assert connection.closed == [b"handle", b"handle"]
+    assert connection.closed == [b"handle"] * 3
 
 
 def test_scriptpath_acl_failure_is_recorded_as_incomplete(monkeypatch, tmp_path):
@@ -268,8 +292,75 @@ def test_scriptpath_acl_failure_is_recorded_as_incomplete(monkeypatch, tmp_path)
         ("scriptPath", r"\\dc\NETLOGON\test.ps1", "ACL query failed (NTSTATUS 0xC000000D).")
     ]
     assert "ACL query failed" in output.getvalue()
+    assert "Notes" in output.getvalue()
     assert "WRITE_DATA" not in output.getvalue()
     assert "WRITE_DATA" in (tmp_path / "scriptpath-permissions.txt").read_text()
+
+
+@pytest.mark.parametrize("with_result", [False, True])
+def test_scriptpath_omits_empty_notes_column(monkeypatch, tmp_path, with_result):
+    output = io.StringIO()
+    monkeypatch.setattr(hosts, "console", Console(file=output, width=160))
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
+    })
+    monkeypatch.setattr(hosts, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(hosts, "get_evidence_dir", lambda: tmp_path)
+    row = {
+        "username": "alice", "script_path": "test.ps1", "resolved_path": "test.ps1",
+        "acl_entries": [], "standard_user_writable": "No", "error": "",
+    }
+    monkeypatch.setattr(
+        hosts, "scriptpath_check", lambda *_args: ([row] if with_result else [], [])
+    )
+    monkeypatch.setattr(hosts, "record_findings", lambda *_args: None)
+    hosts.run_scriptpath_checks("password")
+    assert "Notes" not in output.getvalue()
+    assert ("alice" if with_result else "No scriptPath values found") in output.getvalue()
+
+
+@pytest.mark.parametrize("with_finding", [False, True])
+@pytest.mark.parametrize("check_name", ["nopac", "scriptpath"])
+def test_host_check_tables_do_not_repeat_section_heading(
+    monkeypatch, tmp_path, check_name, with_finding
+):
+    output = io.StringIO()
+    monkeypatch.setattr(hosts, "console", Console(file=output, width=160))
+    monkeypatch.setattr(hosts, "print_section", lambda title: print(f"[{title}]", file=output))
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
+    })
+    monkeypatch.setattr(hosts, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(hosts, "record_findings", lambda *_args: None)
+    findings = [Finding("TEST-001", "Test", "", "", affected_assets=["dc"])] if with_finding else []
+    if check_name == "nopac":
+        monkeypatch.setattr(hosts, "nopac_check", lambda *_args: ([{
+            "dc_ip": "dc", "with_pac_size": 1800, "without_pac_size": 1700,
+            "status": "Vulnerable" if with_finding else "Not vulnerable",
+        }], findings))
+        hosts.run_nopac_checks("password")
+        heading, redundant_title, highlight = (
+            "NoPAC Check", "NoPAC Assessment", "NoPAC vulnerability detected",
+        )
+        assert "TGT with PAC (bytes)" in output.getvalue()
+    else:
+        monkeypatch.setattr(hosts, "get_evidence_dir", lambda: tmp_path)
+        monkeypatch.setattr(hosts, "scriptpath_check", lambda *_args: ([{
+            "username": "alice", "script_path": "test.ps1", "resolved_path": "test.ps1",
+            "acl_entries": [], "standard_user_writable": "Yes" if with_finding else "No",
+            "error": "",
+        }], findings))
+        hosts.run_scriptpath_checks("password")
+        heading, redundant_title, highlight = (
+            "User Logon Script Paths", "User Logon Script Paths",
+            "Logon script writable by Standard User",
+        )
+        assert "alice" in output.getvalue() and "test.ps1" in output.getvalue()
+    text = output.getvalue()
+    assert text.count(heading) == 1
+    if redundant_title != heading:
+        assert redundant_title not in text
+    assert highlight not in text
 
 
 def test_security_descriptor_without_dacl_is_reported_as_unrestricted():

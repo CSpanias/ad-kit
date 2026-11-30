@@ -2,22 +2,13 @@
 Checks for the status of built-in Active Directory accounts.
 """
 
-import re
 from typing import TypedDict
 
-from ad_kit.core.checks import parse_domain_sid, run_check
+from ad_kit.checks.ldap import domain_sid, sid_entries
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import load_finding, load_finding_definition
-from ad_kit.core.util import track_items
 from ad_kit.reporting.results import record_incomplete
-
-ACCOUNT_NAME_PATTERN = re.compile(r"\bsAMAccountName:[ \t]*([^\r\n]+)", re.IGNORECASE)
-ENABLED_PATTERN = re.compile(r"\bEnabled:\s*(Yes|No)\b", re.IGNORECASE)
-USER_SID_PATTERN = re.compile(
-    r"\bUser SID:\s*(S-1-5-21-(?:\d+-){3}\d+)\b",
-    re.IGNORECASE,
-)
 
 
 class BuiltinAccountResult(TypedDict):
@@ -27,30 +18,20 @@ class BuiltinAccountResult(TypedDict):
 
 
 def _account_status(
-    output: str,
-    expected_sid: str,
+    attributes: dict[str, list[bytes]],
 ) -> tuple[str, bool]:
-    account_name_match = ACCOUNT_NAME_PATTERN.search(output)
-    enabled_match = ENABLED_PATTERN.search(output)
-    sid_match = USER_SID_PATTERN.search(output)
-
-    if (
-        account_name_match is None
-        or not account_name_match.group(1).strip()
-        or enabled_match is None
-        or sid_match is None
-    ):
-        raise RuntimeError(
-            f"Could not determine the status of built-in account RID "
-            f"{expected_sid.rsplit('-', 1)[-1]} from NetExec output."
-        )
-
-    if sid_match.group(1).casefold() != expected_sid.casefold():
-        raise RuntimeError(
-            f"NetExec returned SID {sid_match.group(1)}; expected {expected_sid}."
-        )
-
-    return account_name_match.group(1).strip(), enabled_match.group(1).lower() == "yes"
+    names = attributes.get("samaccountname", [])
+    controls = attributes.get("useraccountcontrol", [])
+    if len(names) != 1 or len(controls) != 1:
+        raise ValueError("LDAP did not return a unique account name and status.")
+    name = names[0].decode("utf-8").strip()
+    control = controls[0].decode("ascii").strip()
+    if not name or not control.isascii() or not control.isdecimal():
+        raise ValueError("LDAP returned an invalid account name or status.")
+    flags = int(control)
+    if flags > 0xFFFFFFFF:
+        raise ValueError("LDAP returned an invalid account status.")
+    return name, not bool(flags & 2)
 
 
 def builtin_accounts_check(
@@ -69,47 +50,38 @@ def builtin_accounts_check(
 
     accounts: dict[str, BuiltinAccountResult] = {}
     try:
-        sid_output = run_check(
-            "builtin-account-domain-sid",
-            ["nxc", "ldap", dc_ip, "-u", username, "-p", password, "--get-sid"],
-            sensitive_values=[password],
-        )
-        domain_sid = parse_domain_sid(sid_output)
-    except (CheckExecutionError, RuntimeError) as exc:
+        sid = domain_sid("builtin-account-domain-sid", dc_ip, domain, username, password)
+    except CheckExecutionError as exc:
         record_incomplete("Built-in accounts", dc_ip, str(exc))
         return {
             "administrator": {"rid": 500, "account_name": "Unknown", "enabled": None},
             "guest": {"rid": 501, "account_name": "Unknown", "enabled": None},
         }, []
 
-    for account_key, rid in track_items((
+    targets = (
         ("administrator", 500),
         ("guest", 501),
-    ), "Built-in accounts"):
-        sid = f"{domain_sid}-{rid}"
+    )
+    try:
+        entries = sid_entries(
+            "builtin-account-status", dc_ip, domain, username, password,
+            [f"{sid}-{rid}" for _, rid in targets], ["sAMAccountName", "userAccountControl"],
+        )
+        search_error = None
+    except CheckExecutionError as exc:
+        entries = {}
+        search_error = str(exc)
+
+    for account_key, rid in targets:
+        account_sid = f"{sid}-{rid}"
         try:
-            lookup = run_check(
-                f"builtin-account-lookup-{rid}",
-                [
-                    "bloodyAD", "-u", username, "-p", password, "-d", domain,
-                    "--dc-ip", dc_ip, "get", "object", sid, "--attr", "sAMAccountName",
-                ],
-                sensitive_values=[password],
-            )
-            match = ACCOUNT_NAME_PATTERN.search(lookup)
-            if match is None or not match.group(1).strip():
-                raise RuntimeError(f"Could not resolve built-in account SID {sid}.")
-            output = run_check(
-                f"builtin-account-rid-{rid}",
-                [
-                    "nxc", "ldap", dc_ip, "-u", username, "-p", password,
-                    "-M", "whoami", "-o", f"USER={match.group(1).strip()}",
-                ],
-                sensitive_values=[password],
-            )
-            returned_name, enabled = _account_status(output, sid)
-        except (CheckExecutionError, RuntimeError) as exc:
-            record_incomplete("Built-in account", sid, str(exc))
+            if search_error is not None:
+                raise ValueError(search_error)
+            if account_sid not in entries:
+                raise ValueError("LDAP did not return the built-in account.")
+            returned_name, enabled = _account_status(entries[account_sid])
+        except ValueError as exc:
+            record_incomplete("Built-in account", account_sid, str(exc))
             accounts[account_key] = {"rid": rid, "account_name": "Unknown", "enabled": None}
             continue
 
@@ -133,18 +105,22 @@ def builtin_accounts_check(
             finding.commentary = finding.commentary.strip() + "\n\n" + guidance["commentary"]
         finding.remediation = finding.remediation.strip() + "\n\n" + guidance["remediation"]
         rid_label = "relative identifier (RID)" if name_is_administrator else "RID"
-        finding.evidence.append(
-            f"The built-in Administrator account with {rid_label} 500, named "
-            f"`{administrator['account_name']}`, was enabled."
+        finding.evidence_table = EvidenceTable(
+            f"The built-in Administrator account with {rid_label} 500 was enabled:",
+            ("Account", "sAMAccountName"),
+            [("Administrator", administrator["account_name"])],
         )
+        finding.evidence_in_commentary = True
         findings.append(finding)
 
     if guest["enabled"] is True:
         finding = load_finding("privileged_excessive", "PRIV-003")
-        finding.evidence.append(
-            f"The built-in Guest account with relative identifier (RID) 501, named "
-            f"`{guest['account_name']}`, was enabled."
+        finding.evidence_table = EvidenceTable(
+            "The built-in Guest account with relative identifier (RID) 501 was enabled:",
+            ("Account", "sAMAccountName"),
+            [("Guest", guest["account_name"])],
         )
+        finding.evidence_in_commentary = True
         findings.append(finding)
 
     return accounts, findings

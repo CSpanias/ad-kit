@@ -2,8 +2,9 @@ from rich.table import Table
 
 from ad_kit.checks.nopac import nopac_check
 from ad_kit.checks.scriptpath import scriptpath_check
-from ad_kit.core.checks import get_evidence_dir
+from ad_kit.core.checks import capture_check_evidence, format_check_evidence, get_evidence_dir
 from ad_kit.core.console import console, print_info, print_section
+from ad_kit.core.finding import ScreenshotStep
 from ad_kit.core.util import progress, require_session
 from ad_kit.reporting.results import record_findings, record_incomplete
 
@@ -27,20 +28,24 @@ def run_nopac_checks(
         return
 
     if std_pass is None:
+        console.print()
         std_pass = authenticate_standard_user(trailing_blank=False)
 
     dc_ips = sorted(set(session_data.get("dc_ips") or [session_data["dc_ip"]]))
 
     print_section("NoPAC Check")
 
-    with progress("Checking discovered Domain Controllers for NoPAC..."):
+    with capture_check_evidence() as evidence, progress(
+        "Checking discovered Domain Controllers for NoPAC..."
+    ):
         results, findings = nopac_check(
             dc_ips,
             standard_user,
             std_pass,
+            session_data["domain"],
         )
 
-    table = Table(title="NoPAC Assessment")
+    table = Table()
     table.add_column("Domain Controller", style="cyan")
     table.add_column("TGT with PAC (bytes)", style="green")
     table.add_column("TGT without PAC (bytes)", style="green")
@@ -70,6 +75,12 @@ def run_nopac_checks(
         )
 
     console.print(table)
+    for finding in findings:
+        names = {f"nopac-{host.replace(':', '-')}" for host in finding.affected_assets}
+        finding.screenshot_steps.extend(
+            ScreenshotStep("NoPAC ticket comparison", format_check_evidence(record), (r"^TGT (with|without) PAC size", r"^Result: Vulnerable"))
+            for record in evidence if record.name in names
+        )
     record_findings(findings)
 
 def run_scriptpath_checks(
@@ -87,6 +98,7 @@ def run_scriptpath_checks(
         return
 
     if std_pass is None:
+        console.print()
         std_pass = authenticate_standard_user(trailing_blank=False)
 
     dc_ips = sorted(set(session_data.get("dc_ips") or [session_data["dc_ip"]]))
@@ -104,12 +116,14 @@ def run_scriptpath_checks(
             std_pass,
         )
 
-    table = Table(title="User Logon Script Paths")
+    table = Table()
     table.add_column("User", style="cyan")
     table.add_column("ScriptPath", style="green")
     table.add_column("Resolved Path", style="yellow")
     table.add_column("Standard User Write", style="red")
-    table.add_column("Notes", style="white")
+    show_notes = any(result["error"] for result in results)
+    if show_notes:
+        table.add_column("Notes", style="white")
 
     if results:
         for result in results:
@@ -121,43 +135,62 @@ def run_scriptpath_checks(
                 if write_access == "No"
                 else "yellow"
             )
-            table.add_row(
+            row = [
                 result["username"],
                 result["script_path"],
                 result["resolved_path"],
                 f"[{status_style}]{write_access}[/{status_style}]",
-                result["error"] or "",
-            )
+            ]
+            if show_notes:
+                row.append(result["error"] or "")
+            table.add_row(*row)
     else:
         table.add_row(
             "No scriptPath values found",
             "",
             "",
             "N/A",
-            "",
         )
 
     console.print(table)
 
     evidence_lines: list[str] = []
+    screenshot_steps: list[ScreenshotStep] = []
     incomplete_paths: set[tuple[str, str]] = set()
     for result in results:
         if result["error"]:
             incomplete_paths.add((result["resolved_path"], result["error"]))
-        evidence_lines.extend(
-            [
-                f"User: {result['username']}",
-                f"ScriptPath: {result['script_path']}",
-                f"Resolved Path: {result['resolved_path']}",
+        lines = [
+            f"User: {result['username']}",
+            f"ScriptPath: {result['script_path']}",
+            f"Resolved Path: {result['resolved_path']}",
+            f"Standard User Write Access: {result['standard_user_writable']}",
+        ]
+        if result["acl_entries"]:
+            lines.append("ACL Entries:")
+            lines.extend(f"  {entry}" for entry in result["acl_entries"])
+        if result["error"]:
+            lines.append(f"Notes: {result['error']}")
+        evidence_lines.extend([
+            *lines[:4],
+            f"ACL Entries: {'; '.join(result['acl_entries']) or 'Unavailable'}",
+            f"Notes: {result['error'] or 'None'}",
+            "",
+        ])
+        if result["standard_user_writable"] == "Yes":
+            output = "\n".join(lines)
+            if std_pass:
+                output = output.replace(std_pass, "[REDACTED]")
+            screenshot_steps.append(ScreenshotStep(
+                "Writable logon script", output,
                 (
-                    "Standard User Write Access: "
-                    f"{result['standard_user_writable']}"
+                    r"^User:", r"^ScriptPath:", r"^Standard User Write Access: Yes",
+                    r"^  ALLOW S-1-1-0:", r"^  ALLOW S-1-5-11:", r"^  ALLOW S-1-5-32-545:",
                 ),
-                f"ACL Entries: {'; '.join(result['acl_entries']) or 'Unavailable'}",
-                f"Notes: {result['error'] or 'None'}",
-                "",
-            ]
-        )
+            ))
+    if len(screenshot_steps) > 1:
+        screenshot_steps[0].output += f"\n\n(+{len(screenshot_steps) - 1} more scripts)"
+        del screenshot_steps[1:]
     (get_evidence_dir() / "scriptpath-permissions.txt").write_text(
         "\n".join(evidence_lines),
         encoding="utf-8",
@@ -166,4 +199,6 @@ def run_scriptpath_checks(
     for path, error in sorted(incomplete_paths):
         record_incomplete("scriptPath", path, error, notify=False)
 
+    for finding in findings:
+        finding.screenshot_steps.extend(screenshot_steps)
     record_findings(findings)

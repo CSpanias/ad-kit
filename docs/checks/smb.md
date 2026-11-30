@@ -1,6 +1,6 @@
 # SMB Check
 
-Evaluates SMB signing, SMBv1, anonymous access, and Standard User read and
+Evaluates Server Message Block (SMB) signing, SMB version 1 (SMBv1), anonymous access, and Standard User read and
 write-related access to shares across discovered systems.
 
 ```bash
@@ -8,32 +8,40 @@ ad-kit check smb
 ```
 
 !!! info "Prerequisite"
-    Requires the Domain Controller and domain computer inventories from
+    Requires the Domain Controller (DC) and domain computer inventories from
     `ad-kit enum`. The share-access checks use a Standard User account.
 
-## Commands run
+## Probes
 
-ad-kit runs NetExec against the discovered hosts:
+ad-kit uses Impacket's
+[`SMBConnection`](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py)
+to negotiate SMB and test an empty-credential session, and its
+[`SRVS`](https://github.com/fortra/impacket/blob/master/impacket/dcerpc/v5/srvs.py)
+Remote Procedure Call (RPC) implementation to enumerate shares. On DCs, it also uses
+[`SAMR`](https://github.com/fortra/impacket/blob/master/impacket/dcerpc/v5/samr.py)
+RPC to enumerate account names. Share and user enumeration are independent and
+reuse the same empty-credential session, which may be anonymous, Guest-mapped,
+or of unverified identity.
 
-```bash
-nxc smb <host> -u '' -p '' --dns-server <dc_ip>
-nxc smb <host> -u '' -p '' --shares --dns-server <dc_ip>
-nxc smb <dc> -u '' -p '' --shares --users --dns-server <dc_ip>
-nxc smb <host> -u <username> -p <password> --shares --dns-server <dc_ip>
-```
+Names are resolved using the specified DC's Domain Name System (DNS) service. Computer accounts
+with confirmed missing A and AAAA records are skipped and counted in a console
+notice. DNS timeouts and other lookup errors are not treated as missing
+records. The account inventory remains unchanged.
 
-The anonymous enumeration commands run when the empty-credential login
-succeeds, including when it is mapped to a Guest session. User enumeration is
-restricted to discovered Domain Controllers.
+SMBv1 is probed separately. A failed negotiation that does not explicitly
+reject the protocol is reported as unknown, rather than as proof that SMBv1 is
+disabled.
+
 The share-access checks use the Standard User account and are prompted only
-when needed. SMB configuration is checked on Domain Controllers first, and
-their results are displayed before the remaining hosts are checked. Each batch
-and the subsequent share-access checks use up to four workers by default; use
-`--workers` to choose between one and 16. Share access is checked once per
-host. The console groups shares by host and reported permissions, omitting
-read-only `IPC$` and `print$` entries. Writable entries for these shares remain
-visible. Full command output remains in the evidence directory, and the
-omission does not affect findings.
+when needed. SMB configuration is checked on DCs first, and their results are
+displayed before the remaining hosts are checked. Each batch and the
+subsequent share-access checks use up to four workers by default; use
+`--workers` to choose between 1 and 16.
+
+Share access is checked once per host. The console groups shares by host and
+reported permissions, omitting read-only `IPC$` and `print$` entries. Writable
+entries for these shares remain visible. Probe evidence remains in the
+evidence directory, and the omission does not affect findings.
 
 ## What it checks
 
@@ -42,61 +50,84 @@ ad-kit records:
 - **SMB signing** - required or not.
 - **SMBv1** - enabled or not.
 - **Empty-credential enumeration** - whether share or user enumeration was
-  verified after an anonymous or Guest-mapped SMB session.
+  verified after an empty-credential SMB login, including sessions whose
+  identity could not be verified.
 - **Anonymous enumeration** - share counts on all hosts and account counts
-  on Domain Controllers, when enumeration succeeds.
+  on DCs, when enumeration succeeds.
 - **Share access** - readable and write-related share permissions reported for
-  the Standard User without writing any files. Only write-related permissions
-  generate a finding. Its evidence table groups shares by host and reported
-  permissions; write-related permissions alone do not prove direct file-write
-  access.
+  the Standard User by listing directories and opening existing share roots
+  with write-related access masks, without creating or changing files. Only
+  write-related permissions generate a finding. Its evidence table groups
+  shares by host and reported permissions; write-related permissions alone do
+  not prove direct file-write access.
+
+- **WRITE**: The share root accepted a generic write or add-file access
+  request, suggesting the user may be able to create files directly there.
+- **WRITE (ACL)**: The share root accepted a request to change its
+  discretionary access control list or ownership. This may allow the user to
+  grant themselves write access first, but direct file-write access was not
+  confirmed.
+- **WRITE (SUBDIR)**: The share root accepted a request to add a subdirectory.
+
+These are access checks, not attempts to change permissions or create files.
+Effective access may also depend on filesystem permissions and server-side
+controls.
 
 The signing, SMBv1, and anonymous checks are unauthenticated. The
 share-access checks use the Standard User account and are prompted only when
 needed.
 
 The host configuration table summarises signing, SMBv1, and anonymous
-enumeration counts in one row each. Unknown counts include hosts without usable
-results. A separate Guest column appears when enumeration succeeds through a
-Guest-mapped session.
+enumeration counts in one row each. Unknown counts include hosts without
+usable configuration results.
 
-Both tables report anonymous enumeration as **Enabled** when share names or
-users are observed, **Guest** when those results are obtained through a
-Guest-mapped session, and **Disabled** when empty-credential authentication is
-denied or all attempted enumerations complete without returning objects.
-Inconclusive results are **Unknown**. User enumeration is attempted only on
-DCs. The DC table includes share and user count columns only when the
-corresponding objects are observed on at least one DC. This status describes
-enumeration results, not whether a null session was established.
+The DC table reports anonymous enumeration as **Permitted** when share names
+or users are observed, including through Guest-mapped sessions. It reports
+**Disabled** for confirmed denial or completed empty results, and **Unknown**
+for incomplete results. The host summary uses the same distinction.
+
+An explicit share-access denial and a successful user check with no returned
+users do not create coverage gaps. Other incomplete checks remain recorded
+separately. User enumeration is attempted only on DCs. The DC table includes
+share and user count columns only when the corresponding objects are observed
+on at least one DC.
+
+This status describes enumeration results, not whether a null session was
+established. If SMB accepts empty credentials without identifying the session
+as null or Guest, ad-kit tries SMBv1 when available, and otherwise tests the
+accepted session without claiming a particular identity.
+
 The SMB signing and SMBv1 findings summarise the number of affected systems,
-including the number of Domain Controllers where applicable, rather than
-listing each host. Raw per-host command output remains in the evidence
-directory.
-Incomplete checks are also recorded in the HTML report. Enumeration counts
-reflect objects reported by NetExec, not whether shares are readable.
-Partially returned account counts are marked as incomplete.
-The anonymous-enumeration finding describes share names, user account
-information, or both according to the objects actually observed across hosts.
-It notes that enumeration does not prove access to share contents only when
-share names were observed. Its commentary summarises the number of affected
-systems and distinguishes null and Guest-mapped sessions. Its affected-assets
-and evidence sections are omitted from the report; raw per-host command output
+including the number of DCs where applicable, rather than listing each host.
+Per-host probe evidence remains in the evidence directory. Incomplete checks
+are also recorded in the HTML report.
+
+Enumeration counts reflect names returned by RPC, not whether shares are
+readable. Partially returned share and account counts are marked as
+incomplete.
+
+The anonymous-enumeration finding describes share names, user account names,
+or both according to the objects actually observed across hosts. It notes
+that enumeration does not prove access to share contents only when share
+names were observed. Its commentary summarises the number of affected systems
+and distinguishes null and Guest-mapped sessions. Its affected-assets and
+evidence sections are omitted from the report; per-host probe evidence
 remains in the evidence directory.
 
-For confirmed anonymous-enumeration findings, the console displays one current-run sample:
-up to ten anonymous user rows from a Domain Controller where available,
-falling back to share rows from a controller or another host. An excerpt
-without rows does not establish that enumeration was denied. Captured evidence
-for other hosts remains in the evidence directory.
+For confirmed anonymous-enumeration findings, the console displays one
+current-run sample showing the actual probe and observed names, limited to 10
+per list. It prefers a DC and falls back to another host with share names.
+Evidence for other hosts remains in the evidence directory.
 
-If a host or an individual enumeration command fails, ad-kit retains confirmed
+If a host or an individual enumeration probe fails, ad-kit retains confirmed
 results from other checks and hosts. The console summarises affected host
 counts beside the relevant configuration or share-access results; individual
-incomplete checks are listed in the HTML report. Domain
-Controllers without usable SMB configuration results are omitted from the DC
-table. Their absence does not establish whether they are offline, filtered,
-or otherwise unreachable. The share-access checks still attempt every
-discovered host.
+incomplete checks are listed in the HTML report.
+
+DCs without usable SMB configuration results are omitted from the DC table.
+Their absence does not establish whether they are offline, filtered, or
+otherwise unreachable. The share-access checks still attempt every eligible
+host, excluding computer accounts with confirmed missing DNS address records.
 
 ## How it works
 
@@ -106,14 +137,14 @@ derived from a session key established during authentication. Each side uses
 this hash to confirm that a message came from a peer holding the same key and
 was not modified in transit.
 
-Because NTLM provides no mutual authentication, an attacker positioned between
+Because NT LAN Manager (NTLM) provides no mutual authentication, an attacker positioned between
 a client and a server can forward the authentication exchange (relay). If the
 target does not require SMB signing, the relayed session can be used. If
 signing is required, the attacker cannot produce valid signatures without the
 session key, so the relayed session cannot be used.
 
-SMBv1 is the legacy version of the protocol and lacks the protections of SMBv2
-and SMBv3. It has been tied to several long-standing vulnerabilities and
+SMBv1 is the legacy version of the protocol and lacks the protections of SMB version 2 (SMBv2)
+and SMB version 3 (SMBv3). It has been tied to several long-standing vulnerabilities and
 should be disabled.
 
 ## Why it matters
@@ -137,8 +168,7 @@ should be disabled.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check.
-- [Impacket](https://github.com/fortra/impacket): SMB and RPC tooling.
+- [Impacket](https://github.com/fortra/impacket): used for SMB and RPC probes.
 - [smbmap](https://github.com/ShawnDEvans/smbmap): share enumeration and access.
 - [smbclient](https://www.samba.org/): SMB client for share interaction.
 - [enum4linux-ng](https://github.com/cddmp/enum4linux-ng): enumeration.

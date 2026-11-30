@@ -1,7 +1,7 @@
 # Password Never Expires Check
 
 Identifies enabled user accounts configured with a non-expiring password
-(`DONT_EXPIRE_PASSWD`).
+([`DONT_EXPIRE_PASSWD`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)).
 
 ```bash
 ad-kit check password-never-expires
@@ -10,21 +10,33 @@ ad-kit check password-never-expires
 !!! info "Prerequisite"
     Requires a valid Standard User account (authenticated).
 
-## Commands run
+## Probes and evidence
 
-ad-kit runs NetExec's
-[password-never-expires](https://www.netexec.wiki/ldap-protocol/password-never-expires)
-flag:
+AD-KIT uses Impacket's
+[`LDAPConnection`](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)
+to authenticate and search the domain naming context for the
+[`DONT_EXPIRE_PASSWD`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)
+flag. It records the Lightweight Directory Access Protocol (LDAP) filter and returned account
+names as evidence without recording the password. If the authenticated identity
+or search cannot be confirmed, the check is reported as incomplete.
 
-```bash
-nxc ldap <dc_ip> -u <username> -p <password> --password-never-expires
-```
+When affected accounts are found, AD-KIT uses Impacket to check their direct,
+nested, and primary-group membership in monitored privileged groups.
 
 ## What it checks
 
-ad-kit lists accounts with the `DONT_EXPIRE_PASSWD` flag set and reports enabled
+ad-kit lists accounts with the
+[`DONT_EXPIRE_PASSWD`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)
+flag set and reports enabled
 user accounts. Machine accounts (names ending in `$`) are excluded because their
-secrets rotate independently of this flag.
+secrets rotate independently of this flag. Disabled accounts are excluded.
+Failed or incomplete searches are reported as incomplete rather than as an
+empty result.
+
+When accounts are found, ad-kit queries the monitored privileged groups together
+and shows direct, nested, and primary-group memberships in an additional
+column and the finding evidence. Failed membership lookups are reported as
+incomplete without discarding the account finding.
 
 ## How it works
 
@@ -50,7 +62,7 @@ justified.
 
 ## Tooling
 
-- [NetExec](https://github.com/Pennyw0rth/NetExec): used by this check (`--password-never-expires`).
+- [Impacket](https://github.com/fortra/impacket): used for account and privileged-group searches.
 
 ## References
 
