@@ -1176,8 +1176,8 @@ def run_coercion_checks(
             "The following "
             f"{count_form(len(hosts), 'DC had', 'DCs had')} "
             "a reachable RPC interface for the following coercion techniques:",
-            ("Hostname", "Coercion Methods"),
-            [(host, ", ".join(coercible_dcs[host])) for host in hosts],
+            ("Domain Controller and methods",),
+            [(f"{host}: {', '.join(coercible_dcs[host])}",) for host in hosts],
         )
         finding.evidence_in_commentary = True
 
@@ -1194,7 +1194,6 @@ def run_coercion_checks(
                 if method in coercible_dcs.get(host, []):
                     lines.append((host, line))
 
-        screenshot_table = None
         if record is not None and lines:
             print_section("Authentication Coercion - Command Evidence")
             sample_host = lines[0][0]
@@ -1202,41 +1201,15 @@ def run_coercion_checks(
             sample = "\n".join(sample_lines)
             output = format_check_evidence(record, sample)
             console.print(output, markup=False, highlight=False)
-            additional_hosts = len(coercible_dcs) - 1
-            omission_note = ""
-            if additional_hosts:
-                host_noun = count_form(
-                    additional_hosts,
-                    "additional Domain Controller",
-                    "additional Domain Controllers",
-                )
-                verb = "is" if additional_hosts == 1 else "are"
-                omission_note = (
-                    f"{additional_hosts} {host_noun} {verb} listed in the finding evidence."
-                )
-            screenshot_table = EvidenceTable(
-                "Example Domain Controller and reported methods:",
-                ("Hostname", "Coercion Methods"),
-                [(sample_host, ", ".join(coercible_dcs[sample_host]))],
-                omission_note=omission_note,
-            )
             findings[0].screenshot_steps.append(ScreenshotStep(
                 "Authentication coercion results", output, (r"VULNERABLE",),
             ))
-        methods = sorted({
-            method for techniques in coercible_dcs.values() for method in techniques
-        })
-        _apply_finding_presentation(
-            findings[0], "Domain Controllers and methods", evidence,
-            {"coercion-plus"},
-            screenshot_table=screenshot_table,
-            notes=(
-                "**Probe result**:\n\n"
-                "- Domain Controllers reporting reachable interfaces: "
-                f"{_inline_code(str(len(coercible_dcs)))}\n"
-                f"- Reported methods: {_inline_code(', '.join(methods))}\n"
-                "- No coercion request was sent.",
-            ),
+        findings[0].technical_details = (
+            "- NetExec's `coerce_plus` module checked RPC interface reachability using "
+            "authenticated connections "
+            "([https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py]"
+            "(https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py)).\n"
+            "- No coercion request was sent; outbound authentication was not verified."
         )
 
     record_findings(findings)

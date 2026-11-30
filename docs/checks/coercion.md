@@ -26,18 +26,18 @@ available; otherwise, it keeps the activity spinner.
 ## What it checks
 
 ad-kit reports which coercion-related Remote Procedure Call (RPC) interfaces are reachable
-(`coerce_plus`: PrinterBug, PetitPotam, DFSCoerce, and MSEven). PrinterBug is
+(including PrinterBug, PetitPotam, DFSCoerce, ShadowCoerce, and MSEven). PrinterBug is
 reported only when `coerce_plus` confirms it, so a separate Print Spooler
 check is not run. For each technique, `coerce_plus` connects to the relevant
-named pipe and binds to its RPC interface using the Standard User's
+RPC endpoint and binds to its interface using the Standard User's
 credentials; it does not send a coercion request or trigger outbound
 authentication, so a result confirms reachability, not an observed callback.
 
-The table lists affected DCs and the reachable coercion interfaces for each
-host. When a finding is present and matching output is available, redacted
-commands and matching result lines are shown for one DC; full evidence
-remains available on disk. The finding evidence lists detected methods by
-hostname.
+The finding lists affected DCs and the reachable coercion interfaces for each
+host. When matching output is available, a screenshot shows the redacted
+command and matching NetExec result lines for one DC; full evidence remains
+available on disk. Technical details describe the module and the limits of
+the test.
 
 ## How it works
 

@@ -27,7 +27,7 @@ from ad_kit.core.checks import CheckEvidence, append_captured_evidence, capture_
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import format_counted_commentary
-from ad_kit.reporting.html import render_html
+from ad_kit.reporting.html import render_html, screenshot_card_image_pages
 from ad_kit.reporting.json import integration_finding
 from ad_kit.reporting.markdown import format_finding_sections
 
@@ -1378,9 +1378,13 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, has_finding)
     assert "DC2 VULNERABLE" not in text
     assert "password" not in text
     if has_finding:
+        assert len(recorded[0].screenshot_steps) == 1
+        assert len(screenshot_card_image_pages(recorded[0])) == 1
         preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
         preview = preview.split("</details>")[0]
         assert "VULNERABLE, DFSCoerce" in preview
+        assert "Domain Controllers and methods" not in preview
+        assert 'class="screenshot-table"' not in preview
         assert "DC2 VULNERABLE" not in preview and "password" not in preview
 
 
@@ -1404,32 +1408,41 @@ def test_coercion_methods_are_shown_for_each_host(monkeypatch):
     assert any("DC1" in line and "PetitPotam, PrinterBug" in line for line in lines)
     assert any("DC2" in line and "DFSCoerce" in line for line in lines)
     table = recorded_findings[0].evidence_table
-    assert table.columns == ("Hostname", "Coercion Methods")
+    assert table.columns == ("Domain Controller and methods",)
     finding = recorded_findings[0]
     assert finding.affected_assets == ["dc1", "dc2"]
     assert "identified two\nsystems exposing" in finding.commentary
     markdown = format_finding_sections(finding)["Commentary"]
     assert "Domain Controller (DC)" in finding.commentary
     assert "The following DCs had" in markdown
-    assert "| Hostname | Coercion Methods |" in markdown
-    assert "| DC1 | PetitPotam, PrinterBug |" in markdown
-    assert "| DC2 | DFSCoerce |" in markdown
+    assert "- DC1: PetitPotam, PrinterBug" in markdown
+    assert "- DC2: DFSCoerce" in markdown
     assert "1. Domain Controller" not in markdown
     html = render_html([finding])
-    assert "<th>Hostname</th><th>Coercion Methods</th>" in html
-    assert "<td>DC1</td><td>PetitPotam, PrinterBug</td>" in html
-    assert "<td>DC2</td><td>DFSCoerce</td>" in html
+    assert "<li>DC1: PetitPotam, PrinterBug</li>" in html
+    assert "<li>DC2: DFSCoerce</li>" in html
+    assert (
+        "- NetExec's `coerce_plus` module checked RPC interface reachability using "
+        "authenticated connections "
+        "([https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py]"
+        "(https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py)).\n"
+        "- No coercion request was sent; outbound authentication was not verified."
+    ) == finding.technical_details
+    assert finding.technical_details in markdown
+    assert finding.technical_details in integration_finding(finding)["description"]
+    assert '<h4>Technical details</h4>' in html
+    assert 'href="https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py"' in html
 
 
-def test_coercion_evidence_table_escapes_cells():
+def test_coercion_evidence_list_escapes_items():
     finding = privileged.load_finding("coercion", "COERCE-001")
     finding.evidence_table = privileged.EvidenceTable(
-        "Detected methods:", ("Hostname", "Coercion Methods"), [("DC|1", "<method>")]
+        "Detected methods:", ("Domain Controller and methods",), [("DC|1: <method>",)]
     )
     markdown = format_finding_sections(finding)["Evidence"]
-    assert r"| DC\|1 | &lt;method&gt; |" in markdown
+    assert "- DC|1: &lt;method&gt;" in markdown
     html = render_html([finding])
-    assert "<td>DC|1</td><td>&lt;method&gt;</td>" in html
+    assert "<li>DC|1: &lt;method&gt;</li>" in html
 
 
 def test_coercion_commentary_combines_explanation_and_examples():
