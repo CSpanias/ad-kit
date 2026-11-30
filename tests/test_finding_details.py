@@ -1312,7 +1312,9 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, has_finding)
     monkeypatch.setattr(privileged, "print_section", lambda title: print(title, file=output))
     monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(privileged, "record_findings", recorded.extend)
-    monkeypatch.setattr(privileged, "require_session", lambda: {"standard_user": "user"})
+    monkeypatch.setattr(
+        privileged, "require_session", lambda: {"standard_user": "user", "dc_ip": "192.0.2.1"}
+    )
     monkeypatch.setattr(privileged, "coercion_check", lambda *_args: {
         "coercion_dcs": {
             "DC1": ["DFSCoerce", "MSEven", "PetitPotam"], "DC2": ["other"],
@@ -1357,7 +1359,9 @@ def test_coercion_methods_are_shown_for_each_host(monkeypatch):
     monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
     monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(privileged, "record_findings", recorded_findings.extend)
-    monkeypatch.setattr(privileged, "require_session", lambda: {"standard_user": "user"})
+    monkeypatch.setattr(
+        privileged, "require_session", lambda: {"standard_user": "user", "dc_ip": "192.0.2.1"}
+    )
     monkeypatch.setattr(privileged, "coercion_check", lambda *_args: {
         "coercion_dcs": {"DC1": ["PetitPotam", "PrinterBug"], "DC2": ["DFSCoerce"]},
     })

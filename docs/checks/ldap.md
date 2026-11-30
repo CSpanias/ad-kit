@@ -9,8 +9,8 @@ ad-kit check ldap
 ```
 
 !!! info "Prerequisite"
-    Requires the DC hostname inventory from `ad-kit enum`. The
-    check itself is unauthenticated.
+    Requires the DC hostname inventory and selected DC IP from `ad-kit enum`.
+    The check itself is unauthenticated.
 
 ## Probes and evidence
 
@@ -23,6 +23,10 @@ directly:
   password. It compares responses to missing and invalid channel binding tokens;
   these probes may generate failed-logon events.
 - It performs a paged LDAP user search after an empty-credential NTLM/SASL bind.
+
+DC hostnames are resolved using the selected DC as the DNS server. Failed
+lookups are reported as incomplete for the affected controller without
+preventing checks of other controllers.
 
 Anonymous enumeration is marked as permitted only when the search returns
 user entries. A successful zero-result search or an explicit search rejection

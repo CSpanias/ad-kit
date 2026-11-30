@@ -1,5 +1,6 @@
 """LDAP-related assessment checks."""
 
+import ipaddress
 import re
 import secrets
 import threading
@@ -8,6 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Literal, TypedDict
 
+import dns.exception
 from impacket.ldap.ldap import LDAPConnection, LDAPSearchError, LDAPSessionError
 from impacket.ldap.ldapasn1 import (
     Control,
@@ -20,6 +22,7 @@ from impacket.ldap.ldapasn1 import (
 from OpenSSL import SSL
 from pyasn1.error import PyAsn1Error
 
+from ad_kit.checks.smb import _resolve_host
 from ad_kit.core.checks import (
     CheckEvidence,
     append_captured_evidence,
@@ -400,10 +403,10 @@ class LDAPResult(TypedDict):
 
 
 def _connect(
-    host: str, base_dn: str, *, tls: bool = False, signing: bool = False
+    host: str, base_dn: str, *, address: str, tls: bool = False, signing: bool = False
 ) -> LDAPConnection:
     scheme = "ldaps" if tls else "ldap"
-    return LDAPConnection(f"{scheme}://{host}", baseDN=base_dn, signing=signing)
+    return LDAPConnection(f"{scheme}://{host}", baseDN=base_dn, dstIp=address, signing=signing)
 
 
 def _diagnostic(error: str, code: str) -> bool:
@@ -411,11 +414,12 @@ def _diagnostic(error: str, code: str) -> bool:
 
 
 def _cbt_bind(
-    host: str, domain: str, base_dn: str, username: str, password: str, *, invalid: bool
+    host: str, domain: str, base_dn: str, username: str, password: str, *,
+    address: str, invalid: bool,
 ) -> tuple[str, str]:
     connection = None
     try:
-        connection = _connect(host, base_dn, tls=True)
+        connection = _connect(host, base_dn, address=address, tls=True)
         if not hasattr(connection, "channel_binding_value"):
             return "unknown", "Impacket does not expose a channel binding value"
         if invalid:
@@ -440,10 +444,14 @@ def _cbt_bind(
             connection.close()
 
 
-def _channel_binding(host: str, domain: str, base_dn: str) -> tuple[str, list[str]]:
+def _channel_binding(
+    host: str, domain: str, base_dn: str, *, address: str
+) -> tuple[str, list[str]]:
     username = "adk" + secrets.token_hex(8)
     password = secrets.token_hex(16)
-    first, response = _cbt_bind(host, domain, base_dn, username, password, invalid=False)
+    first, response = _cbt_bind(
+        host, domain, base_dn, username, password, address=address, invalid=False
+    )
     evidence = [
         f"Channel binding: LDAPS NTLM bind with test identity {username} and no CBT",
         f"Response: {response}",
@@ -453,7 +461,9 @@ def _channel_binding(host: str, domain: str, base_dn: str) -> tuple[str, list[st
     if first not in {"success", "invalid-credentials"}:
         return _UNKNOWN, evidence
 
-    second, response = _cbt_bind(host, domain, base_dn, username, password, invalid=True)
+    second, response = _cbt_bind(
+        host, domain, base_dn, username, password, address=address, invalid=True
+    )
     evidence.extend(["Channel binding: repeat with an invalid CBT", f"Response: {response}"])
     if second == "cbt-rejected":
         return "When Supported", evidence
@@ -495,7 +505,7 @@ def _anonymous_user_summary(results: list[LDAPResult]) -> str:
 
 
 def _check_controller(
-    dc_hostname: str, domain: str,
+    dc_hostname: str, domain: str, dns_server: str,
 ) -> tuple[LDAPResult, list[tuple[str, str]], list[CheckEvidence]]:
     base_dn = ",".join(f"DC={label}" for label in domain.split("."))
     result: LDAPResult = {
@@ -507,13 +517,21 @@ def _check_controller(
     }
     incomplete: list[tuple[str, str]] = []
     evidence: list[CheckEvidence] = []
+    try:
+        address = _resolve_host(dc_hostname, dns_server, domain)
+    except (dns.exception.DNSException, OSError, ValueError) as exc:
+        reason = f"DNS resolution failed: {exc}"
+        output = f"Target: {dc_hostname}\n{reason}"
+        name = f"ldap-{dc_hostname}"
+        (get_evidence_dir() / f"{name}.txt").write_text(output + "\n", encoding="utf-8")
+        return result, [("LDAP DNS lookup", reason)], [CheckEvidence(name, [], output, "")]
     details = [
         f"Target: {dc_hostname}",
         "LDAP signing: unsigned NTLM/SASL bind with empty username and password",
     ]
     connection = None
     try:
-        connection = _connect(dc_hostname, base_dn)
+        connection = _connect(dc_hostname, base_dn, address=address)
         connection.login(domain=domain)
         result["signing"] = "[red]✗ Not Required[/red]"
         details.append("Response: bind succeeded")
@@ -527,7 +545,9 @@ def _check_controller(
         if connection is not None:
             connection.close()
 
-    result["channel_binding"], cbt_details = _channel_binding(dc_hostname, domain, base_dn)
+    result["channel_binding"], cbt_details = _channel_binding(
+        dc_hostname, domain, base_dn, address=address
+    )
     details.extend(cbt_details)
     if result["channel_binding"] == _UNKNOWN:
         incomplete.append(("LDAP channel binding", cbt_details[-1]))
@@ -552,7 +572,7 @@ def _check_controller(
     connection = None
     bound = False
     try:
-        connection = _connect(dc_hostname, base_dn, signing=True)
+        connection = _connect(dc_hostname, base_dn, address=address, signing=True)
         connection.login(domain=domain)
         bound = True
         details.append("Bind response: success")
@@ -598,16 +618,28 @@ def _check_controller(
 
 def ldap_check() -> tuple[list[LDAPResult], list[Finding]]:
     """Check each discovered Domain Controller and aggregate findings."""
-    domain = require_session().get("domain")
+    session = require_session()
+    domain = session.get("domain")
     if not isinstance(domain, str) or not re.fullmatch(
         r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", domain.rstrip(".")
     ):
         raise ValueError("A valid domain is required in session metadata. Run 'ad-kit enum'.")
     domain = domain.rstrip(".")
+    dns_server = session.get("dc_ip")
+    if not isinstance(dns_server, str) or not dns_server.strip():
+        raise ValueError(
+            "A Domain Controller IP is required in session metadata. Run 'ad-kit enum'."
+        )
+    try:
+        dns_server = str(ipaddress.ip_address(dns_server.strip()))
+    except ValueError as exc:
+        raise ValueError(
+            "A valid Domain Controller IP is required in session metadata. Run 'ad-kit enum'."
+        ) from exc
     results = []
     for result, incomplete, evidence in parallel_items(
         unique_hosts(load_dc_hostnames()), "LDAP domain controllers",
-        lambda host: _check_controller(host, domain),
+        lambda host: _check_controller(host, domain, dns_server),
     ):
         append_captured_evidence(evidence)
         for check, reason in incomplete:

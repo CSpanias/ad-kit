@@ -114,9 +114,7 @@ def check_preflight(modules: list[str]) -> None:
             missing = True
 
     if session is not None:
-        required_session = [("domain", "domain")]
-        if any(module != "ldap" for module in modules):
-            required_session.append(("dc_ip", "Domain Controller IP"))
+        required_session = [("domain", "domain"), ("dc_ip", "Domain Controller IP")]
         for key, label in required_session:
             if not isinstance(session.get(key), str) or not session[key].strip():
                 print_warning(f"Assessment session has no {label}. Run 'ad-kit enum'.")

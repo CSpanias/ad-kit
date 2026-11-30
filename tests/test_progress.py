@@ -256,11 +256,18 @@ def test_coercion_runs_only_coerce_plus(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(
         coercion, "run_check",
-        lambda name, command, **kwargs: calls.append((name, command[-1], kwargs))
+        lambda name, command, **kwargs: calls.append((name, command, kwargs))
         or "SMB 192.0.2.1 445 DC1 VULNERABLE, PrinterBug",
     )
     monkeypatch.setattr(coercion, "get_artefacts_dir", lambda: tmp_path)
-    result = coercion.coercion_check("user", "password")
+    result = coercion.coercion_check("user", "password", "192.0.2.1")
 
-    assert calls == [("coercion-plus", "coerce_plus", {"nxc_progress": True})]
+    assert calls == [(
+        "coercion-plus",
+        [
+            "nxc", "smb", str(tmp_path / "dc-hostnames.txt"), "-u", "user", "-p", "password",
+            "--dns-server", "192.0.2.1", "-M", "coerce_plus",
+        ],
+        {"nxc_progress": True},
+    )]
     assert result == {"coercion_dcs": {"DC1": ["PrinterBug"]}}

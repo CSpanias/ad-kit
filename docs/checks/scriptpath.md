@@ -22,6 +22,8 @@ The resolved Server Message Block (SMB) paths are then inspected using write-cap
 in-process - no separate shell command).
 If an access control list (ACL) query fails, ad-kit records the incomplete check and still attempts
 the write-access probe where possible.
+Explicit DC hostnames in paths are resolved using the selected DC's DNS server;
+failed lookups leave the affected path incomplete.
 The console shows access status and adds a Notes column when there are errors;
 detailed ACL entries are
 preserved in `ad-kit/evidence/scriptpath-permissions.txt`.

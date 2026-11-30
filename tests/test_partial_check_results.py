@@ -248,9 +248,11 @@ def test_smb_configuration_warnings_precede_share_access(monkeypatch, tmp_path):
 def test_ldap_and_nopac_continue_after_failed_controller(monkeypatch, tmp_path):
     results.reset()
     monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: ["DC1.EXAMPLE", "DC2.EXAMPLE"])
-    monkeypatch.setattr(ldap, "require_session", lambda: {"domain": "example.test"})
+    monkeypatch.setattr(
+        ldap, "require_session", lambda: {"domain": "example.test", "dc_ip": "192.0.2.1"}
+    )
 
-    def ldap_check(host, _domain):
+    def ldap_check(host, _domain, _dns_server):
         failed = host == "DC2.EXAMPLE"
         return ({
             "dc_hostname": host,

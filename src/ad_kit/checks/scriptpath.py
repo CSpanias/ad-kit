@@ -5,6 +5,7 @@ User logon script path and permission assessment.
 from pathlib import PureWindowsPath
 from typing import Literal, NotRequired, TypedDict
 
+import dns.exception
 from impacket.ldap.ldaptypes import SR_SECURITY_DESCRIPTOR
 from impacket.nt_errors import STATUS_NOT_SUPPORTED
 from impacket.smb import (
@@ -28,6 +29,7 @@ from impacket.smb3structs import (
 from impacket.smbconnection import SessionError, SMBConnection
 
 from ad_kit.checks.ldap import authenticated_ldap_search, ldap_attributes
+from ad_kit.checks.smb import _resolve_host
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotEvidence
 from ad_kit.core.findings import load_finding
@@ -307,6 +309,7 @@ def _inspect_resolved_path(
     username: str,
     password: str,
     domain: str,
+    dc_ip: str,
 ) -> _PathPermission:
     connection: SMBConnection | None = None
     tree_id: int | None = None
@@ -323,7 +326,8 @@ def _inspect_resolved_path(
         account, account_domain = account.rsplit("@", 1)
 
     try:
-        connection = SMBConnection(server, server, timeout=10)
+        address = _resolve_host(server, dc_ip, domain)
+        connection = SMBConnection(server, address, timeout=10)
         connection.login(account, password, account_domain)
         tree_id = connection.connectTree(share)
 
@@ -350,7 +354,7 @@ def _inspect_resolved_path(
             )
             if probe_error:
                 errors.append(probe_error)
-    except (OSError, SessionError) as error:
+    except (dns.exception.DNSException, OSError, SessionError, ValueError) as error:
         errors.append(str(error))
     finally:
         if connection is not None:
@@ -452,6 +456,7 @@ def scriptpath_check(
                     username,
                     password,
                     domain,
+                    dc_ip,
                 )
             permission = permission_cache[cache_key]
             resolved_path = f"\\\\{server}\\{share}\\{relative_path}"

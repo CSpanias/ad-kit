@@ -31,6 +31,7 @@ def extract_hostname(
 def coercion_check(
     username: str,
     password: str,
+    dc_ip: str,
 ) -> dict:
     """
     Identify Domain Controllers exposing authentication coercion techniques.
@@ -45,6 +46,9 @@ def coercion_check(
         password:
             LDAP password.
 
+        dc_ip:
+            DNS server for resolving Domain Controller hostnames.
+
     Returns:
         Dictionary containing identified coercion techniques per DC.
     """
@@ -56,7 +60,10 @@ def coercion_check(
 
     coercion_output = run_check(
         "coercion-plus",
-        ["nxc", "smb", targets, "-u", username, "-p", password, "-M", "coerce_plus"],
+        [
+            "nxc", "smb", targets, "-u", username, "-p", password,
+            "--dns-server", dc_ip, "-M", "coerce_plus",
+        ],
         nxc_progress=True,
     )
 

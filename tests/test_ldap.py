@@ -1,6 +1,8 @@
 import threading
 from contextvars import copy_context
 
+import dns.exception
+import dns.resolver
 import pytest
 from impacket.ldap.ldap import LDAPSearchError, LDAPSessionError
 from impacket.ldap.ldapasn1 import SearchResultEntry
@@ -270,12 +272,15 @@ def test_sid_lookup_uses_authenticated_paged_search_and_redacts_errors(monkeypat
 def test_channel_binding_interprets_both_probe_responses(monkeypatch, first, second, expected):
     calls = []
 
-    def bind(host, domain, base_dn, username, password, *, invalid):
+    def bind(host, domain, base_dn, username, password, *, address, invalid):
+        assert address == "192.0.2.10"
         calls.append((username, password, invalid))
         return (second if invalid else first), "server response"
 
     monkeypatch.setattr(ldap, "_cbt_bind", bind)
-    status, evidence = ldap._channel_binding("dc", "example.test", "DC=example,DC=test")
+    status, evidence = ldap._channel_binding(
+        "dc", "example.test", "DC=example,DC=test", address="192.0.2.10"
+    )
 
     assert status == expected
     assert len(calls) == (1 if second is None else 2)
@@ -295,7 +300,8 @@ def test_cbt_bind_classifies_ldap_errors_and_closes(monkeypatch, message, expect
     monkeypatch.setattr(ldap, "_connect", lambda *_args, **_kwargs: connection)
 
     status, response = ldap._cbt_bind(
-        "dc", "example.test", "DC=example,DC=test", "test-user", "test-password", invalid=True
+        "dc", "example.test", "DC=example,DC=test", "test-user", "test-password",
+        address="192.0.2.10", invalid=True,
     )
 
     assert status == expected
@@ -310,7 +316,8 @@ def test_cbt_tls_failure_is_unknown(monkeypatch):
 
     monkeypatch.setattr(ldap, "_connect", fail)
     status, response = ldap._cbt_bind(
-        "dc", "example.test", "DC=example,DC=test", "user", "password", invalid=False
+        "dc", "example.test", "DC=example,DC=test", "user", "password",
+        address="192.0.2.10", invalid=False,
     )
     assert status == "unknown"
     assert "TLS unavailable" in response
@@ -330,15 +337,20 @@ def test_user_search_uses_empty_sasl_bind_and_records_actual_results(
     users = Connection(search_error=error, rows=rows)
     calls = []
 
-    def connect(host, base_dn, *, tls=False, signing=False):
-        calls.append((host, base_dn, tls, signing))
+    def connect(host, base_dn, *, address, tls=False, signing=False):
+        calls.append((host, base_dn, address, tls, signing))
         return users if signing else signing_connection
 
     signing_connection = signing
     monkeypatch.setattr(ldap, "_connect", connect)
-    monkeypatch.setattr(ldap, "_channel_binding", lambda *_args: ("Always", ["CBT response"]))
+    monkeypatch.setattr(ldap, "_resolve_host", lambda *_args: "192.0.2.10")
+    monkeypatch.setattr(
+        ldap, "_channel_binding", lambda *_args, **_kwargs: ("Always", ["CBT response"])
+    )
     monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
-    result, failures, evidence = ldap._check_controller("dc.example.test", "example.test")
+    result, failures, evidence = ldap._check_controller(
+        "dc.example.test", "example.test", "192.0.2.1"
+    )
 
     assert result["anonymous_bind"] == expected
     assert result["anonymous_users"] == count
@@ -349,8 +361,8 @@ def test_user_search_uses_empty_sasl_bind_and_records_actual_results(
         "sAMAccountName", "description", "badPwdCount", "pwdLastSet"
     ]
     assert calls == [
-        ("dc.example.test", "DC=example,DC=test", False, False),
-        ("dc.example.test", "DC=example,DC=test", False, True),
+        ("dc.example.test", "DC=example,DC=test", "192.0.2.10", False, False),
+        ("dc.example.test", "DC=example,DC=test", "192.0.2.10", False, True),
     ]
     assert signing.closed and users.closed
     output = evidence[1].stdout
@@ -372,10 +384,13 @@ def test_anonymous_ldap_evidence_escapes_control_characters(monkeypatch, tmp_pat
         ldap, "_connect",
         lambda *_args, signing=False, **_kwargs: users if signing else signing_connection,
     )
-    monkeypatch.setattr(ldap, "_channel_binding", lambda *_args: ("Always", ["CBT response"]))
+    monkeypatch.setattr(ldap, "_resolve_host", lambda *_args: "192.0.2.10")
+    monkeypatch.setattr(
+        ldap, "_channel_binding", lambda *_args, **_kwargs: ("Always", ["CBT response"])
+    )
     monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
 
-    _, _, evidence = ldap._check_controller("dc.example.test", "example.test")
+    _, _, evidence = ldap._check_controller("dc.example.test", "example.test", "192.0.2.1")
 
     assert "\n  élise\\n\\x1b\\\\\n" in evidence[1].stdout + "\n"
 
@@ -386,10 +401,13 @@ def test_failed_bind_cannot_be_reported_as_disabled(monkeypatch, tmp_path):
     monkeypatch.setattr(
         ldap, "_connect", lambda *_args, **kwargs: users if kwargs.get("signing") else signing
     )
-    monkeypatch.setattr(ldap, "_channel_binding", lambda *_args: (UNKNOWN, ["TLS failure"]))
+    monkeypatch.setattr(ldap, "_resolve_host", lambda *_args: "192.0.2.10")
+    monkeypatch.setattr(
+        ldap, "_channel_binding", lambda *_args, **_kwargs: (UNKNOWN, ["TLS failure"])
+    )
     monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
 
-    result, incomplete, _ = ldap._check_controller("dc", "example.test")
+    result, incomplete, _ = ldap._check_controller("dc", "example.test", "192.0.2.1")
     assert result["signing"] == "Enforced"
     assert result["channel_binding"] == UNKNOWN
     assert result["anonymous_bind"] == UNKNOWN
@@ -421,14 +439,16 @@ def test_controller_combines_direct_probes_and_evidence(monkeypatch, tmp_path, p
             ):
                 raise LDAPSessionError(errorString="invalidCredentials: data 80090346")
 
-    def connect(_host, _base_dn, *, tls=False, signing=False):
+    def connect(_host, _base_dn, *, address, tls=False, signing=False):
+        assert address == "192.0.2.10"
         connection = ProbeConnection(tls, signing)
         connections.append(connection)
         return connection
 
     monkeypatch.setattr(ldap, "_connect", connect)
+    monkeypatch.setattr(ldap, "_resolve_host", lambda *_args: "192.0.2.10")
     monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
-    result, incomplete, evidence = ldap._check_controller("dc", "example.test")
+    result, incomplete, evidence = ldap._check_controller("dc", "example.test", "192.0.2.1")
 
     assert result["signing"] == "[red]✗ Not Required[/red]"
     assert result["channel_binding"] == expected
@@ -451,10 +471,12 @@ def test_controller_combines_direct_probes_and_evidence(monkeypatch, tmp_path, p
 def test_ldap_findings_keep_existing_commentary(monkeypatch, count, noun, count_word):
     asset = "asset" if count == 1 else "assets"
     hosts = [f"DC{i}" for i in range(count)]
-    monkeypatch.setattr(ldap, "require_session", lambda: {"domain": "example.test"})
+    monkeypatch.setattr(
+        ldap, "require_session", lambda: {"domain": "example.test", "dc_ip": "192.0.2.1"}
+    )
     monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: hosts)
     monkeypatch.setattr(ldap, "record_incomplete", lambda *_args: None)
-    monkeypatch.setattr(ldap, "_check_controller", lambda host, _domain: ({
+    monkeypatch.setattr(ldap, "_check_controller", lambda host, _domain, _dns_server: ({
         "dc_hostname": host,
         "signing": "[red]✗ Not Required[/red]",
         "channel_binding": "[red]✗ Not Enforced[/red]",
@@ -496,12 +518,15 @@ def test_ldap_findings_keep_existing_commentary(monkeypatch, count, noun, count_
 def test_ldap_parallel_controllers_keep_evidence_and_incomplete_results(monkeypatch):
     barrier = threading.Barrier(2)
     incomplete = []
-    monkeypatch.setattr(ldap, "require_session", lambda: {"domain": "example.test"})
+    monkeypatch.setattr(
+        ldap, "require_session", lambda: {"domain": "example.test", "dc_ip": "192.0.2.1"}
+    )
     monkeypatch.setattr(ldap, "load_dc_hostnames", lambda: ["DC1", "DC2", "dc1."])
     monkeypatch.setattr(ldap, "record_incomplete", lambda *args: incomplete.append(args))
 
-    def check(host, domain):
+    def check(host, domain, dns_server):
         assert domain == "example.test"
+        assert dns_server == "192.0.2.1"
         barrier.wait(timeout=5)
         return ({
             "dc_hostname": host,
@@ -519,3 +544,62 @@ def test_ldap_parallel_controllers_keep_evidence_and_incomplete_results(monkeypa
     assert findings[0].affected_assets == ["DC1"]
     assert [record.name for record in evidence] == ["ldap-DC1", "ldap-DC2"]
     assert incomplete == [("LDAP signing", "DC2", "connection failed")]
+
+
+def test_ldap_uses_dc_dns_for_all_probes_and_isolates_failed_lookups(monkeypatch, tmp_path):
+    lookups = []
+    connections = []
+    incomplete = []
+
+    class Resolver:
+        def __init__(self, *, configure):
+            assert configure is False
+            self.nameservers = []
+
+        def resolve(self, name, record_type, *, search):
+            lookups.append((self.nameservers, name, record_type, search))
+            if name == "dc2.example.test":
+                raise dns.exception.Timeout("DNS unavailable")
+            return [type("Answer", (), {"address": "192.0.2.10"})()]
+
+    def connect(url, *, baseDN, dstIp, signing):
+        connections.append((url, baseDN, dstIp, signing))
+        return Connection()
+
+    monkeypatch.setattr(dns.resolver, "Resolver", Resolver)
+    monkeypatch.setattr(ldap, "LDAPConnection", connect)
+    monkeypatch.setattr(ldap, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        ldap, "require_session", lambda: {"domain": "example.test", "dc_ip": "192.0.2.1"}
+    )
+    monkeypatch.setattr(
+        ldap, "load_dc_hostnames", lambda: ["dc1.example.test", "dc2.example.test"]
+    )
+    monkeypatch.setattr(ldap, "record_incomplete", lambda *args: incomplete.append(args))
+
+    with util.check_workers(1), capture_check_evidence() as evidence:
+        results, findings = ldap.ldap_check()
+
+    assert lookups == [
+        (["192.0.2.1"], "dc1.example.test", "A", False),
+        (["192.0.2.1"], "dc2.example.test", "A", False),
+    ]
+    assert connections == [
+        ("ldap://dc1.example.test", "DC=example,DC=test", "192.0.2.10", False),
+        ("ldaps://dc1.example.test", "DC=example,DC=test", "192.0.2.10", False),
+        ("ldaps://dc1.example.test", "DC=example,DC=test", "192.0.2.10", False),
+        ("ldap://dc1.example.test", "DC=example,DC=test", "192.0.2.10", True),
+    ]
+    assert results[1]["signing"] == results[1]["channel_binding"] == UNKNOWN
+    assert results[1]["anonymous_users"] is None
+    assert all("dc2.example.test" not in finding.affected_assets for finding in findings)
+    assert incomplete[0][0:2] == ("LDAP DNS lookup", "dc2.example.test")
+    assert "DNS unavailable" in incomplete[0][2]
+    assert any("DNS resolution failed" in item.stdout for item in evidence)
+
+
+@pytest.mark.parametrize("dc_ip", [None, "", "not-an-ip"])
+def test_ldap_requires_valid_dns_server_ip(monkeypatch, dc_ip):
+    monkeypatch.setattr(ldap, "require_session", lambda: {"domain": "example.test", "dc_ip": dc_ip})
+    with pytest.raises(ValueError, match="Domain Controller IP"):
+        ldap.ldap_check()

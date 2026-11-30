@@ -9,7 +9,7 @@ ad-kit check coercion
 
 !!! info "Prerequisite"
     Requires a valid Standard User account (authenticated) and the DC
-    hostname inventory from `ad-kit enum`.
+    hostname inventory and selected DC IP from `ad-kit enum`.
 
 ## Commands run
 
@@ -17,7 +17,7 @@ ad-kit runs one NetExec module against the DC host list
 (`dc-hostnames.txt`):
 
 ```bash
-nxc smb <targets> -u <username> -p <password> -M coerce_plus
+nxc smb <targets> -u <username> -p <password> --dns-server <dc_ip> -M coerce_plus
 ```
 
 For interactive multi-host scans, ad-kit displays NetExec's progress when

@@ -187,6 +187,7 @@ def test_missing_script_file_is_reported_without_crashing(monkeypatch):
         "poppy",
         "password",
         "example.test",
+        "192.0.2.1",
     )
 
     assert result["standard_user_writable"] == "Unknown"
@@ -258,12 +259,54 @@ def test_raw_smb3_acl_error_is_reported_and_write_probe_continues(monkeypatch):
 
     connection = Connection()
     monkeypatch.setattr(scriptpath, "SMBConnection", lambda *args, **kwargs: connection)
+    monkeypatch.setattr(scriptpath, "_resolve_host", lambda *_args: "192.0.2.2")
     result = scriptpath._inspect_resolved_path(
-        "dc", "NETLOGON", "test.ps1", "user", "password", "example.test"
+        "dc", "NETLOGON", "test.ps1", "user", "password", "example.test", "192.0.2.1"
     )
     assert result["standard_user_writable"] == "Yes"
     assert "ACL query failed (NTSTATUS 0xC000000D)" in result["error"]
     assert connection.closed == [b"handle"] * 3
+
+
+def test_scriptpath_hostname_uses_dc_dns_and_preserves_remote_name(monkeypatch):
+    calls = []
+
+    def resolve(host, dns_server, domain):
+        calls.append(("dns", host, dns_server, domain))
+        return "192.0.2.2"
+
+    def connect(host, address, *, timeout):
+        calls.append(("smb", host, address, timeout))
+        raise OSError("SMB unavailable")
+
+    monkeypatch.setattr(scriptpath, "_resolve_host", resolve)
+    monkeypatch.setattr(scriptpath, "SMBConnection", connect)
+    result = scriptpath._inspect_resolved_path(
+        "dc2.example.test", "NETLOGON", "test.ps1", "user", "password",
+        "example.test", "192.0.2.1",
+    )
+    assert calls == [
+        ("dns", "dc2.example.test", "192.0.2.1", "example.test"),
+        ("smb", "dc2.example.test", "192.0.2.2", 10),
+    ]
+    assert result["standard_user_writable"] == "Unknown"
+    assert "SMB unavailable" in result["error"]
+
+
+def test_scriptpath_dns_failure_is_incomplete(monkeypatch):
+    def resolve(*_args):
+        raise scriptpath.dns.exception.Timeout("DNS unavailable")
+
+    monkeypatch.setattr(scriptpath, "_resolve_host", resolve)
+    monkeypatch.setattr(
+        scriptpath, "SMBConnection", lambda *_args, **_kwargs: pytest.fail("unexpected SMB call")
+    )
+    result = scriptpath._inspect_resolved_path(
+        "dc2.example.test", "NETLOGON", "test.ps1", "user", "password",
+        "example.test", "192.0.2.1",
+    )
+    assert result["standard_user_writable"] == "Unknown"
+    assert "DNS unavailable" in result["error"]
 
 
 def test_scriptpath_acl_failure_is_recorded_as_incomplete(monkeypatch, tmp_path):
