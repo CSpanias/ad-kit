@@ -14,6 +14,8 @@ class EvidenceTable:
     introduction: str
     columns: tuple[str, ...]
     rows: list[tuple[str, ...]]
+    display_limit: int | None = None
+    omission_note: str = ""
 
 
 @dataclass

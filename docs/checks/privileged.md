@@ -125,6 +125,10 @@ attacker administrative control, directory data, or credential material.
 | PRIV-004 | Built-in Administrator Account Enabled |
 | PRIV-005 | Unexpected DCSync-Related Replication Rights |
 
+PRIV-005 screenshot evidence includes only applicable replication or
+domain-wide full-control ACEs for the affected trustees. Other ACEs remain
+available in the saved raw evidence.
+
 ## Tooling
 
 - [Impacket](https://github.com/fortra/impacket): `dacledit.py`.

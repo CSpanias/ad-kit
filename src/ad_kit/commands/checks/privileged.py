@@ -8,6 +8,7 @@ from ad_kit.checks.coercion import coercion_check, extract_hostname
 from ad_kit.checks.dcsync import (
     dcsync_check,
     dcsync_findings,
+    is_dcsync_ace_for_trustees,
     is_msol_trustee,
 )
 from ad_kit.checks.delegations import delegation_check
@@ -187,11 +188,16 @@ def run_privileged_group_checks(
     ]
     replication_findings = dcsync_findings(dcsync_trustees)
     for finding in replication_findings:
-        sids = [row[1] for row in finding.evidence_table.rows]
+        sids = {row[1].casefold() for row in finding.evidence_table.rows}
         finding.screenshot_steps.extend(
             ScreenshotStep(
                 "DCSync access control",
-                format_check_evidence(record, select_aces(record.stdout, sids)),
+                format_check_evidence(
+                    record,
+                    select_aces(
+                        record.stdout, lambda block: is_dcsync_ace_for_trustees(block, sids)
+                    ),
+                ),
                 (
                     r"Trustee \(SID\)\s*:",
                     r"Object type \(GUID\)\s*:.*DS-Replication",

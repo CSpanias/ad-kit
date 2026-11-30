@@ -16,6 +16,8 @@ from ad_kit.checks import ldap, password_never_expires, password_not_required, p
 from ad_kit.commands.checks import policy
 from ad_kit.core.checks import capture_check_evidence
 from ad_kit.core.exceptions import CheckExecutionError
+from ad_kit.reporting import html, markdown
+from ad_kit.reporting import json as json_report
 
 
 def entry(name, flags):
@@ -200,6 +202,81 @@ def test_password_account_table_matches_stdout_account_details(monkeypatch, chec
         ("alice", "Domain Admins"),
         ("bob", "-"),
     ]
+
+
+@pytest.mark.parametrize(("privileged", "ordinary", "shown_ordinary"), [
+    (5, 100, 5),
+    (11, 2, 0),
+    (0, 20, 10),
+    (10, 0, 0),
+    (0, 10, 10),
+])
+def test_non_expiring_password_commentary_prioritises_privileged_accounts(
+    monkeypatch, privileged, ordinary, shown_ordinary
+):
+    privileged_accounts = [f"priv{i:03}" for i in range(privileged)]
+    ordinary_accounts = [f"regular{i:03}" for i in range(ordinary)]
+    accounts = ordinary_accounts + privileged_accounts
+    monkeypatch.setattr(
+        password_never_expires, "query_password_flag_accounts", lambda *_args: accounts
+    )
+    _, findings = password_never_expires.password_never_expires_check(
+        "dc", "user", "password", "example.test"
+    )
+    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(policy, "get_account_privileged_groups", lambda *_args: {
+        account: ["Domain Admins"] for account in privileged_accounts
+    })
+
+    policy._password_account_groups("Password never expires", "dc", "user", "password", accounts, findings)
+
+    finding = findings[0]
+    table = finding.evidence_table
+    assert table is not None
+    assert [row[0] for row in table.rows] == privileged_accounts + ordinary_accounts
+    visible = privileged_accounts + ordinary_accounts[:shown_ordinary]
+    omitted = ordinary - shown_ordinary
+    for rendered in (
+        markdown.format_evidence(finding, ""),
+        html._evidence_table(table),
+        json_report.integration_finding(finding)["description"],
+    ):
+        for account in visible:
+            assert account in rendered
+        for account in ordinary_accounts[shown_ordinary:]:
+            assert account not in rendered
+        if omitted:
+            noun = "account" if omitted == 1 else "accounts"
+            assert f"+{omitted} more {noun} not shown." in rendered
+        else:
+            assert "more accounts not shown" not in rendered
+        if privileged_accounts and shown_ordinary:
+            assert rendered.index(privileged_accounts[-1]) < rendered.index(ordinary_accounts[0])
+
+
+def test_non_expiring_password_shows_all_accounts_when_membership_is_unknown(monkeypatch):
+    accounts = [f"user{i:02}" for i in range(12)]
+    monkeypatch.setattr(
+        password_never_expires, "query_password_flag_accounts", lambda *_args: accounts
+    )
+    _, findings = password_never_expires.password_never_expires_check(
+        "dc", "user", "password", "example.test"
+    )
+    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(
+        policy, "get_account_privileged_groups",
+        lambda *_args: (_ for _ in ()).throw(CheckExecutionError("lookup", [], stderr="failed")),
+    )
+    incomplete = []
+    monkeypatch.setattr(policy, "record_incomplete", lambda *args: incomplete.append(args))
+
+    policy._password_account_groups("Password never expires", "dc", "user", "password", accounts, findings)
+
+    table = findings[0].evidence_table
+    assert table is not None
+    assert table.display_limit is None and not table.omission_note
+    assert table.rows == [(account, "Unknown") for account in accounts]
+    assert incomplete
 
 
 @pytest.mark.parametrize("flag", [32, 65536])

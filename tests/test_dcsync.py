@@ -6,6 +6,7 @@ from rich.console import Console
 
 from ad_kit.checks import dcsync
 from ad_kit.commands.checks import privileged
+from ad_kit.core.checks import CheckEvidence, append_captured_evidence
 from ad_kit.core.exceptions import ADKitError, CheckExecutionError
 from ad_kit.reporting.html import render_html
 from ad_kit.reporting.markdown import format_finding_sections
@@ -332,7 +333,32 @@ def test_generic_all_is_not_suppressed_by_expected_dcsync_exclusions(monkeypatch
         "guest": {"enabled": False, "account_name": "guest"},
     }, []))
     monkeypatch.setattr(privileged, "load_dc_hostnames", lambda: [])
-    monkeypatch.setattr(privileged, "dcsync_check", lambda *_args: trustees)
+    evidence = "".join([
+        _full_control_ace(0, "expected", f"{DOMAIN_SID}-2001", "0xf01ff"),
+        _ace(1, "1131f6aa-9c07-11d1-f79f-00c04fc2dcd2", "expected", f"{DOMAIN_SID}-2001"),
+        _full_control_ace(2, "expected", f"{DOMAIN_SID}-2001", "0xf01ff",
+                          ace_flags="INHERIT_ONLY_ACE"),
+        _full_control_ace(3, "expected", f"{DOMAIN_SID}-2001", "0xf01ff",
+                          ace_type="ACCESS_DENIED_ACE"),
+        _full_control_ace(
+            4, "expected", f"{DOMAIN_SID}-2001", "0xf01ff",
+            ace_type="ACCESS_ALLOWED_OBJECT_ACE",
+            object_type=(
+                "[*]     Flags                     : ACE_OBJECT_TYPE_PRESENT\n"
+                "[*]     Object type (GUID)        : Other (11111111-1111-1111-1111-111111111111)\n"
+            ),
+        ),
+        _ace(5, "1131f6aa-9c07-11d1-f79f-00c04fc2dcd2", "expected", f"{DOMAIN_SID}-2001")
+        .replace("ControlAccess (0x100)", "ReadProperty (0x10)"),
+        _full_control_ace(6, "other", f"{DOMAIN_SID}-20010", "0xf01ff"),
+        _full_control_ace(7, "MSOL_connector", f"{DOMAIN_SID}-2003", "0x10000000"),
+    ])
+
+    def collect(*_args):
+        append_captured_evidence([CheckEvidence("dcsync-rights", [], evidence, "")])
+        return trustees
+
+    monkeypatch.setattr(privileged, "dcsync_check", collect)
     privileged.run_privileged_group_checks("pw")
     assert f"{DOMAIN_SID}-2001" in output.getvalue()
     assert f"{DOMAIN_SID}-2003" in output.getvalue()
@@ -341,6 +367,9 @@ def test_generic_all_is_not_suppressed_by_expected_dcsync_exclusions(monkeypatch
     finding = next(finding for finding in findings if finding.id == "PRIV-005")
     assert len(finding.evidence_table.rows) == 2
     assert all("GenericAll" in row[2] for row in finding.evidence_table.rows)
+    screenshot = finding.screenshot_steps[0].output
+    assert all(f"ACE[{index}] info" in screenshot for index in (0, 1, 7))
+    assert all(f"ACE[{index}] info" not in screenshot for index in (2, 3, 4, 5, 6))
 
 
 @pytest.mark.parametrize(("count", "phrase"), [

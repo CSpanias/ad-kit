@@ -53,7 +53,7 @@ def _evidence_table(
     headers = "".join(f"<th>{escape(value)}</th>" for value in table.columns)
     rows = "".join(
         "<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>"
-        for row in table.rows
+        for row in table.rows[:table.display_limit]
     )
     introduction = (
         f"<p>{escape(table.introduction)}</p>"
@@ -63,6 +63,10 @@ def _evidence_table(
         introduction + '<div class="table-container"><table>'
         f"<thead><tr>{headers}</tr></thead><tbody>{rows}</tbody>"
         "</table></div>"
+        + (
+            f"<p><strong>Note:</strong> {escape(table.omission_note)}</p>"
+            if table.omission_note else ""
+        )
     )
 
 

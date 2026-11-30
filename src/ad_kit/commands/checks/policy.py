@@ -640,10 +640,22 @@ def _password_account_groups(
                 )
                 row += (membership,)
             rows.append(row)
+        display_limit = None
+        omission_note = ""
+        if finding.id == "PASS-003" and groups is not None:
+            rows.sort(key=lambda row: not bool(groups.get(row[0].casefold())))
+            privileged_count = sum(bool(groups.get(row[0].casefold())) for row in rows)
+            limit = max(10, privileged_count)
+            omitted = len(rows) - limit
+            if omitted > 0:
+                display_limit = limit
+                omission_note = f"+{omitted} more {count_form(omitted, 'account', 'accounts')} not shown."
         finding.evidence_table = EvidenceTable(
             finding.evidence_table.introduction,
             columns,
             rows,
+            display_limit=display_limit,
+            omission_note=omission_note,
         )
         finding.evidence.clear()
         finding.evidence_in_commentary = True

@@ -77,7 +77,8 @@ def format_evidence(finding: Finding, heading: str) -> str:
             table = finding.evidence_table
             parts.extend(filter(None, [
                 table.introduction,
-                _format_table(table.columns, table.rows),
+                _format_table(table.columns, table.rows[:table.display_limit]),
+                f"**Note:** {table.omission_note}" if table.omission_note else "",
             ]))
         if finding.evidence:
             parts.append("\n".join(

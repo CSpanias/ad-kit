@@ -20,8 +20,7 @@ flag. It records the Lightweight Directory Access Protocol (LDAP) filter and ret
 names as evidence without recording the password. If the authenticated identity
 or search cannot be confirmed, the check is reported as incomplete.
 Screenshot evidence shows at most five account rows, including a count of
-omitted accounts when needed; the finding table and saved evidence retain
-the full list.
+omitted accounts when needed. The saved evidence retains the full list.
 
 When affected accounts are found, AD-KIT uses Impacket to check their direct,
 nested, and primary-group membership in monitored privileged groups.
@@ -40,6 +39,10 @@ When accounts are found, ad-kit queries the monitored privileged groups together
 and shows direct, nested, and primary-group memberships in an additional
 column and the finding evidence. Failed membership lookups are reported as
 incomplete without discarding the account finding.
+The commentary table lists privileged accounts first, followed by other
+accounts up to ten rows. If there are more than ten privileged accounts, all
+are shown. A note reports omitted accounts. If membership lookup fails, all
+accounts remain visible with unknown membership.
 
 ## How it works
 

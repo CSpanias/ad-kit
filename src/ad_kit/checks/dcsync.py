@@ -177,6 +177,13 @@ def _parse_dcsync_aces(output: str) -> list[DCSyncTrustee]:
     return sorted(results, key=lambda trustee: trustee["name"].casefold())
 
 
+def is_dcsync_ace_for_trustees(block: str, sids: set[str]) -> bool:
+    """Match applicable replication or full-control ACEs for the selected trustees."""
+    return any(
+        trustee["sid"].casefold() in sids for trustee in _parse_dcsync_aces(block)
+    )
+
+
 def _default_trustee_sids(domain_sid: str) -> set[str]:
     return {
         f"{domain_sid}-512",

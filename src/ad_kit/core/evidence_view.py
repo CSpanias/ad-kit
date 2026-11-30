@@ -6,6 +6,7 @@ helpers only shape the text shown in report screenshots.
 """
 
 import re
+from collections.abc import Callable
 
 LIST_LIMIT = 5
 
@@ -186,9 +187,8 @@ def condense_groups(
     return "\n".join(result)
 
 
-def select_aces(text: str, sids: list[str]) -> str:
-    """Keep only the ACE blocks of a dacledit read whose trustee is one of the SIDs."""
-    wanted = [sid.casefold() for sid in sids]
+def select_aces(text: str, matches: Callable[[str], bool]) -> str:
+    """Keep only the matching ACE blocks of a dacledit read."""
     start = re.compile(r"ACE\[\s*\d+\s*\]\s+info", re.IGNORECASE)
     lines = text.split("\n")
     starts = [index for index, line in enumerate(lines) if start.search(line)]
@@ -198,8 +198,7 @@ def select_aces(text: str, sids: list[str]) -> str:
     for position, first in enumerate(starts):
         last = starts[position + 1] if position + 1 < len(starts) else len(lines)
         block = lines[first:last]
-        joined = "\n".join(block).casefold()
-        if any(sid in joined for sid in wanted):
+        if matches("\n".join(block)):
             result.extend(block)
     return "\n".join(result)
 
