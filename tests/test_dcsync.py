@@ -323,8 +323,12 @@ def test_generic_all_is_not_suppressed_by_expected_dcsync_exclusions(monkeypatch
     monkeypatch.setattr(privileged, "require_session", lambda: session)
     monkeypatch.setattr(privileged, "privileged_excessive_check", lambda *_args: ({
         "groups": {
-            "Domain Admins": {"member_count": 0, "percentage": 0.0, "members": []},
-            "Enterprise Admins": {"member_count": 0, "percentage": 0.0, "members": []},
+            "Domain Admins": {"member_count": 0, "percentage": 0.0, "members": [],
+                              "group_count": 0, "computer_count": 0, "other_count": 0,
+                              "review": False},
+            "Enterprise Admins": {"member_count": 0, "percentage": 0.0, "members": [],
+                                  "group_count": 0, "computer_count": 0, "other_count": 0,
+                                  "review": False},
         },
         "admin_count": {"member_count": 0, "percentage": 0.0, "members": []},
     }, []))
@@ -446,8 +450,12 @@ def test_dcsync_output_and_findings(monkeypatch, unknown_count, cisco_complete, 
     monkeypatch.setattr(privileged, "require_session", lambda: session)
     monkeypatch.setattr(privileged, "privileged_excessive_check", lambda *_args: ({
         "groups": {
-            "Domain Admins": {"member_count": 0, "percentage": 0.0, "members": []},
-            "Enterprise Admins": {"member_count": 0, "percentage": 0.0, "members": []},
+            "Domain Admins": {"member_count": 0, "percentage": 0.0, "members": [],
+                              "group_count": 0, "computer_count": 0, "other_count": 0,
+                              "review": False},
+            "Enterprise Admins": {"member_count": 0, "percentage": 0.0, "members": [],
+                                  "group_count": 0, "computer_count": 0, "other_count": 0,
+                                  "review": False},
         },
         "admin_count": {"member_count": 0, "percentage": 0.0, "members": []},
     }, []))

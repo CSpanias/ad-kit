@@ -16,7 +16,6 @@ from ad_kit.checks.kerberoast import kerberoast_check
 from ad_kit.checks.ldap_info import is_sensitive_value, ldap_info_check
 from ad_kit.checks.privileged_excessive import (
     ADMIN_COUNT_THRESHOLD,
-    PRIVILEGED_GROUP_THRESHOLD,
     privileged_excessive_check,
 )
 from ad_kit.core.checks import (
@@ -73,8 +72,7 @@ def run_privileged_group_checks(
     This check evaluates membership of selected privileged Active Directory
     groups, built-in account status, and non-default DCSync replication rights.
 
-    Findings are generated where privileged group membership exceeds the 
-    assessment threshold.
+    Findings identify privileged membership that warrants review.
     """
 
     session_data = require_session()
@@ -106,10 +104,14 @@ def run_privileged_group_checks(
                         view = ldap_header(record.stdout)
                         proof = (r"^Search response:",)
                 elif record.name == "privileged-groups" and finding.id == "PRIV-001":
-                    title = "Privileged group membership"
+                    title = "Privileged group directory objects"
                     view = condense_groups(
                         record.stdout, [row[0] for row in finding.evidence_table.rows]
                     )
+                    proof = (r"^Group:",)
+                elif record.name == "privileged-group-review" and finding.id == "PRIV-001":
+                    title = "Privileged group review summary"
+                    view = record.stdout
                     proof = (r"^Group:",)
                 else:
                     continue
@@ -213,8 +215,11 @@ def run_privileged_group_checks(
     table = Table()
 
     table.add_column("Group / Indicator", style="cyan")
-    table.add_column("Members", style="green")
+    table.add_column("Enabled Users", style="green")
     table.add_column("% Enabled Users", style="yellow")
+    table.add_column("Groups", style="cyan")
+    table.add_column("Computers", style="cyan")
+    table.add_column("Other", style="cyan")
     table.add_column("Assessment", style="red")
 
     for group, data in privileged_results["groups"].items():
@@ -225,10 +230,13 @@ def run_privileged_group_checks(
             group,
             str(data["member_count"]),
             f"{percentage:.1f}%",
+            str(data["group_count"]),
+            str(data["computer_count"]),
+            str(data["other_count"]),
             (
-                "[red]✗ Excessive[/red]"
-                if percentage >= PRIVILEGED_GROUP_THRESHOLD
-                else "[green]✓ Normal[/green]"
+                "[yellow]Review[/yellow]"
+                if data["review"]
+                else "Below review trigger"
             ),
         )
 
@@ -237,6 +245,7 @@ def run_privileged_group_checks(
         "adminCount=1 accounts",
         str(admin_count["member_count"]),
         f"{admin_count['percentage']:.1f}%",
+        "-", "-", "-",
         (
             "[yellow]Review[/yellow]"
             if admin_count["percentage"] >= ADMIN_COUNT_THRESHOLD

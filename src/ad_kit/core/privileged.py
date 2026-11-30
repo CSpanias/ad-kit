@@ -11,6 +11,9 @@ other privilege-related security assessments.
 """
 
 
+from dataclasses import dataclass
+from typing import Literal
+
 from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
 from impacket.ldap.ldapasn1 import SearchResultEntry, SimplePagedResultsControl
 from impacket.ldap.ldaptypes import LDAP_SID
@@ -18,6 +21,7 @@ from OpenSSL import SSL
 from pyasn1.error import PyAsn1Error
 
 from ad_kit.checks.ldap import (
+    _sid_text,
     domain_base_dn,
     domain_scope_control,
     escape_ldap_filter,
@@ -47,6 +51,13 @@ _EVIDENCE_NAME = "privileged-groups"
 _NESTED_MATCH_RULE = "1.2.840.113556.1.4.1941"
 
 
+@dataclass(frozen=True)
+class PrivilegedMember:
+    name: str
+    kind: Literal["user", "computer", "group", "other"]
+    sid: str | None
+
+
 def _single_text(attributes: dict[str, list[bytes]], name: str, *, required: bool = True) -> str:
     values = attributes.get(name, [])
     if not values and not required:
@@ -66,7 +77,7 @@ def _group_rid(attributes: dict[str, list[bytes]]) -> int:
     return int(LDAP_SID(data=data).formatCanonical().rsplit("-", 1)[-1])
 
 
-def _entry_name(entry: SearchResultEntry) -> tuple[str, str, int | None]:
+def _entry_name(entry: SearchResultEntry) -> tuple[str, PrivilegedMember, int | None]:
     attributes = ldap_attributes(entry)
     dn = str(entry["objectName"])
     if not dn:
@@ -74,6 +85,15 @@ def _entry_name(entry: SearchResultEntry) -> tuple[str, str, int | None]:
     classes = [value.decode("utf-8").casefold() for value in attributes.get("objectclass", [])]
     if not classes:
         raise ValueError("LDAP returned a member without an object class.")
+    kind: Literal["user", "computer", "group", "other"]
+    if "computer" in classes:
+        kind = "computer"
+    elif "group" in classes:
+        kind = "group"
+    elif "user" in classes:
+        kind = "user"
+    else:
+        kind = "other"
     name = (
         _single_text(attributes, "cn", required=False)
         if "group" in classes else _single_text(attributes, "samaccountname", required=False)
@@ -82,19 +102,23 @@ def _entry_name(entry: SearchResultEntry) -> tuple[str, str, int | None]:
     primary = _single_text(attributes, "primarygroupid", required=False)
     if primary and not primary.isdecimal():
         raise ValueError("LDAP returned an invalid primary group ID.")
-    return dn, name, int(primary) if primary else None
+    sid_values = attributes.get("objectsid", [])
+    if len(sid_values) > 1:
+        raise ValueError("LDAP returned a member with multiple SIDs.")
+    sid = _sid_text(sid_values[0]) if sid_values else None
+    return dn, PrivilegedMember(name, kind, sid), int(primary) if primary else None
 
 
-def get_privileged_group_members(
+def get_privileged_group_members_with_types(
     dc_ip: str,
     username: str,
     password: str,
-) -> dict[str, list[str]]:
+) -> tuple[dict[str, list[str]], dict[str, list[PrivilegedMember]]]:
     """
-    Retrieve members of privileged Active Directory groups.
+    Retrieve privileged-group member names and object types.
 
     Returns:
-        Dictionary containing privileged groups and their members.
+        Group-to-name and group-to-typed-member mappings.
     """
 
     session_data = require_session()
@@ -105,6 +129,7 @@ def get_privileged_group_members(
     }
 
     groups: dict[str, list[str]] = {group: [] for group in PRIVILEGED_GROUPS}
+    typed_members: dict[str, list[PrivilegedMember]] = {group: [] for group in PRIVILEGED_GROUPS}
     domain = session_data["domain"].rstrip(".")
     evidence = [
         f"Target: {dc_ip}",
@@ -168,31 +193,41 @@ def get_privileged_group_members(
         # covers direct members and members nested through any number of groups.
         for group, dn in group_dns.items():
             nested_filter = f"(memberOf:{_NESTED_MATCH_RULE}:={escape_ldap_filter(dn)})"
-            members = search(nested_filter, ["sAMAccountName", "cn", "objectClass"])
+            members = search(nested_filter, ["sAMAccountName", "cn", "objectClass", "objectSid"])
             for row in members:
-                _, name, _ = _entry_name(row)
-                if name.casefold() not in excluded_users:
-                    groups[group].append(name)
+                _, member, _ = _entry_name(row)
+                if member.name.casefold() not in excluded_users:
+                    typed_members[group].append(member)
 
         if group_rids:
             primary_filter = "(|" + "".join(
                 f"(primaryGroupID={rid})" for rid in group_rids
             ) + ")"
             members = search(
-                primary_filter, ["sAMAccountName", "cn", "objectClass", "primaryGroupID"]
+                primary_filter, ["sAMAccountName", "cn", "objectClass", "primaryGroupID", "objectSid"]
             )
             for row in members:
-                _, name, primary = _entry_name(row)
+                _, member, primary = _entry_name(row)
                 if primary is None:
                     raise ValueError("LDAP returned a primary-group member without a RID.")
-                if name.casefold() not in excluded_users:
+                if member.name.casefold() not in excluded_users:
                     for group in group_rids.get(primary, []):
-                        groups[group].append(name)
+                        typed_members[group].append(member)
 
         for group in groups:
-            groups[group] = sorted(set(groups[group]))
+            typed_members[group] = sorted(
+                set(typed_members[group]), key=lambda member: (member.name, member.kind, member.sid or "")
+            )
+            groups[group] = sorted({member.name for member in typed_members[group]})
             evidence.append(f"Group: {group}; members: {len(groups[group])}")
             evidence.extend(f"  {ascii(member)}" for member in groups[group])
+        for group, members in typed_members.items():
+            if members:
+                evidence.append(f"Group member details: {group}")
+                evidence.extend(
+                    f"  {ascii(member.name)}; type: {member.kind}; SID: {member.sid or 'not returned'}"
+                    for member in members
+                )
     except (LDAPSessionError, OSError, SSL.Error, EOFError, PyAsn1Error, ValueError) as exc:
         message = str(exc).replace(password, "[REDACTED]") if password else str(exc)
         evidence.append(f"Error: {type(exc).__name__}: {message}")
@@ -211,6 +246,16 @@ def get_privileged_group_members(
         output = output.replace(password, "[REDACTED]")
     (get_evidence_dir() / f"{_EVIDENCE_NAME}.txt").write_text(output + "\n", encoding="utf-8")
     append_captured_evidence([CheckEvidence(_EVIDENCE_NAME, [], output, "")])
+    return groups, typed_members
+
+
+def get_privileged_group_members(
+    dc_ip: str,
+    username: str,
+    password: str,
+) -> dict[str, list[str]]:
+    """Retrieve the names of members of monitored privileged groups."""
+    groups, _ = get_privileged_group_members_with_types(dc_ip, username, password)
     return groups
 
 

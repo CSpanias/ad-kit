@@ -77,7 +77,7 @@ _DETAILS = {
     "ADCS-ESC1": ("certificate templates vulnerable to ESC1", "certificate-based impersonation"),
     "ADCS-ESC8": ("certificate enrolment vulnerable to ESC8", "authentication relay"),
     "ADCS-ESC15": ("certificate templates vulnerable to ESC15", "certificate-based impersonation"),
-    "PRIV-001": ("excessive privileged group membership", "privileged account compromise"),
+    "PRIV-001": ("privileged group membership requiring review", "privileged account compromise"),
     "PRIV-002": (
         "a large population of accounts marked as protected",
         "unreviewed account protections or stale account attributes",

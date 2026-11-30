@@ -1042,6 +1042,24 @@ def _member_entry(name, *, kind="user", primary=None):
     return _ldap_entry(f"CN={name},DC=example,DC=test", attributes)
 
 
+def test_privileged_members_classify_objects_and_read_sid():
+    sid = LDAP_SID()
+    sid.fromCanonical("S-1-5-21-1-2-3-500")
+    entry = _ldap_entry("CN=Renamed,DC=example,DC=test", {
+        "cn": [b"Renamed"], "sAMAccountName": [b"renamed"],
+        "objectClass": [b"user"], "objectSid": [sid.getData()],
+    })
+    _, member, _ = privileged_helpers._entry_name(entry)
+    assert (member.name, member.kind, member.sid) == ("renamed", "user", "S-1-5-21-1-2-3-500")
+
+    computer = _ldap_entry("CN=Server,DC=example,DC=test", {
+        "cn": [b"Server"], "sAMAccountName": [b"SERVER$"],
+        "objectClass": [b"user", b"computer"],
+    })
+    assert privileged_helpers._entry_name(computer)[1].kind == "computer"
+    assert privileged_helpers._entry_name(_member_entry("admins", kind="group"))[1].kind == "group"
+
+
 def test_privileged_groups_resolve_nested_and_primary_members(monkeypatch, tmp_path):
     monkeypatch.setattr(privileged_helpers, "require_session", lambda: {
         "domain": "example.test", "excluded_users": ["excluded"],
@@ -1096,6 +1114,13 @@ def test_privileged_groups_resolve_nested_and_primary_members(monkeypatch, tmp_p
         "Domain Admins": ["ALICE", "BOB", "primary"],
         "DNSAdmins": ["ALICE"], "Exchange Windows Permissions": [],
     }
+    _, typed = privileged_helpers.get_privileged_group_members_with_types("dc", "user", "pw")
+    assert [(member.name, member.kind) for member in typed["Domain Admins"]] == [
+        ("ALICE", "user"), ("BOB", "user"), ("primary", "user"),
+    ]
+    evidence = (tmp_path / "privileged-groups.txt").read_text(encoding="utf-8")
+    assert "Group member details: Domain Admins" in evidence
+    assert "'primary'; type: user; SID: not returned" in evidence
     assert connections[-1].closed
     assert privileged_helpers.get_account_privileged_groups(
         "dc", "user", "pw", ["alice", "bob", "ordinary"]
@@ -1617,8 +1642,12 @@ def test_privileged_summary_omits_member_list(monkeypatch):
     })
     monkeypatch.setattr(privileged, "privileged_excessive_check", lambda *_args: ({
         "groups": {
-            "Domain Admins": {"member_count": 1, "percentage": 10.0, "members": ["alice"]},
-            "Enterprise Admins": {"member_count": 1, "percentage": 1.0, "members": ["bob"]},
+            "Domain Admins": {"member_count": 1, "percentage": 10.0, "members": ["alice"],
+                              "group_count": 0, "computer_count": 0, "other_count": 0,
+                              "review": True},
+            "Enterprise Admins": {"member_count": 1, "percentage": 1.0, "members": ["bob"],
+                                  "group_count": 0, "computer_count": 0, "other_count": 0,
+                                  "review": True},
         },
         "admin_count": {"member_count": 1, "percentage": 25.0, "members": ["stale"]},
     }, findings))
@@ -1631,7 +1660,7 @@ def test_privileged_summary_omits_member_list(monkeypatch):
     privileged.run_privileged_group_checks("pw")
     text = output.getvalue()
     assert "Domain Admins" in text and "adminCount=1 accounts" in text
-    assert "Excessive" in text and "Review" in text
+    assert "Review" in text and "Excessive" not in text
     assert "Privileged membership or protected account population warrants review" not in text
     assert "Accounts Requiring Review" not in text
     assert all(member not in text for member in ("alice", "bob", "stale"))

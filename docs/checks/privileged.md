@@ -36,15 +36,32 @@ of intermediate groups is included.
 
 ## What it checks
 
-The console shows counts, percentages, and assessments for each group and the
+The console shows enabled-user counts, percentages, other member-object counts,
+and assessments for each group and the
 [`adminCount=1`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-admincount)
 indicator. This value can be stale and does not by itself
 confirm current privileged access.
 
 ad-kit:
 
-- Compares membership of high-privilege groups against the number of enabled
-  users (flagged above 10%).
+- Flags Domain Admins and Administrators for review if either group contains
+  ten or more enabled users, or at least 10% of the enabled user population.
+  Other monitored groups retain the 10% review trigger, except Enterprise
+  Admins and Schema Admins. Percentages are rounded to one decimal place before
+  applying this existing trigger.
+- Flags Enterprise Admins and Schema Admins when they contain any member not
+  confirmed as the built-in Administrator account (identified by SID/RID 500).
+  A missing SID is therefore flagged for review, not assumed to be the built-in
+  account. Review whether those memberships are approved and temporary; the
+  check cannot determine their operational purpose or duration.
+- Counts enabled normal user accounts, including user-type service accounts,
+  separately from nested group and computer objects. The "Other" count
+  includes disabled or unmatched user accounts and other directory objects.
+  Membership includes direct, nested and primary-group results; the counts are
+  not additive across groups. Testing-account exclusions apply.
+- Treats these thresholds as AD-Kit review heuristics, not official limits or
+  proof of excessive access. A result below a trigger does not establish that
+  every membership is necessary or authorised.
 - Counts enabled user accounts marked with
   [`adminCount=1`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-admincount) (flagged at 25% or
   more of enabled users). Disabled and computer accounts are excluded from
@@ -119,7 +136,7 @@ attacker administrative control, directory data, or credential material.
 
 | Finding ID | Title |
 |------------|-------|
-| PRIV-001 | Excessive Membership of Privileged Active Directory Groups |
+| PRIV-001 | Privileged Active Directory Group Membership Requires Review |
 | PRIV-002 | Large Population of Accounts Marked as Protected |
 | PRIV-003 | Built-in Guest Account Enabled |
 | PRIV-004 | Built-in Administrator Account Enabled |

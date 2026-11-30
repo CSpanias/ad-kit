@@ -4,26 +4,32 @@ Privileged group assessment checks.
 This module implements checks relating to privileged Active Directory group 
 membership.
 
-Checks implemented within this module are intended to identify situations where 
-a disproportionate number of enabled user accounts hold elevated administrative 
-privileges.
+Checks implemented within this module identify privileged memberships and
+account indicators that warrant review.
 """
+
+import re
 
 from impacket.ldap.ldapasn1 import SearchResultEntry
 from pyasn1.error import PyAsn1Error
 
 from ad_kit.checks.ldap import authenticated_ldap_search, ldap_attributes
+from ad_kit.core.checks import CheckEvidence, append_captured_evidence
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import load_finding
 from ad_kit.core.privileged import (
     PRIVILEGED_GROUPS,
-    get_privileged_group_members,
+    get_privileged_group_members_with_types,
 )
 from ad_kit.core.util import count_form, count_text, require_session
 
 PRIVILEGED_GROUP_THRESHOLD = 10.0
+PRIVILEGED_ADMIN_USER_THRESHOLD = 10
 ADMIN_COUNT_THRESHOLD = 25.0
+_ADMIN_GROUPS = {"Domain Admins", "Administrators"}
+_TEMPORARY_GROUPS = {"Enterprise Admins", "Schema Admins"}
+_BUILTIN_ADMIN_SID = re.compile(r"S-1-5-21-(?:\d+-){3}500", re.IGNORECASE)
 
 ENABLED_USER_FILTER = (
     "(&(sAMAccountType=805306368)"
@@ -74,11 +80,8 @@ def privileged_excessive_check(
     """
     Assess membership of privileged Active Directory groups.
 
-    The check retrieves membership of selected privileged groups and compares 
-    membership counts against the number of enabled user accounts in the domain.
-
-    Findings are generated where privileged group membership exceeds the 
-    configured assessment threshold.
+    The check evaluates selected privileged-group memberships against review
+    criteria and the number of enabled user accounts in the domain.
 
     Args:
         dc_ip:
@@ -109,7 +112,7 @@ def privileged_excessive_check(
 
     findings: list[Finding] = []
 
-    excessive_groups = []
+    review_groups = []
 
     session_data = require_session()
 
@@ -128,18 +131,27 @@ def privileged_excessive_check(
     results["enabled_users"] = enabled_users
 
     # Privileged groups
-    group_memberships = (
-        get_privileged_group_members(
-            dc_ip,
-            username,
-            password,
-        )
+    group_memberships, typed_memberships = get_privileged_group_members_with_types(
+        dc_ip, username, password,
     )
+    enabled_names = {name.casefold() for name in users}
 
     for group in PRIVILEGED_GROUPS:
 
         members = group_memberships[group]
-        member_count = len(members)
+        typed_members = typed_memberships[group]
+        enabled_members = {
+            member.name.casefold() for member in typed_members
+            if member.kind == "user" and member.name.casefold() in enabled_names
+        }
+        member_count = len(enabled_members)
+        group_count = sum(member.kind == "group" for member in typed_members)
+        computer_count = sum(member.kind == "computer" for member in typed_members)
+        other_count = sum(
+            member.kind == "other"
+            or (member.kind == "user" and member.name.casefold() not in enabled_names)
+            for member in typed_members
+        )
 
         percentage = (
             round((member_count / enabled_users) * 100, 1)
@@ -147,35 +159,65 @@ def privileged_excessive_check(
             else 0
         )
 
+        if group in _TEMPORARY_GROUPS:
+            review = any(
+                member.kind != "user"
+                or member.sid is None
+                or _BUILTIN_ADMIN_SID.fullmatch(member.sid) is None
+                for member in typed_members
+            )
+            reason = "Membership requires validation" if review else ""
+        else:
+            count_trigger = group in _ADMIN_GROUPS and member_count >= PRIVILEGED_ADMIN_USER_THRESHOLD
+            percentage_trigger = percentage >= PRIVILEGED_GROUP_THRESHOLD
+            review = count_trigger or percentage_trigger
+            reason = (
+                "10 or more enabled users" if count_trigger
+                else "10% or more enabled users" if percentage_trigger else ""
+            )
+
         results["groups"][group] = {
             "member_count": member_count,
             "percentage": percentage,
             "members": sorted(members),
+            "group_count": group_count,
+            "computer_count": computer_count,
+            "other_count": other_count,
+            "review": review,
+            "reason": reason,
         }
 
-        # Assessment threshold
-        if percentage >= PRIVILEGED_GROUP_THRESHOLD:
+        if review:
+            review_groups.append((
+                group, str(member_count), f"{percentage:.1f}%", str(group_count),
+                str(computer_count), str(other_count), reason,
+            ))
 
-            excessive_groups.append((group, member_count, percentage))
-
-    if excessive_groups:
+    if review_groups:
 
         finding = load_finding("privileged_excessive", "PRIV-001")
         finding.evidence_table = EvidenceTable(
             f"The domain contained {count_text(enabled_users)} enabled user "
             f"{count_form(enabled_users, 'account', 'accounts')} "
             "following exclusion of testing accounts used during the assessment. "
-            "The following privileged "
-            f"{count_form(len(excessive_groups), 'group', 'groups')} represented a high "
-            "proportion of the enabled user population:",
-            ("Group", "Members", "% Enabled Users"),
-            [
-                (group, str(member_count), f"{percentage:.1f}%")
-                for group, member_count, percentage in excessive_groups
-            ],
+            "The following privileged groups met AD-Kit's review criteria. "
+            "Other members include disabled or unmatched user accounts and other object types. "
+            "Temporary or otherwise approved access requires confirmation:",
+            ("Group", "Enabled Users", "% Enabled Users", "Groups", "Computers", "Other", "Reason"),
+            review_groups,
         )
         finding.evidence_in_commentary = True
         findings.append(finding)
+        summary = "\n".join(
+            f"Group: {group}; enabled users: {count}; groups: {groups}; "
+            f"computers: {computers}; other: {other}; review: {reason}"
+            for group, count, _, groups, computers, other, reason in review_groups
+        )
+        append_captured_evidence([CheckEvidence(
+            "privileged-group-review", [],
+            "Derived from privileged-groups and privileged-enabled-users LDAP evidence.\n" + summary,
+            "",
+        )])
 
     admin_count_members = {
         name for name, protected in users.items() if protected

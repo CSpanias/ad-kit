@@ -437,8 +437,12 @@ def test_privileged_tables_are_separated(monkeypatch):
     })
     monkeypatch.setattr(privileged, "privileged_excessive_check", lambda *_args: ({
         "groups": {
-            "Domain Admins": {"members": [], "member_count": 0, "percentage": 0},
-            "Enterprise Admins": {"members": [], "member_count": 0, "percentage": 0},
+            "Domain Admins": {"members": [], "member_count": 0, "percentage": 0,
+                              "group_count": 0, "computer_count": 0, "other_count": 0,
+                              "review": False},
+            "Enterprise Admins": {"members": [], "member_count": 0, "percentage": 0,
+                                  "group_count": 0, "computer_count": 0, "other_count": 0,
+                                  "review": False},
         },
         "admin_count": {"member_count": 0, "percentage": 0},
     }, []))

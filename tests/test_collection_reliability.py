@@ -162,8 +162,9 @@ def test_privileged_check_does_not_read_stale_users(monkeypatch, tmp_path):
         "domain": "example.test", "domain_users_exported": False, "domain_users_filtered_count": 10,
     })
     monkeypatch.setattr(
-        privileged_excessive, "get_privileged_group_members",
-        lambda *_args: {group: [] for group in PRIVILEGED_GROUPS},
+        privileged_excessive, "get_privileged_group_members_with_types",
+        lambda *_args: ({group: [] for group in PRIVILEGED_GROUPS},
+                        {group: [] for group in PRIVILEGED_GROUPS}),
     )
     commands = []
 
