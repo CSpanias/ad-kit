@@ -77,7 +77,7 @@ baseline and each finding in the context of the organisation's requirements
 and other password controls.
 
 The finding's technical details include the captured LDAP target, authenticated
-identity, search scope and filter, and relevant returned attributes for the
+identity, search filter, and relevant returned attributes for the
 default policy, fine-grained policies, and testing account where queried.
 Intervals in the LDAP response are shown as returned; the readable policy
 settings are shown separately in the screenshot evidence.

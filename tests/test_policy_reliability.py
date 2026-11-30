@@ -466,8 +466,8 @@ def _run_policy(monkeypatch, values):
 
 
 @pytest.mark.parametrize(("history", "expected"), [
-    ("4", "The policy retained four previous passwords"),
-    ("0", "The policy did not retain previous passwords"),
+    ("4", "Although the policy remembered four previous passwords"),
+    ("0", "the policy did not retain previous passwords"),
     (passwords.UNKNOWN, "The password history setting was unknown"),
 ])
 def test_minimum_age_commentary_explains_history_in_context(monkeypatch, history, expected):
@@ -476,9 +476,10 @@ def test_minimum_age_commentary_explains_history_in_context(monkeypatch, history
 
     commentary = findings[0].commentary
     assert expected in commentary
+    assert "allowing users to change their password again immediately" in commentary
     if history != "0":
-        assert "changing a password repeatedly" in commentary
-        assert "no longer retained" in commentary
+        assert "repeatedly change their password" in commentary
+        assert "no longer in the history" in commentary
     else:
         assert "password cycling" not in commentary
 
@@ -492,14 +493,24 @@ def test_fine_grained_minimum_age_explains_its_own_password_history(monkeypatch)
     values, _ = _assess_policy()
     findings, _ = _run_policy(monkeypatch, values)
 
-    assert "The policy retained three previous passwords" in findings[0].commentary
+    assert "the policy remembered three previous passwords" in findings[0].commentary
     assert "password cycling" in findings[0].commentary
 
 
+def test_nonzero_minimum_age_does_not_claim_immediate_changes(monkeypatch):
+    values, _ = _assess_policy(minimum_age="1 minute")
+    findings, _ = _run_policy(monkeypatch, values)
+
+    assert "after this short delay" in findings[0].commentary
+    assert "again immediately" not in findings[0].commentary
+
+
 @pytest.mark.parametrize("resultant_fails", [False, True])
-def test_policy_commentary_contains_captured_technical_details(monkeypatch, resultant_fails):
+@pytest.mark.parametrize("assigned", [False, True])
+def test_policy_commentary_contains_captured_technical_details(monkeypatch, resultant_fails, assigned):
     values, _ = _assess_policy(minimum_age="0 minutes", password_history="4")
-    _patch_ldap_search(monkeypatch, [_pso_entry(name="Staff")])
+    groups = ["CN=Staff,DC=example,DC=test"] if assigned else None
+    _patch_ldap_search(monkeypatch, [_pso_entry(name="Staff", minimum_age="0", applies_to=groups)])
     policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
 
     def captured(name, output):
@@ -516,13 +527,16 @@ def test_policy_commentary_contains_captured_technical_details(monkeypatch, resu
         return values
 
     def fine_grained(*_args):
-        captured("password-policy-fine-grained", "\n".join([
+        lines = [
             "Target: dc", "Filter: (objectClass=msDS-PasswordSettings)",
             "Bind response: authenticated as 'admin'",
             "Search response: success; 1 entries returned",
             "Object: 'CN=Staff,DC=example,DC=test'", "  name: 'Staff'",
             "  msDS-PasswordSettingsPrecedence: '1'", "  msDS-MinimumPasswordAge: '0'",
-        ]))
+        ]
+        if assigned:
+            lines.append("  msDS-PSOAppliesTo: 'CN=Staff,DC=example,DC=test'")
+        captured("password-policy-fine-grained", "\n".join(lines))
         return policies, None
 
     def resultant(*_args):
@@ -548,23 +562,31 @@ def test_policy_commentary_contains_captured_technical_details(monkeypatch, resu
     policy.run_password_policy_checks("password")
 
     commentary = findings[0].commentary
-    assert "**Technical details**" in commentary
-    assert "Filter: `(objectClass=domainDNS)`" in commentary
-    assert "Bind response: `authenticated as 'user'`" in commentary
-    assert "Bind: `authenticated NTLM/SASL`" in commentary
-    assert "Object: `'DC=[REDACTED],DC=test'`" in commentary
+    assert "### Technical details" in commentary
+    assert "An LDAP query for the default domain policy was performed" in commentary
+    assert "domain controller `dc`, authenticated as `'user'`" in commentary
+    assert "LDAP filter: `(objectClass=domainDNS)`" in commentary
+    assert "Search base:" not in commentary
+    assert "Search response:" not in commentary
+    assert "DC=password" not in commentary
     assert "minPwdAge: `'0'`" in commentary
     assert "pwdHistoryLength: `'4'`" in commentary
     assert "maxPwdAge" not in commentary
-    assert "msDS-PSOAppliesTo for `Staff`: no assignments reported." in commentary
+    if assigned:
+        assert "msDS-MinimumPasswordAge: `'0'`" in commentary
+        assert "msDS-PSOAppliesTo: `'CN=Staff,DC=example,DC=test'`" in commentary
+    else:
+        assert "msDS-MinimumPasswordAge" not in commentary
+        assert "msDS-PasswordSettingsPrecedence" not in commentary
+        assert "msDS-PSOAppliesTo for `Staff`: no assignments reported." in commentary
     assert ("msDS-ResultantPSO: not returned." in commentary) != resultant_fails
     if resultant_fails:
-        assert "Error: `LDAP query failed`" in commentary
+        assert "Query error: `LDAP query failed`" in commentary
         assert incomplete
     else:
         assert "An omitted attribute can also reflect directory read permissions." in commentary
-    assert "Technical details" in format_finding_sections(findings[0])["Commentary"]
-    assert "Technical details" in render_html(findings)
+    assert "### Technical details" in format_finding_sections(findings[0])["Commentary"]
+    assert "<h3>Technical details</h3>" in render_html(findings)
 
 
 def test_password_policy_screenshots_show_readable_observations_per_policy(monkeypatch):

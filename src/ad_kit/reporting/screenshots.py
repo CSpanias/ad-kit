@@ -88,7 +88,7 @@ def prepare_screenshot_images() -> bool:
     return True
 
 
-def _capture_bounds(page: object) -> dict[str, float]:
+def _capture_bounds(page: object) -> dict[str, int]:
     """Return the union pixel bounding box of every rendered ``.screenshot-card``.
 
     Computed from the elements' actual rendered boxes rather than the wrapping
@@ -101,10 +101,10 @@ def _capture_bounds(page: object) -> dict[str, float]:
         for box in (locator.bounding_box() for locator in page.locator(".screenshot-card").all())
         if box is not None
     ]
-    left = min(box["x"] for box in boxes)
-    top = min(box["y"] for box in boxes)
-    right = max(box["x"] + box["width"] for box in boxes)
-    bottom = max(box["y"] + box["height"] for box in boxes)
+    left = math.floor(min(box["x"] for box in boxes))
+    top = math.floor(min(box["y"] for box in boxes))
+    right = math.ceil(max(box["x"] + box["width"] for box in boxes))
+    bottom = math.ceil(max(box["y"] + box["height"] for box in boxes))
     return {"x": left, "y": top, "width": right - left, "height": bottom - top}
 
 

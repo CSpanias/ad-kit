@@ -8,6 +8,19 @@ from ad_kit import cli
 from ad_kit.reporting import screenshots
 
 
+def test_capture_bounds_round_outward_to_preserve_fractional_borders():
+    boxes = [
+        {"x": 0.25, "y": 16.25, "width": 574.03125, "height": 489.5},
+        {"x": 1.0, "y": 18.0, "width": 100.0, "height": 20.0},
+    ]
+    locators = [SimpleNamespace(bounding_box=lambda box=box: box) for box in boxes]
+    page = SimpleNamespace(locator=lambda _selector: SimpleNamespace(all=lambda: locators))
+
+    assert screenshots._capture_bounds(page) == {
+        "x": 0, "y": 16, "width": 575, "height": 490,
+    }
+
+
 @pytest.mark.parametrize("args", [
     ["check", "--screenshot-images", "ldap"],
     ["check", "ldap", "--screenshot-images"],

@@ -27,6 +27,7 @@ from ad_kit.checks.pre2k import (
 from ad_kit.core.checks import (
     capture_check_evidence,
     cleanup_test_artifact,
+    duration_to_minutes,
     format_check_evidence,
     warn_test_artifact_remaining,
 )
@@ -412,31 +413,36 @@ def run_password_policy_checks(
             format_values["password_word"] = count_form(int(value), "password", "passwords")
         elif setting == "minimum_age":
             history = values["password_history"]
+            no_delay = value.lower() in {"none", "not set"} or duration_to_minutes(value) == 0
+            delay_context = (
+                ", allowing users to change their password again immediately."
+                if no_delay else
+                ", allowing users to change their password again after this short delay."
+            )
             if history.isdecimal() and int(history) > 0:
                 format_values["history_context"] = (
-                    " A short delay may permit password cycling: changing a password "
-                    "repeatedly until an earlier password is no longer retained in the "
-                    "history and can be used again. The policy retained "
-                    f"{prose_value(history)} previous "
-                    f"{count_form(int(history), 'password', 'passwords')}; cycling can "
-                    "reduce the effectiveness of that history."
+                    delay_context
+                    + f" Although the policy remembered {prose_value(history)} previous "
+                    f"{count_form(int(history), 'password', 'passwords')}, users could repeatedly "
+                    "change their password until an earlier password was no longer in the history "
+                    "and could be reused. This is known as password cycling and weakens the "
+                    "history control."
                 )
             elif history.isdecimal():
                 format_values["history_context"] = (
-                    " The policy did not retain previous passwords, so password history "
-                    "did not prevent reuse."
+                    delay_context + " As the policy did not retain previous passwords, "
+                    "password history did not prevent reuse."
                 )
             else:
                 format_values["history_context"] = (
-                    " When password history is enforced, a short delay may permit password "
-                    "cycling: changing a password repeatedly until an earlier password is "
-                    "no longer retained and can be used again. The password history setting "
+                    delay_context
+                    + " If password history is enforced, users could repeatedly change their "
+                    "password until an earlier password was no longer in the history and could "
+                    "be reused. This is known as password cycling. The password history setting "
                     "was unknown."
                 )
         remediation.append("- " + content["remediation"])
         references.extend(content["references"])
-        if fine_grained and setting == "minimum_age" and value.lower() == "0 days":
-            format_values["value"] = "less than one day"
         if fine_grained and setting == "observation_window" and value.lower() == "0 minutes":
             return (
                 "- The lockout observation window was less than one minute, "
@@ -609,10 +615,10 @@ def run_password_policy_checks(
         },
         "password-policy-resultant": {"samaccountname", "userprincipalname", "msds-resultantpso"},
     }
-    titles = {
-        "password-policy": "Default domain policy",
-        "password-policy-fine-grained": "Fine-grained policies",
-        "password-policy-resultant": "Testing account's resultant policy",
+    subjects = {
+        "password-policy": "the default domain policy",
+        "password-policy-fine-grained": "fine-grained password policies",
+        "password-policy-resultant": "the testing account's resultant policy",
     }
 
     def inline_code(value: str) -> str:
@@ -625,25 +631,60 @@ def run_password_policy_checks(
 
     technical_details = []
     for record in policy_evidence:
-        if record.name not in titles:
+        if record.name not in subjects:
             continue
-        lines = []
-        for line in record.stdout.splitlines():
+        captured_lines = record.stdout.splitlines()
+        fields = {}
+        lines: list[str] = []
+        unassigned_object = False
+        for index, line in enumerate(captured_lines):
             name, separator, value = line.partition(": ")
             if not separator:
                 continue
-            if name == "Bind":
-                value = value.removesuffix("; password not recorded")
-            if name in {
-                "Target", "Bind", "Bind response", "Filter", "Search scope",
-                "Search base", "Search response", "Object", "Error",
-            } or (
+            if name in {"Target", "Bind response", "Search response"}:
+                fields[name] = value
+            elif name == "Filter":
+                lines.append(f"- LDAP filter: {inline_code(value)}")
+            elif name == "Object" and record.name == "password-policy-fine-grained":
+                object_lines = []
+                next_index = index + 1
+                while next_index < len(captured_lines):
+                    object_line = captured_lines[next_index]
+                    if object_line.startswith("Object: "):
+                        break
+                    object_lines.append(object_line)
+                    next_index += 1
+                name_values = [
+                    item.removeprefix("  name: ")
+                    for item in object_lines if item.startswith("  name: ")
+                ]
+                matches = []
+                if len(name_values) == 1:
+                    for pso in fine_grained:
+                        redacted_name = (
+                            pso.name.replace(da_pass, "[REDACTED]") if da_pass else pso.name
+                        )
+                        captured_name = ascii(redacted_name)
+                        if da_pass:
+                            captured_name = captured_name.replace(da_pass, "[REDACTED]")
+                        if captured_name == name_values[0]:
+                            matches.append(pso)
+                unassigned_object = (
+                    len(matches) == 1 and matches[0].assignments_seen
+                    and not matches[0].applies_to and matches[0] is not resultant_pso
+                )
+                lines.append(f"- Policy object: {inline_code(value)}")
+            elif name == "Error":
+                lines.append(f"- Query error: {inline_code(value)}")
+            elif (
                 name.startswith("  ")
                 and name.strip().partition(";")[0].casefold() in attribute_sets[record.name]
             ):
+                if unassigned_object and name.strip().casefold() != "name":
+                    continue
                 lines.append(f"- {name.strip()}: {inline_code(value)}")
         if record.name == "password-policy-fine-grained" and any(
-            line.startswith("Search response: success;") for line in record.stdout.splitlines()
+            line.startswith("Search response: success;") for line in captured_lines
         ):
             for pso in fine_grained:
                 if not pso.applies_to:
@@ -656,10 +697,20 @@ def run_password_policy_checks(
                     )
         if record.name == "password-policy-resultant" and resultant_checked and not resultant_dn:
             lines.append("- msDS-ResultantPSO: not returned.")
-        if lines:
-            technical_details.append(f"**{titles[record.name]}**\n\n" + "\n".join(lines))
+        if lines or fields:
+            action = (
+                "was performed" if fields.get("Search response", "").startswith("success;")
+                else "was attempted"
+            )
+            intro = f"An LDAP query for {subjects[record.name]} {action}"
+            if "Target" in fields:
+                intro += f" against domain controller {inline_code(fields['Target'])}"
+            identity = fields.get("Bind response", "")
+            if identity.startswith("authenticated as "):
+                intro += f", authenticated as {inline_code(identity.removeprefix('authenticated as '))}"
+            technical_details.append(intro + "." + ("\n\n" + "\n".join(lines) if lines else ""))
     if technical_details:
-        commentary.append("**Technical details**\n\n" + "\n\n".join(technical_details))
+        commentary.append("### Technical details\n\n" + "\n\n".join(technical_details))
 
     finding.commentary = "\n\n".join(commentary)
     finding.commentary_note = " ".join(notes)

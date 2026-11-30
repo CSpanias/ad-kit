@@ -248,13 +248,24 @@ def screenshot_card_image_pages(finding: Finding) -> list[str]:
     ]
 
 
+def _commentary_html(commentary: str) -> str:
+    parts = re.split(r"(?m)^### ([^\n]+)$", format_paragraphs(commentary))
+    if len(parts) == 1:
+        return f'<div class="text">{escape(parts[0])}</div>'
+    return "".join(
+        f"<h3>{escape(part)}</h3>" if index % 2 else
+        f'<div class="text">{escape(part.strip())}</div>' if part.strip() else ""
+        for index, part in enumerate(parts)
+    )
+
+
 def _render_finding(finding: Finding) -> str:
     sections = format_finding_sections(finding)
     details = []
     for label, markdown in sections.items():
         if label == "Commentary":
             body = (
-                f'<div class="text">{escape(format_paragraphs(finding.commentary))}</div>'
+                _commentary_html(finding.commentary)
                 + (
                     f'<p><strong>Note:</strong> '
                     f'{escape(format_paragraphs(finding.commentary_note))}</p>'
