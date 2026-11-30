@@ -121,6 +121,21 @@ def test_screenshot_table_escapes_and_highlights_rows_in_image_pages():
     assert '<mark class="screenshot-proof">&lt;value&gt;&amp;</mark>' in page
 
 
+def test_unwrapped_screenshot_table_expands_only_in_image_capture():
+    finding = Finding("T-001", "T", "", "", screenshot_steps=[
+        ScreenshotStep(
+            "DNS", wrap=False,
+            table=EvidenceTable("", ("Field", "Value"), [("Response", "long response")]),
+        ),
+    ])
+    preview = html._screenshot_preview(finding)
+    page = html.screenshot_card_image_pages(finding)[0]
+    assert 'class="screenshot-table screenshot-table--nowrap"' in preview
+    assert 'style="max-width:100%"' in preview
+    assert 'style="max-width:none"' in page
+    assert "white-space: nowrap; overflow-wrap: normal;" in page
+
+
 def test_screenshot_highlight_marks_only_named_part_of_line():
     finding = Finding("T-001", "T", "", "")
     finding.screenshot_steps.append(ScreenshotStep(
@@ -241,7 +256,7 @@ def test_html_contains_complete_copyable_findings_and_escapes_data():
 
 def test_technical_details_render_lists_and_preserve_copyable_markdown():
     commentary = (
-        "Summary.\n\n### Technical details\n\n"
+        "Summary.\n\n#### Technical details\n\n"
         "The queries targeted `dc`.\n\n"
         "**Default domain policy** (authenticated as `user`):\n\n"
         "- Filter: `(name=<script>&x)`\n"
@@ -252,7 +267,7 @@ def test_technical_details_render_lists_and_preserve_copyable_markdown():
     parser = ReportParser()
     parser.feed(report)
 
-    assert "<h3>Technical details</h3>" in report
+    assert "<h4>Technical details</h4>" in report
     assert "<strong>Default domain policy</strong> (authenticated as <code>user</code>):" in report
     assert "<li>Filter: <code>(name=&lt;script&gt;&amp;x)</code></li>" in report
     assert "<li>Returned: <code>value=a`b</code></li>" in report
@@ -273,14 +288,33 @@ def test_technical_details_follow_commentary_evidence_in_all_exports():
     parser = ReportParser()
     parser.feed(report)
     expected = (
-        "Summary.\n\n1. Evidence.\n\n### Technical details\n\n"
+        "Summary.\n\n1. Evidence.\n\n#### Technical details\n\n"
         "**Query**:\n\n- Filter: `(name=user)`"
     )
 
     assert parser.copy_texts[1] == expected
     assert json_report.integration_finding(finding)["description"] == expected
-    assert report.index("<li>Evidence.</li>") < report.index("<h3>Technical details</h3>")
+    assert "#### Technical details\n\n" in markdown.format_findings([finding])
+    assert report.index("<li>Evidence.</li>") < report.index("<h4>Technical details</h4>")
     assert "<li>Filter: <code>(name=user)</code></li>" in report
+
+
+def test_technical_details_links_are_safe_and_preserve_inline_code():
+    finding = Finding(
+        "TEST-001", "Title", "Summary.", "",
+        technical_details=(
+            '- [<label>](https://example.com/?q="quoted"&x=1)\n'
+            '- [unsafe](javascript:alert)\n'
+            '- `[literal](https://example.com/)`'
+        ),
+    )
+    report = html.render_html([finding])
+    assert (
+        '<a href="https://example.com/?q=&quot;quoted&quot;&amp;x=1" target="_blank" '
+        'rel="noopener noreferrer">&lt;label&gt;</a>'
+    ) in report
+    assert '<a href="javascript:' not in report
+    assert "<code>[literal](https://example.com/)</code>" in report
 
 
 def test_html_evidence_copy_retains_table_and_list_without_heading():

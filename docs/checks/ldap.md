@@ -32,6 +32,8 @@ LDAP screenshot evidence shows one affected controller and the count of
 additional affected controllers. For LDAP-003, the user listing shows up to
 five rows; if there are more, it shows four users and a count of the remainder.
 The findings and saved evidence retain the full results.
+LDAP technical details show returned account samples as individually formatted
+names and omit the redundant count of additional affected controllers.
 
 Anonymous enumeration is marked as permitted only when the search returns
 user entries. A successful zero-result search or an explicit search rejection

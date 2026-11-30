@@ -358,7 +358,8 @@ def test_share_access_screenshot_shows_one_dc_and_one_host_sample(monkeypatch, t
         append_captured_evidence([
             CheckEvidence(
                 f"smb-share-access-{host}", [],
-                f"Target: {host}\nShare: Writable; permissions: READ, WRITE", "",
+                f"Target: {host}\nMethod: authenticated SMB and SRVS RPC; no files created\n"
+                "Share: Writable; permissions: READ, WRITE", "",
             )
         ])
         return shares[host], []
@@ -377,6 +378,10 @@ def test_share_access_screenshot_shows_one_dc_and_one_host_sample(monkeypatch, t
     assert "+1 more DCs." in dc_step.table.omission_note
     assert "Target: host-A" in host_step.output or "Target: host-B" in host_step.output
     assert "+1 more hosts." in host_step.table.omission_note
+    assert finding.technical_details == (
+        "- Target: See table above.\n"
+        "- Method: authenticated SMB and SRVS RPC; no files created"
+    )
     for step in (dc_step, host_step):
         rendered = html._screenshot_table(step)
         assert "<td>Writable</td>" in rendered

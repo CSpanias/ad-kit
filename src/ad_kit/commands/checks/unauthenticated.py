@@ -60,10 +60,34 @@ def _inline_code(value: str) -> str:
     return f"{fence}{padding}{value}{padding}{fence}"
 
 
-def _set_technical_details(finding: Finding, details: list[tuple[str, str]]) -> None:
-    finding.technical_details = "\n".join(
-        f"- **{label}:** {_inline_code(value)}" for label, value in details if value
-    )
+def _set_ldap_technical_details(
+    finding: Finding, details: list[tuple[str, str]], accounts: list[str] | None = None,
+) -> None:
+    lines = []
+    for label, value in details:
+        if not value:
+            continue
+        if label == "Returned accounts" and accounts is not None:
+            limit = (
+                _SCREENSHOT_LIMIT if len(accounts) <= _SCREENSHOT_LIMIT else _SCREENSHOT_LIMIT - 1
+            )
+            text = ", ".join(_inline_code(account) for account in accounts[:limit])
+            if len(accounts) > limit:
+                text += f" (+{len(accounts) - limit} more accounts)"
+        elif label == "Search response" and value.startswith("success; "):
+            text = f"{_inline_code('success;')} ({value[len('success; '):]})"
+        elif label == "Channel binding test":
+            text = re.sub(
+                r"(?<=test identity )\S+",
+                lambda match: _inline_code(match.group()),
+                value,
+            )
+        elif label in {"Bind", "LDAP signing", "Method"}:
+            text = value
+        else:
+            text = _inline_code(value)
+        lines.append(f"- {label}: {text}")
+    finding.technical_details = "\n".join(lines)
 
 
 def _lines_with_prefixes(output: str, prefixes: tuple[str, ...]) -> list[tuple[str, str]]:
@@ -295,8 +319,6 @@ def run_ldap_checks() -> None:
                 screenshot_rows = [(label, value) for label, value in result_rows]
                 user_row = len(screenshot_rows)
                 screenshot_rows.append(("Returned accounts", _shown_values(users, "accounts")))
-                if extra_dcs > 0:
-                    screenshot_rows.append(("Additional affected DCs", str(extra_dcs)))
                 finding.screenshot_steps.append(_screenshot_table(
                     finding.title,
                     ("Evidence", "Observed value"),
@@ -316,8 +338,6 @@ def run_ldap_checks() -> None:
                 details = row_values
                 if users:
                     details.append(("Returned accounts", _shown_values(users, "accounts")))
-                if extra_dcs > 0:
-                    details.append(("Additional affected DCs", str(extra_dcs)))
                 details.extend(
                     ("Error", line[len("Error: "):])
                     for line in lines if line.startswith("Error: ")
@@ -385,9 +405,9 @@ def run_ldap_checks() -> None:
                     ),
                 ))
                 details = [("Target", target[len("Target: "):])] + screenshot_rows
-                if extra_dcs > 0:
-                    details.append(("Additional affected DCs", str(extra_dcs)))
-            _set_technical_details(finding, details)
+            _set_ldap_technical_details(
+                finding, details, users if finding.id == "LDAP-003" else None
+            )
     record_findings(ldap_findings)
 
 def run_tombstone_checks(
@@ -595,7 +615,7 @@ def _summarise_smb_systems(finding: Finding, hosts: list[str], dcs: set[str]) ->
         subject=count_form(count, "system", "systems"),
         dc_summary=(
             f", including {count_text(dc_count)} "
-            f"{count_form(dc_count, 'domain controller', 'domain controllers')},"
+            f"{count_form(dc_count, 'Domain Controller (DC)', 'Domain Controllers (DCs)')},"
             if dc_count else ""
         ),
     )
@@ -730,23 +750,28 @@ def _asrep_evidence_rows(finding: Finding, output: str) -> list[tuple[str, str]]
 
 
 def _smb_system_lists(finding: Finding, dcs: set[str]) -> None:
-    for label, is_dc in (("Domain controllers:", True), ("Hosts:", False)):
-        hosts = [
-            host for host in finding.affected_assets
-            if (host.rstrip(".").casefold() in dcs) == is_dc
-        ]
-        if not hosts:
-            continue
-        table = EvidenceTable(label, ("Host",), [(host,) for host in hosts])
-        if finding.evidence_table is None:
-            finding.evidence_table = table
-        else:
-            finding.additional_evidence_tables.append(table)
+    hosts = sorted(
+        finding.affected_assets,
+        key=lambda host: (host.rstrip(".").casefold() not in dcs, host.casefold()),
+    )
+    finding.evidence_table = EvidenceTable("", ("Host",), [
+        (f"{host} (DC)" if host.rstrip(".").casefold() in dcs else host,)
+        for host in hosts
+    ])
 
 
 def _anonymous_smb_list(results: list[dict]) -> EvidenceTable:
-    rows = []
+    user_counts = {result["anonymous_users"] for result in results}
+    uniform_users = (
+        len(user_counts) == 1
+        and all(result["anonymous_users"] and not result["anonymous_shares"] for result in results)
+        and all(result.get("anonymous_users_complete", True) for result in results)
+    )
+    rows: list[tuple[str, ...]] = []
     for result in sorted(results, key=lambda item: item["host"].casefold()):
+        if uniform_users:
+            rows.append((result["host"],))
+            continue
         counts = []
         for key, singular, plural in (
             ("anonymous_users", "user", "users"),
@@ -760,23 +785,26 @@ def _anonymous_smb_list(results: list[dict]) -> EvidenceTable:
                     + (" (incomplete)" if not complete else "")
                 )
         rows.append((f"{result['host']} ({', '.join(counts)})",))
-    user_counts = {result["anonymous_users"] for result in results}
-    if (
-        len(user_counts) == 1
-        and all(result["anonymous_users"] and not result["anonymous_shares"] for result in results)
-        and all(result.get("anonymous_users_complete", True) for result in results)
-    ):
+    if uniform_users:
         count = results[0]["anonymous_users"]
         introduction = (
-            f"A total of {count_text(count)} {count_form(count, 'user', 'users')} "
+            f"During the assessment, a total of {count_text(count)} "
+            f"{count_form(count, 'user', 'users')} "
             f"{count_form(count, 'was', 'were')} enumerated on each of the following assets "
             "via SMB sessions "
             "established with empty credentials:"
         )
     else:
+        observed_users = any(result["anonymous_users"] for result in results)
+        observed_shares = any(result["anonymous_shares"] for result in results)
+        information = (
+            "user accounts and share names" if observed_users and observed_shares
+            else "user accounts" if observed_users else "share names"
+        )
         introduction = (
-            "The following assets allowed enumeration of user accounts or share names via SMB "
-            "sessions established with empty credentials (counts are per asset):"
+            "During the assessment, SMB sessions established with empty credentials allowed "
+            f"enumeration of {information} on the following assets "
+            "(counts are per asset):"
         )
     return EvidenceTable(
         introduction,
@@ -1209,58 +1237,17 @@ def run_smb_checks(
 
         finding = load_finding("smb", "SMB-003")
         observed_shares = any(result["anonymous_shares"] for result in anonymous_enumeration)
-        observed_users = any(result["anonymous_users"] for result in anonymous_enumeration)
-        if observed_shares and observed_users:
-            enumerated_information = "share names and user account information"
-        elif observed_shares:
-            enumerated_information = "share names"
-        else:
-            enumerated_information = "user account information"
-        count = len(anonymous_enumeration)
-        guest_sessions = any(result.get("guest_auth", False) for result in anonymous_enumeration)
-        null_sessions = any(result.get("null_auth") is True for result in anonymous_enumeration)
-        unverified_sessions = any(
-            result.get("empty_auth", False)
-            and result.get("null_auth") is None
-            and not result.get("guest_auth", False)
-            for result in anonymous_enumeration
-        )
-        if unverified_sessions:
-            session_description = count_form(
-                count, "an SMB session", "SMB sessions"
-            ) + " established with empty credentials"
-        elif guest_sessions and null_sessions:
-            session_description = "anonymous and Guest-mapped SMB sessions"
-        elif guest_sessions:
-            session_description = count_form(
-                count, "a Guest-mapped SMB session", "Guest-mapped SMB sessions"
-            ) + " established with empty credentials"
-        else:
-            session_description = count_form(count, "an SMB null session", "SMB null sessions")
-        all_dcs = all(
-            result["host"].rstrip(".").casefold() in dcs
-            for result in anonymous_enumeration
-        )
-        subject = (
-            count_form(count, "domain controller", "domain controllers")
-            if all_dcs else count_form(count, "system", "systems")
-        )
-        finding.commentary = finding.commentary.format(
-            enumerated_information=enumerated_information,
-            session_description=session_description,
-            scope_preposition="across" if observed_shares and observed_users else "on",
-            count=count_text(count),
-            subject=subject,
-            share_access_caveat=(
-                " Enumerating share names does not by itself demonstrate access to "
-                "share contents." if observed_shares
-                else " No share names were observed on the affected systems."
-            ),
-        )
+        if observed_shares:
+            finding.commentary = (
+                finding.commentary.rstrip()
+                + "\n\nEnumerating share names does not by itself demonstrate access to "
+                "share contents."
+            )
         finding.show_affected_assets = False
         finding.evidence_table = _anonymous_smb_list(anonymous_enumeration)
         finding.evidence_in_commentary = True
         finding.commentary_note = assessment_note
+        finding.commentary_note_after_evidence = True
 
         for result in anonymous_enumeration:
             finding.affected_assets.append(result["host"])
@@ -1332,7 +1319,6 @@ def run_smb_checks(
             continue
         matching = [record for record in records if record.name in record_names]
         if finding.id == "SMB-004":
-            technical_details = []
             dc_matches = [
                 record for record in matching
                 if record.name.removeprefix("smb-share-access-").rstrip(".").casefold() in dcs
@@ -1361,25 +1347,16 @@ def run_smb_checks(
                     ),
                     omission_note="; ".join(omission_note),
                 ))
-                details = _lines_with_prefixes(
-                    record.stdout, ("Target: ", "Method: ")
-                ) + [
-                    ("Share", f"{share}; permissions: {permissions}")
-                    for share, permissions in rows
-                    if share != "Error" and not share.startswith("+")
-                ] + [
-                    ("Error", message) for label, message in rows if label == "Error"
-                ]
-                details.extend(
-                    ("Additional evidence", omission)
-                    for omission in omissions
-                )
-                if len(group) > 1:
-                    details.append((f"Additional affected {noun}", str(len(group) - 1)))
-                technical_details.extend(details)
-            finding.technical_details = "\n".join(
-                f"- **{label}:** {_inline_code(value)}" for label, value in technical_details
-            )
+            if matching:
+                methods = list(dict.fromkeys(
+                    value
+                    for record in matching
+                    for _, value in _lines_with_prefixes(record.stdout, ("Method: ",))
+                ))
+                finding.technical_details = "\n".join([
+                    "- Target: See table above.",
+                    *(f"- Method: {method}" for method in methods),
+                ])
         else:
             for record in matching[:1]:
                 if finding.id == "SMB-003":
@@ -1417,7 +1394,8 @@ def run_smb_checks(
                 if len(matching) > 1:
                     details.append(("Additional affected hosts", str(len(matching) - 1)))
                 finding.technical_details = "\n".join(
-                    f"- **{label}:** {_inline_code(value)}" for label, value in details
+                    f"- {label}: {value if label == 'Method' else _inline_code(value)}"
+                    for label, value in details
                 )
         if finding.screenshot_steps:
             affected_dcs = any(

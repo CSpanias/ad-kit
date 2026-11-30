@@ -6,11 +6,13 @@ from rich.console import Console
 from ad_kit.commands.checks import unauthenticated
 from ad_kit.core.checks import CheckEvidence
 from ad_kit.core.finding import EvidenceTable, Finding
+from ad_kit.reporting.html import render_html
+from ad_kit.reporting.markdown import format_finding_sections
 
 
 def test_ldap_findings_render_table_evidence_and_query_details(monkeypatch):
     findings = [
-        Finding(id, id, "commentary", "remediation", affected_assets=["dc1"])
+        Finding(id, id, "commentary", "remediation", affected_assets=["dc1", "dc2"])
         for id in ("LDAP-001", "LDAP-002", "LDAP-003")
     ]
     results = [{
@@ -33,6 +35,8 @@ def test_ldap_findings_render_table_evidence_and_query_details(monkeypatch):
                 "Response: bind succeeded",
                 "Channel binding: LDAPS NTLM bind with test identity test-user and no CBT",
                 "Response: accepted",
+                "Channel binding: repeat with an invalid CBT",
+                "Response: invalid credentials",
                 "Channel binding result: Not Enforced",
             )),
             "",
@@ -64,13 +68,39 @@ def test_ldap_findings_render_table_evidence_and_query_details(monkeypatch):
     assert captured == findings
     for finding in findings:
         assert finding.screenshot_steps[0].table is not None
-        assert finding.technical_details.startswith("- **Target:** `dc1`")
-    assert "bind succeeded" in findings[0].technical_details
-    assert "Not Enforced" in findings[1].technical_details
+        assert finding.technical_details.startswith("- Target: `dc1`")
+        assert "**" not in finding.technical_details
+        assert "Additional affected DCs" not in finding.technical_details
+        assert "Additional affected DCs" not in repr(finding.screenshot_steps[0].table.rows)
+    assert findings[0].technical_details == (
+        "- Target: `dc1`\n"
+        "- LDAP signing: unsigned NTLM/SASL bind with empty username and password\n"
+        "- Response: `bind succeeded`"
+    )
+    assert findings[1].technical_details == (
+        "- Target: `dc1`\n"
+        "- Channel binding test: LDAPS NTLM bind with test identity `test-user` and no CBT\n"
+        "- Response: `accepted`\n"
+        "- Channel binding test: repeat with an invalid CBT\n"
+        "- Response: `invalid credentials`\n"
+        "- Channel binding result: `Not Enforced`"
+    )
     assert findings[2].screenshot_steps[0].table.rows[-1] == (
         "Returned accounts", "alice\nbob"
     )
-    assert "2 user entries returned" in findings[2].technical_details
+    expected = (
+        "- Target: `dc1`\n"
+        "- Bind: NTLM/SASL with empty username and password\n"
+        "- Filter: `(objectCategory=person)`\n"
+        "- Bind response: `success`\n"
+        "- Search response: `success;` (2 user entries returned)\n"
+        "- Returned accounts: `alice`, `bob`"
+    )
+    assert findings[2].technical_details == expected
+    assert expected in format_finding_sections(findings[2])["Commentary"]
+    report = render_html(findings)
+    assert "<li>Search response: <code>success;</code> (2 user entries returned)</li>" in report
+    assert "<li>Returned accounts: <code>alice</code>, <code>bob</code></li>" in report
 
 
 def _evidence_context(records):
@@ -79,6 +109,24 @@ def _evidence_context(records):
         yield records
 
     return captured()
+
+
+def test_ldap_account_details_escape_individual_accounts_and_show_omission_count():
+    finding = Finding("LDAP-003", "LDAP", "", "")
+    accounts = ["alice", "svc_ops", "user`one", "<user>", "fifth", "sixth"]
+
+    unauthenticated._set_ldap_technical_details(
+        finding, [("Returned accounts", "present")], accounts
+    )
+
+    assert finding.technical_details == (
+        "- Returned accounts: `alice`, `svc_ops`, ``user`one``, `<user>` (+2 more accounts)"
+    )
+    report = render_html([finding])
+    assert (
+        "<li>Returned accounts: <code>alice</code>, <code>svc_ops</code>, "
+        "<code>user`one</code>, <code>&lt;user&gt;</code> (+2 more accounts)</li>"
+    ) in report
 
 
 def test_anonymous_smb_table_keeps_partial_errors_and_omission_count():

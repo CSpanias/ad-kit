@@ -187,15 +187,33 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert "standard-secret" not in preview and "admin-secret" not in preview
     creation = recorded[0].screenshot_steps[0]
     assert creation.table is not None
+    assert not creation.wrap
     assert ("Response", "successfully added") in creation.table.rows
     step = next(step for step in recorded[0].screenshot_steps if step.title.startswith("2."))
     assert step.table is not None
+    assert not step.wrap
     assert step.table.rows == [
         ("DNS record", "ad-kit-ffff.example.test"),
         ("A values", "192.0.2.1"),
         ("Result", "confirmed"),
     ]
-    assert "`(objectClass=dnsNode)`" in recorded[0].technical_details
+    assert recorded[0].technical_details == (
+        "- Record creation and removal were attempted with `bloodyAD` "
+        "([https://github.com/CravateRouge/bloodyAD]"
+        "(https://github.com/CravateRouge/bloodyAD)).\n"
+        "- The DNS node was checked using an authenticated LDAP base search "
+        "for `(objectClass=dnsNode)`."
+    )
+    assert recorded[0].technical_details in sections["Commentary"]
+    assert (
+        '<li>Record creation and removal were attempted with <code>bloodyAD</code> '
+        '(<a href="https://github.com/CravateRouge/bloodyAD" target="_blank" '
+        'rel="noopener noreferrer">https://github.com/CravateRouge/bloodyAD</a>).</li>'
+    ) in html
+    assert (
+        "<li>The DNS node was checked using an authenticated LDAP base search "
+        "for <code>(objectClass=dnsNode)</code>.</li>"
+    ) in html
 
 
 def test_maq_without_finding_does_not_display_evidence(monkeypatch, tmp_path):
@@ -582,7 +600,7 @@ def test_policy_commentary_contains_captured_technical_details(
     policy.run_password_policy_checks("password")
 
     commentary = findings[0].commentary
-    assert "### Technical details" in commentary
+    assert "#### Technical details" in commentary
     assert "**Default domain policy**" in commentary
     assert "authenticated as `user`" in commentary
     assert commentary.count("authenticated as `admin`") == 2
@@ -617,9 +635,9 @@ def test_policy_commentary_contains_captured_technical_details(
         assert "Query error: `LDAP query failed`" in commentary
         assert "query attempted; authenticated as `admin`" in commentary
         assert incomplete
-    assert "### Technical details" in format_finding_sections(findings[0])["Commentary"]
+    assert "#### Technical details" in format_finding_sections(findings[0])["Commentary"]
     report = render_html(findings)
-    assert "<h3>Technical details</h3>" in report
+    assert "<h4>Technical details</h4>" in report
     assert "<strong>Default domain policy</strong>" in report
     assert "<li>Filter: <code>(objectClass=domainDNS)</code></li>" in report
 

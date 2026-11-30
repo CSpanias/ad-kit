@@ -778,7 +778,7 @@ def run_password_policy_checks(
             technical_details.append(
                 intro + ":" + ("\n\n" + "\n".join(lines) if lines else "")
             )
-        commentary.append("### Technical details\n\n" + "\n\n".join(technical_details))
+        commentary.append("#### Technical details\n\n" + "\n\n".join(technical_details))
 
     finding.commentary = "\n\n".join(commentary)
     finding.commentary_note = " ".join(notes)
@@ -1546,6 +1546,7 @@ def run_dns_checks(
                         address = address.replace(std_pass, "[REDACTED]")
                     screenshot_steps.append(ScreenshotStep(
                         title, "Source: DNS record operation",
+                        wrap=False,
                         table=EvidenceTable("", ("Field", "Observed value"), [
                             ("DNS record", name), ("A address", address), ("Response", response),
                         ]),
@@ -1570,6 +1571,7 @@ def run_dns_checks(
                         screenshot_steps.append(ScreenshotStep(
                             title,
                             f"Target DC: {fields['Target DC']}\nSource: {fields['Method']}",
+                            wrap=False,
                             table=EvidenceTable("", ("Field", "Observed value"), [
                                 ("DNS record", fields["Record"]),
                                 ("A values", fields["A values"]),
@@ -1586,13 +1588,17 @@ def run_dns_checks(
             finding.screenshot_steps.extend(screenshot_steps)
             details = []
             if any(record.name == "dns-record-create" and record.command for record in evidence):
-                details.append("Record creation and removal were attempted with `bloodyAD`.")
+                details.append(
+                    "- Record creation and removal were attempted with `bloodyAD` "
+                    "([https://github.com/CravateRouge/bloodyAD]"
+                    "(https://github.com/CravateRouge/bloodyAD))."
+                )
             if has_summary:
                 details.append(
-                    "The DNS node was checked using an authenticated LDAP base search "
+                    "- The DNS node was checked using an authenticated LDAP base search "
                     "for `(objectClass=dnsNode)`."
                 )
-            finding.technical_details = " ".join(details)
+            finding.technical_details = "\n".join(details)
 
     record_findings(findings)
 

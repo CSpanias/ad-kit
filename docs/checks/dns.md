@@ -45,7 +45,9 @@ When a finding is generated, the console shows the redacted commands and
 output under numbered creation, confirmation, and cleanup headings, without
 repeating state-changing commands.
 The console shows the decoded A values; the LDAP response is retained in the
-evidence directory.
+evidence directory. The finding's technical details list the tool used for
+record creation and removal and the LDAP search used to check the DNS node.
+DNS screenshot tables keep each field and response on one line.
 
 ## How it works
 

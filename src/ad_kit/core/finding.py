@@ -40,9 +40,8 @@ class ScreenshotStep:
     """Render this step's card with a wider max-width, for evidence whose
     lines wrap heavily in the default card width."""
     wrap: bool = True
-    """Whether this step's output wraps at the card width. Set to False for
-    evidence (such as a long Filter/command line) that should stay on one
-    line, letting the card grow wider instead of taller."""
+    """Whether this step's output and table cells wrap at the card width.
+    Set to False for evidence that should stay on one line."""
     width: int | None = None
     """Force the card to an exact pixel width instead of sizing to content,
     for evidence whose natural content width is too narrow for its height."""
@@ -92,6 +91,9 @@ class Finding:
         commentary_note:
             Optional note displayed after the commentary.
 
+        commentary_note_after_evidence:
+            Whether the commentary note follows evidence displayed in commentary.
+
         technical_details:
             Optional technical details displayed at the end of the commentary.
 
@@ -136,3 +138,4 @@ class Finding:
     show_evidence_heading: bool = True
     additional_evidence_tables: list[EvidenceTable] = field(default_factory=list)
     technical_details: str = ""
+    commentary_note_after_evidence: bool = False

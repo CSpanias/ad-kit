@@ -154,15 +154,16 @@ def _screenshot_table(step: ScreenshotStep) -> str:
                 text = f'<mark class="screenshot-proof">{text}</mark>'
             cells.append(f"<td>{text}</td>")
         rows.append(f"<tr>{''.join(cells)}</tr>")
+    css_class = "screenshot-table" + ("" if step.wrap else " screenshot-table--nowrap")
     return (
         (f"<p>{escape(step.table.introduction)}</p>" if step.table.introduction else "")
-        + '<table class="screenshot-table">'
+        + f'<table class="{css_class}">'
         f"<thead><tr>{headers}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
         + (f"<p>{escape(step.table.omission_note)}</p>" if step.table.omission_note else "")
     )
 
 
-def _screenshot_cards(finding: Finding) -> list[str]:
+def _screenshot_cards(finding: Finding, *, for_image: bool = False) -> list[str]:
     """Build the raw screenshot-card HTML fragments actually captured for a finding.
 
     Returns an empty list when nothing was captured, without any placeholder text.
@@ -191,6 +192,8 @@ def _screenshot_cards(finding: Finding) -> list[str]:
             width = next((step.width for step in group if step.width), None)
             if width:
                 style = f' style="width:{width}px;max-width:none"'
+            elif for_image and any(step.table and not step.wrap for step in group):
+                style = ' style="max-width:none"'
             elif any(not step.wrap for step in group):
                 # A one-line (nowrap) step must not be clamped by the card's
                 # default max-width, but it still needs to stay within its
@@ -244,12 +247,16 @@ def screenshot_card_image_pages(finding: Finding) -> list[str]:
         "#capture { display: inline-block; } "
         f"{_SCREENSHOT_CSS}"
         f'</style></head><body><div id="capture">{card}</div></body></html>'
-        for card in _screenshot_cards(finding)
+        for card in _screenshot_cards(finding, for_image=True)
     ]
 
 
 def _technical_details_html(text: str) -> str:
-    inline_pattern = re.compile(r"(?P<fence>`+)(?P<code>.*?)(?P=fence)|\*\*(?P<bold>[^*\n]+)\*\*")
+    inline_pattern = re.compile(
+        r"(?P<fence>`+)(?P<code>.*?)(?P=fence)|\*\*(?P<bold>[^*\n]+)\*\*"
+        r"|\[(?P<link_text>[^\]\n]+)\]\((?P<url>https?://[^\s\x00-\x1f\x7f\\)]+)\)",
+        re.IGNORECASE,
+    )
 
     def inline(value: str) -> str:
         parts = []
@@ -261,8 +268,13 @@ def _technical_details_html(text: str) -> str:
                 if code.startswith(" ") and code.endswith(" "):
                     code = code[1:-1]
                 parts.append(f"<code>{escape(code)}</code>")
-            else:
+            elif match.group("bold") is not None:
                 parts.append(f"<strong>{escape(match.group('bold'))}</strong>")
+            else:
+                parts.append(
+                    f'<a href="{escape(match.group("url"))}" target="_blank" '
+                    f'rel="noopener noreferrer">{escape(match.group("link_text"))}</a>'
+                )
             end = match.end()
         parts.append(escape(value[end:]))
         return "".join(parts)
@@ -280,15 +292,26 @@ def _technical_details_html(text: str) -> str:
 
 
 def _commentary_html(commentary: str) -> str:
-    parts = re.split(r"(?m)^### ([^\n]+)$", format_paragraphs(commentary))
-    if len(parts) == 1:
-        return f'<div class="text">{escape(parts[0])}</div>'
-    return "".join(
-        f"<h3>{escape(part)}</h3>" if index % 2 else
-        _technical_details_html(part) if index and parts[index - 1] == "Technical details" else
-        f'<div class="text">{escape(part.strip())}</div>' if part.strip() else ""
-        for index, part in enumerate(parts)
-    )
+    text = format_paragraphs(commentary)
+    headings = list(re.finditer(r"(?m)^(#{3,4}) ([^\n]+)$", text))
+    if not headings:
+        return f'<div class="text">{escape(text)}</div>'
+    parts = []
+    introduction = text[:headings[0].start()].strip()
+    if introduction:
+        parts.append(f'<div class="text">{escape(introduction)}</div>')
+    for index, heading in enumerate(headings):
+        level = len(heading.group(1))
+        title = heading.group(2)
+        parts.append(f"<h{level}>{escape(title)}</h{level}>")
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(text)
+        content = text[heading.end():end].strip()
+        if content:
+            parts.append(
+                _technical_details_html(content) if title == "Technical details"
+                else f'<div class="text">{escape(content)}</div>'
+            )
+    return "".join(parts)
 
 
 def _render_finding(finding: Finding) -> str:
@@ -301,7 +324,8 @@ def _render_finding(finding: Finding) -> str:
                 + (
                     f'<p><strong>Note:</strong> '
                     f'{escape(format_paragraphs(finding.commentary_note))}</p>'
-                    if finding.commentary_note else ""
+                    if finding.commentary_note and not finding.commentary_note_after_evidence
+                    else ""
                 )
                 + (
                     _assets_table(
@@ -319,7 +343,12 @@ def _render_finding(finding: Finding) -> str:
                     ) else ""
                 )
                 + (
-                    "<h3>Technical details</h3>"
+                    f'<p><strong>Note:</strong> '
+                    f'{escape(format_paragraphs(finding.commentary_note))}</p>'
+                    if finding.commentary_note and finding.commentary_note_after_evidence else ""
+                )
+                + (
+                    "<h4>Technical details</h4>"
                     + _technical_details_html(format_paragraphs(finding.technical_details))
                     if finding.technical_details else ""
                 )
@@ -384,6 +413,9 @@ _SCREENSHOT_CSS = """
       vertical-align: top; overflow-wrap: anywhere;
     }
     .screenshot-table th { background: #f3f3f3; }
+    .screenshot-table--nowrap th, .screenshot-table--nowrap td {
+      white-space: nowrap; overflow-wrap: normal;
+    }
     .screenshot-proof {
       background: #fff2a8; color: inherit;
       -webkit-box-decoration-break: clone; box-decoration-break: clone;
@@ -451,7 +483,7 @@ def render_html(findings: list[Finding], incomplete: list[str] | None = None) ->
     }}
     .group-introduction h2 {{ margin-top: 0; }}
     .finding h2 {{ margin-top: 0; }}
-    .finding h3 {{ margin-bottom: .4rem; }}
+    .finding h3, .finding h4 {{ margin-bottom: .4rem; }}
     .finding details {{
       margin: .75rem 0; padding: 1rem; border: 1px solid #dce3ed; border-radius: .6rem;
     }}

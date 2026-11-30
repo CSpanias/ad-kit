@@ -649,6 +649,7 @@ def test_ldap_screenshot_shows_one_controller_and_count(monkeypatch, count, find
     assert all(f"Target: {host}" not in output for host in hosts[1:])
     if count > 1:
         assert f"(+{count - 1} more DCs)" in output
+    assert "Additional affected DCs" not in finding.technical_details
     assert step.table is not None
     table_text = repr(step.table.rows)
     assert proof.split(": ", 1)[-1] in table_text
@@ -695,6 +696,16 @@ def test_ldap_anonymous_screenshot_limits_users_and_controllers(monkeypatch, use
     displayed_accounts = dict(step.table.rows)["Returned accounts"].splitlines()
     displayed = users if user_count <= 5 else users[:4]
     assert displayed_accounts[:len(displayed)] == displayed
+    shown_accounts = ", ".join(f"`{account}`" for account in displayed)
+    if user_count > 5:
+        shown_accounts += f" (+{user_count - 4} more accounts)"
+    assert f"- Returned accounts: {shown_accounts}" in finding.technical_details
+    assert (
+        f"- Search response: `success;` ({user_count} user entries returned)"
+        in finding.technical_details
+    )
+    assert "Additional affected DCs" not in finding.technical_details
+    assert "Additional affected DCs" not in dict(step.table.rows)
     if user_count > 5:
         assert f"(+{user_count - 4} more accounts)" in displayed_accounts
     else:

@@ -13,6 +13,7 @@ from ad_kit.core import console as console_helpers
 from ad_kit.core import util
 from ad_kit.core.checks import append_captured_evidence
 from ad_kit.reporting import html, markdown, results
+from ad_kit.reporting import json as json_report
 
 
 @pytest.mark.parametrize(("flags", "guest", "expected_null", "expected_guest"), [
@@ -708,12 +709,12 @@ def test_smb_host_summary_counts_verified_and_incomplete_results(monkeypatch, tm
     (
         ["HOST", "DC."],
         ["dc"],
-        "two systems, including one domain controller, did not require SMB signing:",
+        "two systems, including one Domain Controller (DC), did not require SMB signing:",
     ),
     (
         ["DC1", "DC2", "HOST"],
         ["dc1.", "dc2"],
-        "three systems, including two domain controllers, did not require SMB signing:",
+        "three systems, including two Domain Controllers (DCs), did not require SMB signing:",
     ),
     ([f"HOST{i}" for i in range(9)], [], "nine systems did not require SMB signing:"),
     ([f"HOST{i}" for i in range(10)], [], "10 systems did not require SMB signing:"),
@@ -734,7 +735,10 @@ def test_smb_signing_finding_summarises_affected_systems(
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
     def configuration(host, *_args, **_kwargs):
         append_captured_evidence([
-            unauthenticated.CheckEvidence(f"smb-{host}", [], f"Target: {host}", "")
+            unauthenticated.CheckEvidence(
+                f"smb-{host}", [],
+                f"Target: {host}\nMethod: Impacket SMB negotiation and empty-credential login", "",
+            )
         ])
         return {
             "host": host,
@@ -763,21 +767,17 @@ def test_smb_signing_finding_summarises_affected_systems(
         assert finding.evidence_in_commentary
         assert finding.evidence_table is not None
         normalized_controllers = {dc.rstrip(".").casefold() for dc in controllers}
-        groups = [finding.evidence_table, *finding.additional_evidence_tables]
-        assert [(group.introduction, [row[0] for row in group.rows]) for group in groups] == [
-            (label, group)
-            for label, group in (
-                ("Domain controllers:", [
-                    host for host in sorted(unsigned)
-                    if host.rstrip(".").casefold() in normalized_controllers
-                ]),
-                ("Hosts:", [
-                    host for host in sorted(unsigned)
-                    if host.rstrip(".").casefold() not in normalized_controllers
-                ]),
-            )
-            if group
+        expected_hosts = sorted(
+            unsigned,
+            key=lambda host: (host.rstrip(".").casefold() not in normalized_controllers,
+                              host.casefold()),
+        )
+        assert finding.evidence_table.introduction == ""
+        assert finding.evidence_table.rows == [
+            (f"{host} (DC)" if host.rstrip(".").casefold() in normalized_controllers else host,)
+            for host in expected_hosts
         ]
+        assert finding.additional_evidence_tables == []
         assert [step.title for step in finding.screenshot_steps if step.title] == [
             "SMB signing was not enforced"
             + (" for both domain controllers and hosts" if any(
@@ -788,7 +788,14 @@ def test_smb_signing_finding_summarises_affected_systems(
         ]
         assert len(finding.screenshot_steps) == 1
         assert finding.title == "SMB Signing Not Enforced"
-        assert all(group.columns == ("Host",) for group in groups)
+        assert finding.evidence_table.columns == ("Host",)
+        assert "- Method: Impacket SMB negotiation and empty-credential login" in (
+            finding.technical_details
+        )
+        if len(unsigned) > 1:
+            assert f"- Additional affected hosts: `{len(unsigned) - 1}`" in (
+                finding.technical_details
+            )
         report = html.render_html([finding])
         assert "<summary>Evidence</summary>" not in report
         commentary = report.index("<summary>Commentary</summary>")
@@ -805,17 +812,17 @@ def test_smb_signing_finding_summarises_affected_systems(
     (
         ["HOST", "DC."],
         ["dc"],
-        "two systems, including one domain controller, had SMBv1 enabled:",
+        "two systems, including one Domain Controller (DC), had SMBv1 enabled:",
     ),
     (
         ["DC1", "DC2", "HOST"],
         ["dc1.", "dc2"],
-        "three systems, including two domain controllers, had SMBv1 enabled:",
+        "three systems, including two Domain Controllers (DCs), had SMBv1 enabled:",
     ),
     (
         ["HOST", "DC1", "DC2", "DC3", "DC4"],
         ["DC1", "DC2"],
-        "five systems, including two domain controllers, had SMBv1 enabled:",
+        "five systems, including two Domain Controllers (DCs), had SMBv1 enabled:",
     ),
 ])
 def test_smbv1_finding_summarises_affected_systems(
@@ -851,23 +858,19 @@ def test_smbv1_finding_summarises_affected_systems(
         assert sorted(finding.affected_assets) == sorted(enabled)
         assert finding.evidence_in_commentary
         assert finding.evidence_table is not None
-        groups = [finding.evidence_table, *finding.additional_evidence_tables]
         normalized_controllers = {dc.rstrip(".").casefold() for dc in controllers}
-        assert [(group.introduction, [row[0] for row in group.rows]) for group in groups] == [
-            (label, group)
-            for label, group in (
-                ("Domain controllers:", [
-                    host for host in sorted(enabled)
-                    if host.rstrip(".").casefold() in normalized_controllers
-                ]),
-                ("Hosts:", [
-                    host for host in sorted(enabled)
-                    if host.rstrip(".").casefold() not in normalized_controllers
-                ]),
-            )
-            if group
+        expected_hosts = sorted(
+            enabled,
+            key=lambda host: (host.rstrip(".").casefold() not in normalized_controllers,
+                              host.casefold()),
+        )
+        assert finding.evidence_table.introduction == ""
+        assert finding.evidence_table.rows == [
+            (f"{host} (DC)" if host.rstrip(".").casefold() in normalized_controllers else host,)
+            for host in expected_hosts
         ]
-        assert all(group.columns == ("Host",) for group in groups)
+        assert finding.additional_evidence_tables == []
+        assert finding.evidence_table.columns == ("Host",)
         assert "Affected Assets" not in markdown.format_findings([finding])
         assert "Affected Assets" not in html.render_html([finding])
     results.reset()
@@ -1001,31 +1004,26 @@ def test_anonymous_finding_commentary_matches_observed_objects(
         results.reset()
         return
     assert finding is not None
-    count_word = {1: "one", 2: "two"}[len(hosts)]
-    preposition = "across" if expected == "share names and user account information" else "on"
-    assert (
-        f"allowed enumeration of\n{expected} {preposition} {count_word} "
-        f"{'domain controller' if len(hosts) == 1 else 'domain controllers'}."
-    ) in finding.commentary
     assert "naming conventions and potential targets for password guessing" in finding.commentary
     assert "share names may indicate the purpose or location of network resources" in (
         markdown.format_paragraphs(finding.commentary)
     )
     assert ("Enumerating share names does not by itself demonstrate access to share contents."
             in finding.commentary) is any(shares for shares, _, _ in observations)
-    assert ("No share names were observed on the affected systems." in finding.commentary) is (
-        not any(shares for shares, _, _ in observations)
-    )
+    assert "No share names were observed on the affected systems." not in finding.commentary
     assert "session setup alone" not in finding.commentary
-    if guest_hosts:
-        assert "anonymous and Guest-mapped SMB sessions" in finding.commentary
     assert sorted(finding.affected_assets) == hosts
     assert finding.evidence_in_commentary
     assert finding.evidence_table is not None
     assert "following assets" in finding.evidence_table.introduction
+    assert "SMB sessions established with empty credentials" in finding.evidence_table.introduction
     assert [row[0].split(" (", 1)[0] for row in finding.evidence_table.rows] == hosts
+    uniform_users = (
+        len({users for _, users, _ in observations}) == 1
+        and all(users and not shares and complete for shares, users, complete in observations)
+    )
     for row, (shares, users, complete) in zip(finding.evidence_table.rows, observations):
-        if users:
+        if users and not uniform_users:
             assert f"{users} {'user' if users == 1 else 'users'}" in row[0]
             assert ("users (incomplete)" in row[0]) is (not complete)
         if shares:
@@ -1051,8 +1049,11 @@ def test_smb_anonymous_list_counts_per_host_without_combining_accounts():
         for host in ("DC1", "DC2")
     ]
     table = unauthenticated._anonymous_smb_list(same)
-    assert "513 users were enumerated on each of the following assets" in table.introduction
-    assert table.rows == [("DC1 (513 users)",), ("DC2 (513 users)",)]
+    assert table.introduction == (
+        "During the assessment, a total of 513 users were enumerated on each of the "
+        "following assets via SMB sessions established with empty credentials:"
+    )
+    assert table.rows == [("DC1",), ("DC2",)]
 
     varied = [
         {
@@ -1064,6 +1065,57 @@ def test_smb_anonymous_list_counts_per_host_without_combining_accounts():
     table = unauthenticated._anonymous_smb_list(varied)
     assert "counts are per asset" in table.introduction
     assert table.rows == [("DC1 (1 user (incomplete), 2 shares)",), ("DC2 (3 users)",)]
+
+
+def test_smb_anonymous_note_follows_uniform_account_list_in_all_exports(monkeypatch, tmp_path):
+    results.reset()
+    monkeypatch.setattr(unauthenticated, "console", Console(file=io.StringIO(), width=160))
+    monkeypatch.setattr(unauthenticated, "print_section", lambda *_args: None)
+    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "", "domain_computers_exported": True,
+    })
+    monkeypatch.setattr(
+        unauthenticated, "load_domain_computers", lambda: ["DC1", "DC2", "HOST"]
+    )
+    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: ["DC1", "DC2"])
+    monkeypatch.setattr(
+        unauthenticated, "filter_hosts_without_dns", lambda hosts, *_args: (hosts, [], [])
+    )
+    monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
+
+    def configuration(host, *_args, **_kwargs):
+        return {
+            "host": host,
+            "signing": (
+                "[yellow]⚠ Unknown[/yellow]" if host == "HOST" else "[green]✓ Enabled[/green]"
+            ),
+            "smbv1": "[green]✓ Disabled[/green]",
+            "null_auth": True, "anonymous_shares": None,
+            "anonymous_users": 513 if host.startswith("DC") else None,
+            "anonymous_users_complete": True, "anonymous_incomplete": [],
+        }
+
+    monkeypatch.setattr(unauthenticated, "smb_configuration_check", configuration)
+    try:
+        unauthenticated.run_smb_checks()
+        finding = next(f for f in results._findings if f.id == "SMB-003")
+        rendered = markdown.format_finding_sections(finding)["Commentary"]
+        report = html.render_html([finding])
+        description = json_report.integration_finding(finding)["description"]
+        expected = (
+            "During the assessment, a total of 513 users were enumerated on each of the "
+            "following assets via SMB sessions established with empty credentials:"
+        )
+        note = "A total of one host could not be fully assessed"
+        assert expected in rendered
+        assert "- DC1\n- DC2" in rendered and "DC1 (513 users)" not in rendered
+        assert rendered.index("- DC2") < rendered.index("**Note:** " + note)
+        assert report.index("<li>DC2</li>") < report.index("<strong>Note:</strong> " + note)
+        assert description.index("- DC2") < description.index("Note: " + note)
+        assert "No share names were observed" not in rendered
+    finally:
+        results.reset()
 
 
 @pytest.mark.parametrize(("shares", "users"), [(False, True), (True, False), (True, True)])

@@ -111,9 +111,6 @@ SMB-003:
     plan further attacks, although their usefulness depends on the information
     exposed and other security controls in place.
 
-    During the assessment, {session_description} allowed enumeration of
-    {enumerated_information} {scope_preposition} {count} {subject}.{share_access_caveat}
-
   remediation: |
     Restrict anonymous Server Message Block (SMB) access and enumeration to the minimum required by
     documented operational needs.

@@ -99,9 +99,9 @@ established. If SMB accepts empty credentials without identifying the session
 as null or Guest, ad-kit tries SMBv1 when available, and otherwise tests the
 accepted session without claiming a particular identity.
 
-The SMB signing and SMBv1 findings summarise affected systems and list DCs
-and other hosts separately. Per-host probe evidence remains in the evidence
-directory. Incomplete checks are also recorded in the HTML report.
+The SMB signing and SMBv1 findings list affected systems together, tagging
+DCs. Per-host probe evidence remains in the evidence directory. Incomplete
+checks are also recorded in the HTML report.
 
 Enumeration counts reflect names returned by RPC, not whether shares are
 readable. Partially returned share and account counts are marked as
@@ -109,14 +109,13 @@ incomplete.
 
 The anonymous-enumeration finding describes share names, user account names,
 or both according to the objects actually observed across hosts. It notes
-that enumeration does not prove access to share contents only when share
-names were observed; when only accounts were observed, it notes that no share
-names were observed on the affected systems. A denied or incomplete share
-probe does not invalidate separately observed account enumeration. Its
-commentary summarises the number of affected systems
-and distinguishes null and Guest-mapped sessions where verified. It lists
-observed user and share counts per affected asset; partial counts are marked
-incomplete and are not combined into a deduplicated domain-wide total.
+that enumeration does not prove access to share contents when share names
+were observed. A denied or incomplete share probe does not invalidate
+separately observed account enumeration. Its commentary lists observed user
+and share counts per affected asset; identical complete user counts are stated
+once, while partial counts are marked incomplete. Counts are not combined into
+a deduplicated domain-wide total. Session identity details, when verified,
+remain in the probe evidence.
 Its screenshot evidence omits explicitly denied enumeration probes. Full
 per-host probe evidence remains in the evidence directory.
 
