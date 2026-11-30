@@ -1721,3 +1721,85 @@ def test_privileged_summary_omits_member_list(monkeypatch):
     assert "Accounts Requiring Review" not in text
     assert all(member not in text for member in ("alice", "bob", "stale"))
     assert findings in recorded_findings
+
+
+@pytest.mark.parametrize(("admin_enabled", "guest_enabled"), [
+    (True, True), (True, False), (False, True),
+])
+def test_builtin_account_screenshots_show_readable_verified_status(
+    monkeypatch, admin_enabled, guest_enabled,
+):
+    recorded = []
+    monkeypatch.setattr(privileged, "console", Console(file=io.StringIO(), width=160))
+    monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
+    monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(privileged, "record_findings", recorded.extend)
+    monkeypatch.setattr(privileged, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+    })
+    monkeypatch.setattr(privileged, "privileged_excessive_check", lambda *_args: ({
+        "groups": {
+            "Domain Admins": {"member_count": 0, "percentage": 0.0, "members": [],
+                              "group_count": 0, "computer_count": 0, "other_count": 0,
+                              "review": False},
+            "Enterprise Admins": {"member_count": 0, "percentage": 0.0, "members": [],
+                                  "group_count": 0, "computer_count": 0, "other_count": 0,
+                                  "review": False},
+        },
+        "admin_count": {"member_count": 0, "percentage": 0.0},
+    }, []))
+    monkeypatch.setattr(privileged, "load_dc_hostnames", lambda: [])
+    monkeypatch.setattr(privileged, "dcsync_check", lambda *_args: [])
+    from ad_kit.checks import builtin_accounts
+
+    monkeypatch.setattr(builtin_accounts, "domain_sid", lambda *_args: "S-1-5-21-1-2-3")
+
+    def search(*_args):
+        append_captured_evidence([CheckEvidence(
+            "builtin-account-status", [],
+            "Target: dc\nFilter: (objectSid=S-1-5-21-1-2-3-500)\n"
+            "Bind response: authenticated as 'user'\nSearch response: success; 2 entries returned",
+            "",
+        )])
+        return {
+            "S-1-5-21-1-2-3-500": {
+                "samaccountname": [b"RenamedAdmin"],
+                "useraccountcontrol": [b"66048" if admin_enabled else b"66050"],
+            },
+            "S-1-5-21-1-2-3-501": {
+                "samaccountname": [b"Guest"],
+                "useraccountcontrol": [b"512" if guest_enabled else b"514"],
+            },
+        }
+
+    monkeypatch.setattr(builtin_accounts, "sid_entries", search)
+    privileged.run_privileged_group_checks("password")
+    expected = {
+        "PRIV-004": ("Administrator", "RenamedAdmin", "500"),
+        "PRIV-003": ("Guest", "Guest", "501"),
+    }
+    assert {finding.id for finding in recorded} == {
+        finding_id for finding_id, enabled in (
+            ("PRIV-004", admin_enabled), ("PRIV-003", guest_enabled)
+        ) if enabled
+    }
+    for finding in recorded:
+        label, name, rid = expected[finding.id]
+        assert len(finding.screenshot_steps) == 1
+        step = finding.screenshot_steps[0]
+        assert step.table is None
+        assert f"Account: {label} (RID {rid})" in step.output
+        assert f"sAMAccountName: {name}" in step.output
+        expected_control = "66048" if finding.id == "PRIV-004" else "512"
+        assert f"userAccountControl: {expected_control}" in step.output
+        assert "Status: Enabled (ACCOUNTDISABLE flag not set)" in step.output
+        assert "Filter:" not in step.output and "password" not in step.output
+        assert "Filter:" in finding.technical_details
+    if admin_enabled and guest_enabled:
+        from ad_kit.reporting.results import _fold_builtin_accounts
+
+        combined, = _fold_builtin_accounts(recorded)
+        page, = screenshot_card_image_pages(combined)
+        assert "Account: Guest (RID 501)" in page
+        assert "Account: Administrator (RID 500)" in page
+        assert "userAccountControl: 512" in page and "userAccountControl: 66048" in page

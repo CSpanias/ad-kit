@@ -15,11 +15,12 @@ class BuiltinAccountResult(TypedDict):
     rid: int
     account_name: str
     enabled: bool | None
+    user_account_control: int | None
 
 
 def _account_status(
     attributes: dict[str, list[bytes]],
-) -> tuple[str, bool]:
+) -> tuple[str, int]:
     names = attributes.get("samaccountname", [])
     controls = attributes.get("useraccountcontrol", [])
     if len(names) != 1 or len(controls) != 1:
@@ -31,7 +32,7 @@ def _account_status(
     flags = int(control)
     if flags > 0xFFFFFFFF:
         raise ValueError("LDAP returned an invalid account status.")
-    return name, not bool(flags & 2)
+    return name, flags
 
 
 def builtin_accounts_check(
@@ -54,8 +55,14 @@ def builtin_accounts_check(
     except CheckExecutionError as exc:
         record_incomplete("Built-in accounts", dc_ip, str(exc))
         return {
-            "administrator": {"rid": 500, "account_name": "Unknown", "enabled": None},
-            "guest": {"rid": 501, "account_name": "Unknown", "enabled": None},
+            "administrator": {
+                "rid": 500, "account_name": "Unknown", "enabled": None,
+                "user_account_control": None,
+            },
+            "guest": {
+                "rid": 501, "account_name": "Unknown", "enabled": None,
+                "user_account_control": None,
+            },
         }, []
 
     targets = (
@@ -79,16 +86,20 @@ def builtin_accounts_check(
                 raise ValueError(search_error)
             if account_sid not in entries:
                 raise ValueError("LDAP did not return the built-in account.")
-            returned_name, enabled = _account_status(entries[account_sid])
+            returned_name, control = _account_status(entries[account_sid])
         except ValueError as exc:
             record_incomplete("Built-in account", account_sid, str(exc))
-            accounts[account_key] = {"rid": rid, "account_name": "Unknown", "enabled": None}
+            accounts[account_key] = {
+                "rid": rid, "account_name": "Unknown", "enabled": None,
+                "user_account_control": None,
+            }
             continue
 
         accounts[account_key] = {
             "rid": rid,
             "account_name": returned_name,
-            "enabled": enabled,
+            "enabled": not bool(control & 2),
+            "user_account_control": control,
         }
 
     findings: list[Finding] = []

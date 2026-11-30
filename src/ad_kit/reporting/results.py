@@ -121,6 +121,46 @@ def _fold_base_findings(findings: list[Finding]) -> list[Finding]:
     ]
 
 
+def _fold_builtin_accounts(findings: list[Finding]) -> list[Finding]:
+    """Combine the built-in account findings for the HTML report and images."""
+    guest = next((finding for finding in findings if finding.id == "PRIV-003"), None)
+    administrator = next((finding for finding in findings if finding.id == "PRIV-004"), None)
+    if guest is None or administrator is None:
+        return findings
+    if guest.evidence_table is None or administrator.evidence_table is None:
+        raise ValueError("Built-in account findings are missing their evidence tables.")
+
+    combined = replace(
+        guest,
+        id="PRIV-003-004",
+        title="Built-in Guest and Administrator Accounts Enabled",
+        commentary="\n\n".join((guest.commentary.strip(), administrator.commentary.strip())),
+        remediation="\n\n".join((
+            "For the Guest account:", guest.remediation.strip(),
+            "For the Administrator account:", administrator.remediation.strip(),
+        )),
+        references=list(dict.fromkeys([*guest.references, *administrator.references])),
+        evidence_table=EvidenceTable(
+            "The following built-in accounts were enabled:",
+            ("Account", "sAMAccountName", "RID"),
+            [(*row, "501") for row in guest.evidence_table.rows]
+            + [(*row, "500") for row in administrator.evidence_table.rows],
+        ),
+        technical_details="\n\n".join(dict.fromkeys(filter(
+            None, (guest.technical_details, administrator.technical_details)
+        ))),
+        screenshot_steps=[
+            replace(step, new_card=False)
+            for finding in (guest, administrator)
+            for step in finding.screenshot_steps
+        ],
+    )
+    return [
+        combined if finding is guest else finding
+        for finding in findings if finding is not administrator
+    ]
+
+
 def record_incomplete(
     check: str, host: str, reason: str, *, notify: bool = True
 ) -> None:
@@ -137,7 +177,7 @@ def write_reports(
 ) -> None:
     """Write the full HTML report and the selected integration export."""
     basename = f"ad-kit_findings_{run_name}"
-    folded = _fold_base_findings(_findings)
+    folded = _fold_builtin_accounts(_fold_base_findings(_findings))
     html.write_report(folded, directory / f"{basename}.html", _incomplete)
     written = 0
     if export_images:

@@ -112,6 +112,72 @@ def test_folding_preserves_distinct_screenshot_tables():
     assert results._fold_base_findings([base, variant])[0].screenshot_steps == base.screenshot_steps
 
 
+def test_builtin_account_findings_combine_only_in_html_and_screenshots(monkeypatch, tmp_path):
+    import json
+
+    from ad_kit.core.findings import load_finding
+    from ad_kit.reporting import json as json_report
+    from ad_kit.reporting.html import screenshot_card_image_pages
+
+    guest = load_finding("privileged_excessive", "PRIV-003")
+    admin = load_finding("privileged_excessive", "PRIV-004")
+    for finding, label, name, rid in (
+        (guest, "Guest", "Guest", "501"),
+        (admin, "Administrator", "RenamedAdmin", "500"),
+    ):
+        finding.evidence_table = EvidenceTable(
+            "Enabled:", ("Account", "sAMAccountName"), [(label, name)],
+        )
+        finding.evidence_in_commentary = True
+        finding.technical_details = "- Filter: `(objectSid=...)`"
+        finding.screenshot_steps = [ScreenshotStep(label, f"RID: {rid}\nStatus: Enabled")]
+
+    folded = results._fold_builtin_accounts([admin, guest])
+    assert len(folded) == 1
+    combined = folded[0]
+    assert combined.id == "PRIV-003-004"
+    assert combined.evidence_table.rows == [
+        ("Guest", "Guest", "501"), ("Administrator", "RenamedAdmin", "500"),
+    ]
+    assert "Guest account was enabled" in combined.commentary
+    assert "Administrator account was enabled" in combined.commentary
+    assert "For the Guest account:" in combined.remediation
+    assert "For the Administrator account:" in combined.remediation
+    assert combined.references == list(dict.fromkeys([*guest.references, *admin.references]))
+    pages = screenshot_card_image_pages(combined)
+    assert len(pages) == 1
+    assert "RID: 501" in pages[0] and "RID: 500" in pages[0]
+    assert results._fold_builtin_accounts([guest]) == [guest]
+    assert results._fold_builtin_accounts([admin]) == [admin]
+
+    captured_images = []
+    monkeypatch.setattr(
+        results.screenshots, "export_screenshot_images",
+        lambda findings, _directory: captured_images.extend(findings) or 0,
+    )
+    results.reset()
+    try:
+        results.record_findings([admin, guest])
+        results.write_reports(tmp_path, domain="example.test", export_images=True)
+        results.write_reports(tmp_path, run_name="json")
+        report = (tmp_path / "ad-kit_findings_all.html").read_text(encoding="utf-8")
+        xml = (tmp_path / "ad-kit_findings_all.xml").read_text(encoding="utf-8")
+        json_output = json.loads(
+            (tmp_path / "ad-kit_findings_json.json").read_text(encoding="utf-8")
+        )
+        assert "PRIV-003-004 - Built-in Guest and Administrator Accounts Enabled" in report
+        assert "SC-10676" in xml and "SC-4958" in xml
+        assert [finding["id"] for finding in json_report.get_findings()] == [
+            "PRIV-003", "PRIV-004",
+        ]
+        assert [finding["id"] for finding in json_output["findings"]] == [
+            "PRIV-003", "PRIV-004",
+        ]
+        assert [finding.id for finding in captured_images] == ["PRIV-003-004"]
+    finally:
+        results.reset()
+
+
 def test_smb_keeps_successes_and_reports_each_incomplete_host(monkeypatch, tmp_path):
     results.reset()
     warnings = []

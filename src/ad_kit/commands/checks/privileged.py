@@ -48,7 +48,7 @@ from ad_kit.core.findings import (
     load_finding,
     load_finding_definition,
 )
-from ad_kit.core.util import count_form, progress, require_session
+from ad_kit.core.util import count_form, escape_evidence_value, progress, require_session
 from ad_kit.reporting.results import record_findings
 
 from .credentials import authenticate_standard_user
@@ -175,10 +175,11 @@ def _apply_finding_presentation(
     screenshot_table: EvidenceTable | None = None,
     record_prefixes: tuple[str, ...] = (),
     notes: tuple[str, ...] = (),
+    include_screenshot_table: bool = True,
 ) -> None:
     """Add a readable evidence-table screenshot and concise captured details."""
     table = screenshot_table or finding.evidence_table
-    if table is not None and table.rows:
+    if include_screenshot_table and table is not None and table.rows:
         if finding.screenshot_steps:
             finding.screenshot_steps[0].new_card = True
         finding.screenshot_steps.insert(
@@ -352,25 +353,38 @@ def run_privileged_group_checks(
                 std_pass,
             )
         for finding in builtin_account_findings:
-            account = finding.evidence_table.rows[0][1]
-            rid = "501" if "501" in finding.evidence_table.introduction else "500"
-            finding.screenshot_steps.extend(
-                ScreenshotStep(
-                    "Built-in account status",
-                    format_check_evidence(
-                        record, select_ldap_objects(record.stdout, "sAMAccountName", [account])
-                    ),
-                    (
-                        rf"(?P<hl>\(objectSid=S-[\d-]+-{rid}\))",
-                        r"^Object:", r"^  sAMAccountName:",
-                    ),
-                    wrap=False,
-                )
-                for record in builtin_evidence if record.name == "builtin-account-status"
-            )
+            account_key = "guest" if finding.id == "PRIV-003" else "administrator"
+            account = builtin_accounts[account_key]
+            control = account["user_account_control"]
+            if control is None:
+                raise RuntimeError("Enabled built-in account has no userAccountControl value.")
+            label = "Guest" if account_key == "guest" else "Administrator"
+            account_name = account["account_name"]
+            if std_pass:
+                account_name = account_name.replace(std_pass, "[REDACTED]")
+            for record in builtin_evidence:
+                if record.name != "builtin-account-status":
+                    continue
+                screenshot_output = "\n".join(filter(None, (
+                    next((line for line in record.stdout.splitlines()
+                          if line.startswith("Target: ")), ""),
+                    "Source: authenticated LDAP search by SID",
+                    f"Account: {label} (RID {account['rid']})",
+                    f"sAMAccountName: {escape_evidence_value(account_name)}",
+                    f"userAccountControl: {control}",
+                    "Status: Enabled (ACCOUNTDISABLE flag not set)",
+                )))
+                if std_pass:
+                    screenshot_output = screenshot_output.replace(std_pass, "[REDACTED]")
+                finding.screenshot_steps.append(ScreenshotStep(
+                    f"Built-in {label} account",
+                    screenshot_output,
+                    (r"^Status: Enabled.*",),
+                ))
             _apply_finding_presentation(
                 finding, "Built-in account status", builtin_evidence,
                 {"builtin-account-status"},
+                include_screenshot_table=False,
             )
         record_findings(builtin_account_findings)
         administrative_accounts = {

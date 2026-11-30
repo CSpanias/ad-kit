@@ -31,6 +31,7 @@ def test_builtin_accounts_resolve_renamed_accounts_by_sid(monkeypatch, admin_nam
     )
     assert accounts["administrator"]["account_name"] == admin_name
     assert accounts["administrator"]["enabled"] is True
+    assert accounts["administrator"]["user_account_control"] == 512
     assert accounts["guest"]["enabled"] is False
     assert [finding.id for finding in findings] == ["PRIV-004"]
     assert "name other than the default `Administrator`" in findings[0].commentary
@@ -83,6 +84,7 @@ def test_failed_builtin_account_does_not_hide_other_account(monkeypatch, failure
         "dc", "example.test", "user", "password"
     )
     assert accounts["administrator"]["enabled"] is None
+    assert accounts["administrator"]["user_account_control"] is None
     assert accounts["guest"]["enabled"] is True
     assert [finding.id for finding in findings] == ["PRIV-003"]
     assert len(incomplete) == 1 and f"{DOMAIN_SID}-500" in incomplete[0]

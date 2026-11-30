@@ -74,6 +74,8 @@ ad-kit:
   The Administrator finding notes when its name differs from the English
   default and adjusts its guidance. This comparison does not establish whether
   an account was renamed from a localised default name.
+  When both accounts are enabled, the HTML report and screenshot combine them;
+  JSON and SureFormat retain their separate finding IDs.
 - Reads the domain DACL with
   [`dacledit.py`](https://github.com/fortra/impacket/blob/master/examples/dacledit.py)
   to find non-default principals with DCSync-related replication rights or

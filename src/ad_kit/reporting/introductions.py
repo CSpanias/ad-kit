@@ -84,6 +84,10 @@ _DETAILS = {
     ),
     "PRIV-003": ("an enabled built-in Guest account", "unattributed access where permitted"),
     "PRIV-004": ("an enabled built-in Administrator account", "high-impact account compromise"),
+    "PRIV-003-004": (
+        "enabled built-in Guest and Administrator accounts",
+        "unattributed access or high-impact account compromise",
+    ),
     "PRIV-005": ("unexpected directory replication rights", "exposure of directory credentials"),
     "LA-001": (
         "standard user `ADMIN$` share access on domain-joined systems",
@@ -121,6 +125,7 @@ _ACTIONS = {
     "PRIV-002": "review protected account attributes and current privileges",
     "PRIV-003": "restrict unnecessary Guest access",
     "PRIV-004": "protect the built-in Administrator account",
+    "PRIV-003-004": "restrict unnecessary Guest access and protect the built-in Administrator",
     "PRIV-005": "review and restrict unnecessary directory replication rights",
     "LA-001": "restrict unnecessary administrative access to affected systems",
     "LA-002": "restrict unnecessary administrative access to domain controllers",
