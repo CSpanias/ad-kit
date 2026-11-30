@@ -1333,8 +1333,10 @@ def test_ldap_info_displays_accounts_without_sensitive_values(monkeypatch):
     assert "bob" not in text and "hidden" not in text
 
 
-@pytest.mark.parametrize("has_finding", [True, False])
-def test_coercion_shows_only_matching_redacted_example(monkeypatch, has_finding):
+@pytest.mark.parametrize(("host_count", "omission"), [
+    (0, None), (1, None), (2, "(+1 more host)"), (7, "(+6 more hosts)"),
+])
+def test_coercion_shows_only_matching_redacted_example(monkeypatch, host_count, omission):
     output = io.StringIO()
     recorded = []
     monkeypatch.setattr(
@@ -1348,9 +1350,10 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, has_finding)
         privileged, "require_session", lambda: {"standard_user": "user", "dc_ip": "192.0.2.1"}
     )
     monkeypatch.setattr(privileged, "coercion_check", lambda *_args: {
-        "coercion_dcs": {
-            "DC1": ["DFSCoerce", "MSEven", "PetitPotam"], "DC2": ["other"],
-        } if has_finding else {},
+        "coercion_dcs": ({
+            "DC1": ["DFSCoerce", "MSEven", "PetitPotam"],
+            **{f"DC{index}": ["other"] for index in range(2, host_count + 1)},
+        } if host_count else {}),
     })
 
     @contextmanager
@@ -1369,20 +1372,25 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, has_finding)
     monkeypatch.setattr(privileged, "capture_check_evidence", evidence)
     privileged.run_coercion_checks("password")
     text = output.getvalue()
-    assert ("Command Evidence" in text) is has_finding
-    assert ("VULNERABLE, PetitPotam" in text) is has_finding
-    assert ("VULNERABLE, DFSCoerce" in text) is has_finding
-    assert ("VULNERABLE, MSEven" in text) is has_finding
+    assert ("Command Evidence" in text) is bool(host_count)
+    assert ("VULNERABLE, PetitPotam" in text) is bool(host_count)
+    assert ("VULNERABLE, DFSCoerce" in text) is bool(host_count)
+    assert ("VULNERABLE, MSEven" in text) is bool(host_count)
     assert "Authentication coercion methods" not in text
     assert "\x1b[48;2;255;255;204m" not in text
     assert "DC2 VULNERABLE" not in text
     assert "password" not in text
-    if has_finding:
+    if host_count:
         assert len(recorded[0].screenshot_steps) == 1
         assert len(screenshot_card_image_pages(recorded[0])) == 1
         preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
         preview = preview.split("</details>")[0]
         assert "VULNERABLE, DFSCoerce" in preview
+        if omission:
+            assert omission in preview
+            assert omission not in text
+        else:
+            assert "more host" not in preview
         assert "Domain Controllers and methods" not in preview
         assert 'class="screenshot-table"' not in preview
         assert "DC2 VULNERABLE" not in preview and "password" not in preview
@@ -1422,10 +1430,10 @@ def test_coercion_methods_are_shown_for_each_host(monkeypatch):
     assert "<li>DC1: PetitPotam, PrinterBug</li>" in html
     assert "<li>DC2: DFSCoerce</li>" in html
     assert (
-        "- NetExec's `coerce_plus` module checked RPC interface reachability using "
-        "authenticated connections "
+        "- NetExec's `coerce_plus` "
         "([https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py]"
-        "(https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py)).\n"
+        "(https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py)) "
+        "module checked RPC interface reachability using authenticated connections.\n"
         "- No coercion request was sent; outbound authentication was not verified."
     ) == finding.technical_details
     assert finding.technical_details in markdown

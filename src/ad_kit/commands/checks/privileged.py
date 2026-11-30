@@ -1201,14 +1201,19 @@ def run_coercion_checks(
             sample = "\n".join(sample_lines)
             output = format_check_evidence(record, sample)
             console.print(output, markup=False, highlight=False)
+            additional_hosts = len(findings[0].affected_assets) - 1
+            screenshot_output = output
+            if additional_hosts:
+                noun = count_form(additional_hosts, "host", "hosts")
+                screenshot_output += f"\n\n(+{additional_hosts} more {noun})"
             findings[0].screenshot_steps.append(ScreenshotStep(
-                "Authentication coercion results", output, (r"VULNERABLE",),
+                "Authentication coercion results", screenshot_output, (r"VULNERABLE",),
             ))
         findings[0].technical_details = (
-            "- NetExec's `coerce_plus` module checked RPC interface reachability using "
-            "authenticated connections "
+            "- NetExec's `coerce_plus` "
             "([https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py]"
-            "(https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py)).\n"
+            "(https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py)) "
+            "module checked RPC interface reachability using authenticated connections.\n"
             "- No coercion request was sent; outbound authentication was not verified."
         )
 

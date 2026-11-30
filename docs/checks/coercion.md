@@ -35,9 +35,9 @@ authentication, so a result confirms reachability, not an observed callback.
 
 The finding lists affected DCs and the reachable coercion interfaces for each
 host. When matching output is available, a screenshot shows the redacted
-command and matching NetExec result lines for one DC; full evidence remains
-available on disk. Technical details describe the module and the limits of
-the test.
+command and matching NetExec result lines for one DC, with a count of any
+additional affected hosts; full evidence remains available on disk. Technical
+details describe the module and the limits of the test.
 
 ## How it works
 
