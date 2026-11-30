@@ -377,8 +377,10 @@ def test_share_access_screenshot_shows_one_dc_and_one_host_sample(monkeypatch, t
     assert "(+1 more DCs)" in dc_step.output
     assert "Target: host-A" in host_step.output or "Target: host-B" in host_step.output
     assert "(+1 more hosts)" in host_step.output
-    assert dc_step.highlights == (r"^Share: .*permissions:.*\bWRITE\b",)
-    assert host_step.highlights == (r"^Share: .*permissions:.*\bWRITE\b",)
+    for step in (dc_step, host_step):
+        rendered = html._highlight_output(step)
+        assert '<mark class="screenshot-proof">Target: ' in rendered
+        assert '<mark class="screenshot-proof">Share: Writable; permissions: READ, WRITE' in rendered
     results.reset()
 
 

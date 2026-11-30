@@ -112,7 +112,7 @@ SMB-003:
     exposed and other security controls in place.
 
     During the assessment, {session_description} allowed enumeration of
-    {enumerated_information} on {count} {subject}.{share_access_caveat}
+    {enumerated_information} {scope_preposition} {count} {subject}.{share_access_caveat}
 
   remediation: |
     Restrict anonymous Server Message Block (SMB) access and enumeration to the minimum required by

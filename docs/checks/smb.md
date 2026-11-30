@@ -109,7 +109,10 @@ incomplete.
 The anonymous-enumeration finding describes share names, user account names,
 or both according to the objects actually observed across hosts. It notes
 that enumeration does not prove access to share contents only when share
-names were observed. Its commentary summarises the number of affected systems
+names were observed; when only accounts were observed, it notes that no share
+names were observed on the affected systems. A denied or incomplete share
+probe does not invalidate separately observed account enumeration. Its
+commentary summarises the number of affected systems
 and distinguishes null and Guest-mapped sessions. Its affected-assets and
 evidence sections are omitted from the report; per-host probe evidence
 remains in the evidence directory.

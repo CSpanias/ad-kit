@@ -896,8 +896,9 @@ def test_anonymous_finding_commentary_matches_observed_objects(
         return
     assert finding is not None
     count_word = {1: "one", 2: "two"}[len(hosts)]
+    preposition = "across" if expected == "share names and user account information" else "on"
     assert (
-        f"allowed enumeration of\n{expected} on {count_word} "
+        f"allowed enumeration of\n{expected} {preposition} {count_word} "
         f"{'domain controller' if len(hosts) == 1 else 'domain controllers'}."
     ) in finding.commentary
     assert "naming conventions and potential targets for password guessing" in finding.commentary
@@ -906,6 +907,9 @@ def test_anonymous_finding_commentary_matches_observed_objects(
     )
     assert ("Enumerating share names does not by itself demonstrate access to share contents."
             in finding.commentary) is any(shares for shares, _, _ in observations)
+    assert ("No share names were observed on the affected systems." in finding.commentary) is (
+        not any(shares for shares, _, _ in observations)
+    )
     assert "session setup alone" not in finding.commentary
     if guest_hosts:
         assert "anonymous and Guest-mapped SMB sessions" in finding.commentary
@@ -925,6 +929,56 @@ def test_anonymous_finding_commentary_matches_observed_objects(
     assert "<summary>Evidence</summary>" not in report
     assert "<h3>Evidence</h3>" not in report
     assert "Remediation" in report
+    results.reset()
+
+
+@pytest.mark.parametrize(("shares", "users"), [(False, True), (True, False), (True, True)])
+def test_smb_anonymous_screenshot_highlights_only_successful_enumeration(
+    monkeypatch, tmp_path, shares, users
+):
+    results.reset()
+    monkeypatch.setattr(unauthenticated, "console", Console(file=io.StringIO()))
+    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "", "domain_computers_exported": True,
+    })
+    monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: ["DC"])
+    monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: ["DC"])
+    monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
+
+    def configuration(host, *_args, **_kwargs):
+        output = (
+            f"Target: {host}\n"
+            "Session: SMB login with empty username and password (identity unverified)\n\n"
+            "Method: SRVS RPC share-name enumeration\nShares:\n"
+            + ("  public\n" if shares else "Result: share enumeration denied\n")
+            + "\nMethod: SAMR RPC account enumeration\nUsers:\n"
+            + ("  alice\n" if users else "Result: user enumeration denied\n")
+        )
+        append_captured_evidence([
+            unauthenticated.CheckEvidence(f"smb-anonymous-enumeration-{host}", [], output, "")
+        ])
+        return {
+            "host": host, "signing": "[green]✓ Enabled[/green]",
+            "smbv1": "[green]✓ Disabled[/green]", "null_auth": None, "empty_auth": True,
+            "anonymous_shares": int(shares), "anonymous_users": int(users),
+            "anonymous_incomplete": [],
+        }
+
+    monkeypatch.setattr(unauthenticated, "smb_configuration_check", configuration)
+    unauthenticated.run_smb_checks()
+    finding = next(finding for finding in results._findings if finding.id == "SMB-003")
+    rendered = html._highlight_output(finding.screenshot_steps[0])
+    assert '<mark class="screenshot-proof">Target: DC</mark>' in rendered
+    for label, item, successful in (
+        ("SRVS RPC share-name", "public", shares),
+        ("SAMR RPC account", "alice", users),
+    ):
+        assert (
+            f'<mark class="screenshot-proof">Method: {label} enumeration</mark>' in rendered
+        ) is successful
+        assert (f'<mark class="screenshot-proof">  {item}</mark>' in rendered) is successful
+    assert '<mark class="screenshot-proof">Result:' not in rendered
     results.reset()
 
 

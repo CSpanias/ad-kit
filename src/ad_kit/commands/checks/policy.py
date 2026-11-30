@@ -35,6 +35,7 @@ from ad_kit.core.console import (
     print_info,
     print_section,
 )
+from ad_kit.core.evidence_view import cap_listing
 from ad_kit.core.exceptions import ADKitError, CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.findings import (
@@ -729,7 +730,7 @@ def run_password_never_expires_checks(
     for finding in findings:
         finding.screenshot_steps.extend(
             ScreenshotStep(
-                "Accounts with non-expiring passwords", format_check_evidence(record),
+                "Accounts with non-expiring passwords", cap_listing(format_check_evidence(record)),
                 (r"^Filter:", r"^Search response:"),
                 wrap=False,
             )

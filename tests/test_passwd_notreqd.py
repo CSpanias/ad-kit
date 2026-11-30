@@ -140,6 +140,37 @@ def test_direct_password_queries_preserve_findings_and_evidence(
     assert len(captured) == 1 and captured[0].command == []
 
 
+@pytest.mark.parametrize("count", [1, 5, 6, 12])
+def test_non_expiring_password_screenshot_limits_accounts_only(monkeypatch, tmp_path, count):
+    accounts = [f"user{i:02}" for i in range(count)]
+    connection = Connection(rows=[entry(account, 65536 | 512) for account in accounts])
+    monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
+    })
+    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(policy, "get_account_privileged_groups", lambda *_args: {})
+    findings = []
+    monkeypatch.setattr(policy, "record_findings", findings.extend)
+
+    policy.run_password_never_expires_checks("secret")
+
+    finding = findings[0]
+    assert finding.id == "PASS-003"
+    assert finding.evidence_table is not None
+    assert finding.evidence_table.rows == [(account,) for account in accounts]
+    screenshot = finding.screenshot_steps[0].output
+    displayed = accounts if count <= 5 else accounts[:4]
+    for account in accounts:
+        assert (f"  '{account}'" in screenshot) is (account in displayed)
+    assert f"Search response: success; {count} enabled user accounts returned" in screenshot
+    assert (f"  (+{count - 4} more)" in screenshot) is (count > 5)
+    saved = (tmp_path / "password-never-expires.txt").read_text(encoding="utf-8")
+    assert all(f"  '{account}'" in saved for account in accounts)
+    assert "(+" not in saved
+
+
 @pytest.mark.parametrize(("check", "status"), [
     ("Password not required", "PASSWD_NOTREQD set"),
     ("Password never expires", "Password never expires"),

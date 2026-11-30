@@ -19,6 +19,9 @@ to authenticate and search the domain naming context for the
 flag. It records the Lightweight Directory Access Protocol (LDAP) filter and returned account
 names as evidence without recording the password. If the authenticated identity
 or search cannot be confirmed, the check is reported as incomplete.
+Screenshot evidence shows at most five account rows, including a count of
+omitted accounts when needed; the finding table and saved evidence retain
+the full list.
 
 When affected accounts are found, AD-KIT uses Impacket to check their direct,
 nested, and primary-group membership in monitored privileged groups.

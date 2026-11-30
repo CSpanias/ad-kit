@@ -932,11 +932,13 @@ def run_smb_checks(
         finding.commentary = finding.commentary.format(
             enumerated_information=enumerated_information,
             session_description=session_description,
+            scope_preposition="across" if observed_shares and observed_users else "on",
             count=count_text(count),
             subject=subject,
             share_access_caveat=(
                 " Enumerating share names does not by itself demonstrate access to "
-                "share contents." if observed_shares else ""
+                "share contents." if observed_shares
+                else " No share names were observed on the affected systems."
             ),
         )
         finding.show_affected_assets = False
@@ -1022,8 +1024,14 @@ def run_smb_checks(
         proof = {
             "SMB-001": (r"^SMB signing required: no",),
             "SMB-002": (r"^SMBv1 negotiation: accepted",),
-            "SMB-003": (r"^Method:",),
-            "SMB-004": (r"^Share: .*permissions:.*\bWRITE\b",),
+            "SMB-003": (
+                r"^Target:.*",
+                r"^Method: (?:SRVS RPC share-name|SAMR RPC account) enumeration"
+                r"(?=\n(?:Shares|Users):\n  \S)",
+                r"^(?:Shares|Users):(?=\n  \S)",
+                r"^  (?!\(\+\d+ more\)).+",
+            ),
+            "SMB-004": (r"^Target:.*", r"^Share: .*permissions:.*\bWRITE\b"),
         }.get(finding.id, ())
         if finding.id == "SMB-004":
             dc_matches = [
