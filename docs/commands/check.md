@@ -69,31 +69,8 @@ Report filenames identify the checks in the current run:
   using their names in execution order. Repeated names appear once in the
   filename.
 
-With `--csacyber`, XML is written instead of JSON using the same suffix.
-The XML contains the domain item and separate items for affected hosts for
-LDAP, NoPAC, coercion, SMB, and DC local-administrator findings. Only confirmed
-affected hosts receive each finding. Domain-wide findings remain on the domain
-item. Findings without a SureFormat mapping are omitted with a warning.
-
-Host items group SMB findings under TCP port 445, LDAP signing and anonymous
-bind findings under TCP port 389, and LDAP channel binding findings under TCP
-port 636. These are standard service ports, not independently verified open
-ports. Other findings, including domain-level findings, use an empty port.
-
-DC hostname/IP pairs come from enumeration. Other hosts are resolved using the
-session's DC as a DNS server. If a hostname cannot be resolved to one
-unambiguous IP, it is exported by hostname with an empty IP and a warning.
-Review those warnings before importing the XML. A host finding with no recorded
-affected host remains on the domain item with a warning.
-
-```bash
-ad-kit check --csacyber
-ad-kit check run ldap,nopac,coercion,smb --csacyber
-```
-
-The separate `--dc` switch has been removed. Each run replaces only the
-matching HTML and selected export; older exports, including previously
-generated `-dc.xml` files, are not removed.
+Each run replaces the matching report files; reports with other suffixes are
+not removed.
 
 When a command or host check cannot be completed, ad-kit preserves confirmed
 findings and lists incomplete checks in the console and HTML report. The JSON

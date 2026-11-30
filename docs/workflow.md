@@ -50,8 +50,7 @@ Each assessment run generates:
 - JSON integration export (`ad-kit/ad-kit_findings_all.json` for a full run)
 - Evidence files (`ad-kit/evidence/`)
 
-Selected runs use their check names instead of `all`. With `--csacyber`,
-SureFormat XML is written instead of JSON.
+Selected runs use their check names instead of `all`.
 
 ## Stage 4: Retrieve Artefacts
 

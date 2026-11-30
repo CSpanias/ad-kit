@@ -6,7 +6,7 @@ The HTML report groups related findings and provides separate copyable finding
 and remediation introductions when a topic has more than one finding. The
 finding introduction describes potential impacts rather than confirmed
 exploitation; the remediation introduction summarises relevant actions.
-Neither introduction is included in JSON or XML integration exports.
+Neither introduction is included in the JSON integration export.
 
 ## Finding Categories
 
@@ -54,16 +54,9 @@ or its individual commentary, evidence, and remediation sections can be copied
 as Markdown. Affected assets and MAQ and DNS finding evidence are included in
 commentary, and references in remediation. By default, it also writes a JSON
 file with the same suffix for integration, containing the YAML ID and
-commentary for every finding. With
-`--csacyber`, SureFormat XML is written instead of JSON; it maps YAML IDs to
-platform IDs and warns about findings without a mapping. The exports contain
-findings from the current run only. Multiple selected checks use their names
-in execution order as the suffix. A run replaces files with the same suffix
-and format; older files in other formats are left untouched. The domain
-hostname in the XML is lowercase. Host-specific findings use separate items;
-hosts with missing or ambiguous IPs are exported by hostname with a warning.
-SMB, LDAP signing and anonymous bind, and LDAP channel binding host findings
-use their standard TCP ports (445, 389, and 636 respectively); these ports are
-not independently verified. Other findings have an empty port.
+commentary for every finding. Reports contain findings from the current run
+only. Multiple selected checks use their names in execution order as the suffix.
+A run replaces files with the same suffix and format; older files in other
+formats are left untouched.
 
 Evidence is stored in `ad-kit/evidence/`.
