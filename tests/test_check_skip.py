@@ -45,7 +45,7 @@ def test_failed_check_returns_nonzero_after_writing_report(monkeypatch, tmp_path
         check, "run_ldap_checks",
         lambda: (_ for _ in ()).throw(CheckExecutionError("ldap", [], stderr="unavailable")),
     )
-    result = CliRunner().invoke(app, ["check", "ldap"])
+    result = CliRunner().invoke(app, ["check", "ldap"], input="n\n")
     assert result.exit_code != 0
     assert (tmp_path / "ad-kit_findings_ldap.html").exists()
     assert "unavailable" in (tmp_path / "ad-kit_findings_ldap.html").read_text(encoding="utf-8")

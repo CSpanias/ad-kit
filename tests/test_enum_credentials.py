@@ -141,14 +141,11 @@ def test_missing_privileged_groups_does_not_mark_user_unprivileged(monkeypatch):
 
 
 @pytest.mark.parametrize("retry", [True, False])
-@pytest.mark.parametrize("retrieve_directory", [True, False])
-def test_standard_user_password_retry_uses_corrected_credentials(
-    monkeypatch, tmp_path, retry, retrieve_directory
-):
+def test_standard_user_password_retry_uses_corrected_credentials(monkeypatch, retry):
     output = io.StringIO()
     console = Console(file=output, width=160)
     prompts = iter(["192.0.2.1", "alice", "wrong", "correct"])
-    validations, downstream, saved, directories = [], [], [], []
+    validations, downstream, saved = [], [], []
 
     def prompt(label, **kwargs):
         if label == "Enter the Standard User password":
@@ -162,7 +159,6 @@ def test_standard_user_password_retry_uses_corrected_credentials(
             "Validate Domain Admin account?": False,
             "Run RustHound collection?": False,
             "Generate SCP retrieval command?": False,
-            "Generate SCP command to retrieve the entire ad-kit directory?": retrieve_directory,
             "Try again?": retry,
         }
         if label == "Try again?":
@@ -193,11 +189,6 @@ def test_standard_user_password_retry_uses_corrected_credentials(
     monkeypatch.setattr(enum, "export_domain_users", lambda *_args: (2, 1))
     monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: 1)
     monkeypatch.setattr(enum, "print_summary", lambda _data: None)
-    monkeypatch.setattr(enum, "get_artefacts_dir", lambda: tmp_path / "ad-kit")
-    monkeypatch.setattr(
-        enum, "generate_scp_command",
-        lambda paths, *, recursive=False: directories.append((paths, recursive)),
-    )
 
     assert enum.run_enumeration() is retry
     assert validations == [("192.0.2.1", "alice", "wrong")] + (
@@ -205,9 +196,6 @@ def test_standard_user_password_retry_uses_corrected_credentials(
     )
     assert downstream == ([("192.0.2.1", "alice", "correct")] if retry else [])
     assert bool(saved) is retry
-    assert directories == (
-        [([tmp_path / "ad-kit"], True)] if retry and retrieve_directory else []
-    )
     text = output.getvalue()
     answer = "yes" if retry else "no"
     assert f"Standard user LDAP authentication failed.\n\nTry again? {answer}\n\n" in text
@@ -430,27 +418,19 @@ def test_scp_directory_retrieval_is_recursive_and_quotes_path(monkeypatch, tmp_p
     ("collection_succeeded", "dump_succeeded"),
     [(True, True), (False, True), (True, False)],
 )
-@pytest.mark.parametrize("retrieve_directory", [True, False])
 def test_enumeration_retrieves_only_current_run_files(
-    monkeypatch, tmp_path, collection_succeeded, dump_succeeded, retrieve_directory
+    monkeypatch, tmp_path, collection_succeeded, dump_succeeded
 ):
     prompts = iter(["192.0.2.1", "alice", "secret", "admin", "admin-secret"])
-    confirms = iter([True, True, True, True, True, retrieve_directory])
+    confirms = iter([True, True, True, True, True])
     output_dir = tmp_path / "ad-kit"
     output_dir.mkdir()
     (output_dir / "old.zip").write_text("stale")
     (output_dir / "OTHER.TEST.ntds").write_text("stale")
     (output_dir / "EXAMPLE.TEST.ntds").write_text("old")
-    captured, directories, sessions, attempted_dcs, events = [], [], [], [], []
+    captured, sessions, attempted_dcs = [], [], []
     monkeypatch.setattr(enum.typer, "prompt", lambda *_args, **_kwargs: next(prompts))
-
-    def confirm(label, **kwargs):
-        if label == "Generate SCP command to retrieve the entire ad-kit directory?":
-            assert kwargs["default"] is True
-            assert events == ["summary"]
-        return next(confirms)
-
-    monkeypatch.setattr(enum.typer, "confirm", confirm)
+    monkeypatch.setattr(enum.typer, "confirm", lambda *_args, **_kwargs: next(confirms))
     monkeypatch.setattr(enum, "confirm_enum_impact", lambda **_kwargs: True)
     monkeypatch.setattr(enum, "identify_domain_controller", lambda _dc: ("DC01", "EXAMPLE.TEST"))
     monkeypatch.setattr(
@@ -467,12 +447,8 @@ def test_enumeration_retrieves_only_current_run_files(
     monkeypatch.setattr(enum, "get_artefacts_dir", lambda: output_dir)
     monkeypatch.setattr(enum, "export_domain_users", lambda *_args: (2, 1))
     monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: 1)
-    monkeypatch.setattr(enum, "print_summary", lambda *_args: events.append("summary"))
-
-    def generate_command(files, *, recursive=False):
-        (directories if recursive else captured).extend(files)
-
-    monkeypatch.setattr(enum, "generate_scp_command", generate_command)
+    monkeypatch.setattr(enum, "print_summary", lambda *_args: None)
+    monkeypatch.setattr(enum, "generate_scp_command", lambda files: captured.extend(files))
 
     def collect(*_args):
         (output_dir / "current.zip").write_text("new")
@@ -494,7 +470,6 @@ def test_enumeration_retrieves_only_current_run_files(
     if dump_succeeded:
         expected.append(output_dir / "EXAMPLE.TEST.ntds")
     assert captured == expected
-    assert directories == ([output_dir] if retrieve_directory else [])
     assert sessions[-1]["ntds_attempted"] is True
     assert sessions[-1]["dc_controllers"] == [
         {"hostname": "DC02.EXAMPLE.TEST", "ip": "192.0.2.2"},

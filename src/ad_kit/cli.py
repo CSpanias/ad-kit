@@ -14,10 +14,10 @@ from ad_kit.commands.check import AVAILABLE_CHECKS
 from ad_kit.commands.enum import run_enumeration
 from ad_kit.commands.tools.install import install_tool
 from ad_kit.commands.tools.status import show_status
-from ad_kit.core.console import print_error
+from ad_kit.core.console import print_error, print_warning
 from ad_kit.core.exceptions import ADKitError
 from ad_kit.core.preflight import check_preflight, confirm_check_impact
-from ad_kit.core.util import check_workers
+from ad_kit.core.util import check_workers, generate_scp_command, get_artefacts_dir
 from ad_kit.registry import ToolRegistry
 from ad_kit.reporting.screenshots import prepare_screenshot_images
 
@@ -305,6 +305,19 @@ def _resolve_check_selection(
     return remaining, excluded
 
 
+def _offer_scp_retrieval() -> None:
+    console.print()
+    print_warning(
+        "The entire ad-kit directory may contain sensitive data and artefacts "
+        "from previous runs; SCP follows symbolic links."
+    )
+    console.print()
+    if typer.confirm(
+        "Generate SCP command to retrieve the entire ad-kit directory?", default=True
+    ):
+        generate_scp_command([get_artefacts_dir()], recursive=True)
+
+
 def _run_check_command(
     modules: list[str] | None, csacyber: bool, workers: int,
     exclude: list[str], export_images: bool = False,
@@ -343,6 +356,7 @@ def _run_check_command(
                     success = check.run_checks(export_images=export_images)
             else:
                 success = check.run_selected_checks(selected, export_images=export_images)
+        _offer_scp_retrieval()
     except typer.Exit:
         raise
     except (ADKitError, ValueError, RuntimeError) as exc:

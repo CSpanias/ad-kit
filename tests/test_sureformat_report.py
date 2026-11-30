@@ -8,6 +8,7 @@ import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
+from ad_kit import cli
 from ad_kit.cli import app
 from ad_kit.commands import check
 from ad_kit.core import console as console_helpers
@@ -15,6 +16,11 @@ from ad_kit.core import util
 from ad_kit.core.checks import ANSI_ESCAPE_PATTERN
 from ad_kit.core.finding import Finding
 from ad_kit.reporting import results, sureformat
+
+
+@pytest.fixture(autouse=True)
+def skip_scp_prompt(monkeypatch):
+    monkeypatch.setattr(cli, "_offer_scp_retrieval", lambda: None)
 
 
 def _vulnerabilities(path):

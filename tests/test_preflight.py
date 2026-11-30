@@ -130,7 +130,7 @@ def test_impact_confirmation_gates_selected_checks(monkeypatch, answer, expected
         check, "run_selected_checks",
         lambda modules, **_kwargs: calls.append(("run", modules)) or True,
     )
-    result = CliRunner().invoke(cli.app, ["check", "ldap", "dns"], input=answer)
+    result = CliRunner().invoke(cli.app, ["check", "ldap", "dns"], input=answer + "n\n")
     assert result.exit_code == expected
     assert "Active checks" in result.output and "dns" in result.output
     assert "manual removal" in result.output
@@ -147,11 +147,45 @@ def test_read_only_selection_does_not_prompt_or_include_excluded_impact(monkeypa
     monkeypatch.setattr(
         check, "run_selected_checks", lambda modules, **_kwargs: calls.append(modules) or True
     )
-    result = CliRunner().invoke(cli.app, ["check", "ldap", "dns", "--exclude", "dns"])
+    result = CliRunner().invoke(cli.app, ["check", "ldap", "dns", "--exclude", "dns"], input="n\n")
     assert result.exit_code == 0, result.output
     assert "temporary DNS record" not in result.output
     assert "Continue with these checks?" not in result.output
     assert calls == [["ldap"], ["ldap"]]
+
+
+@pytest.mark.parametrize(
+    ("args", "successful", "answer", "retrieve"),
+    [
+        (["check", "all"], True, "\n", True),
+        (["check", "ldap"], True, "n\n", False),
+        (["check", "ldap", "smb"], False, "y\n", True),
+    ],
+)
+def test_scp_directory_prompt_follows_check_completion(
+    monkeypatch, tmp_path, args, successful, answer, retrieve
+):
+    events = []
+    monkeypatch.setattr(cli, "check_preflight", lambda *_args: None)
+    monkeypatch.setattr(cli, "confirm_check_impact", lambda *_args: True)
+    monkeypatch.setattr(
+        check, "run_checks", lambda **_kwargs: events.append("checks") or successful
+    )
+    monkeypatch.setattr(
+        check, "run_selected_checks",
+        lambda *_args, **_kwargs: events.append("checks") or successful,
+    )
+    monkeypatch.setattr(cli, "get_artefacts_dir", lambda: tmp_path / "ad-kit")
+    monkeypatch.setattr(
+        cli, "generate_scp_command",
+        lambda paths, *, recursive: events.append((paths, recursive)),
+    )
+
+    result = CliRunner().invoke(cli.app, args, input=answer)
+
+    assert result.exit_code == (0 if successful else 1), result.output
+    assert "Generate SCP command to retrieve the entire ad-kit directory?" in result.output
+    assert events == ["checks"] + ([([tmp_path / "ad-kit"], True)] if retrieve else [])
 
 
 def test_declining_ntds_impact_cancels_before_domain_discovery(monkeypatch):

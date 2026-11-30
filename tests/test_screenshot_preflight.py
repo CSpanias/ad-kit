@@ -77,6 +77,6 @@ def test_installed_dependencies_allow_assessment(monkeypatch):
         cli.check, "run_selected_checks",
         lambda *_args, **kwargs: calls.append(kwargs["export_images"]) or True,
     )
-    result = CliRunner().invoke(cli.app, ["check", "ldap", "--screenshot-images"])
+    result = CliRunner().invoke(cli.app, ["check", "ldap", "--screenshot-images"], input="n\n")
     assert result.exit_code == 0, result.output
     assert calls == ["preflight", True]

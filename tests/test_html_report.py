@@ -4,6 +4,7 @@ from html.parser import HTMLParser
 import pytest
 from typer.testing import CliRunner
 
+from ad_kit import cli
 from ad_kit.cli import app
 from ad_kit.commands import check
 from ad_kit.core.checks import ANSI_ESCAPE_PATTERN
@@ -11,6 +12,11 @@ from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotEvidence, Scre
 from ad_kit.core.findings import load_finding
 from ad_kit.reporting import html, introductions, markdown, results
 from ad_kit.reporting import json as json_report
+
+
+@pytest.fixture(autouse=True)
+def skip_scp_prompt(monkeypatch):
+    monkeypatch.setattr(cli, "_offer_scp_retrieval", lambda: None)
 
 
 class ReportParser(HTMLParser):

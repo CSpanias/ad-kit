@@ -90,6 +90,16 @@ Report filenames identify the checks in the current run:
 Each run replaces the matching report files; reports with other suffixes are
 not removed.
 
+After the summary, ad-kit offers to generate an `scp -r` command to retrieve
+the entire `ad-kit/` directory, defaulting to yes. Select an interface address
+reachable from the local machine and run the displayed command there. Linux's
+`ip` command and SSH access to the assessment machine are required.
+
+The command includes all files in `ad-kit/`, including artefacts from previous
+runs and potentially sensitive data such as NTDS hashes; recursive SCP follows
+symbolic links. It may overwrite files in an existing local `ad-kit/` directory.
+The existing ZIP/NTDS retrieval option in `ad-kit enum` is unchanged.
+
 With `--screenshot-images`, each finding's screenshot evidence (the "ss evidence"
 cards in the HTML report) is also rasterized to a PNG under `ad-kit/images/`,
 one file per finding ID, instead of manually screenshotting the HTML. This
