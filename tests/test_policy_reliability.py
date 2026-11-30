@@ -407,6 +407,16 @@ def test_mixed_policy_reports_only_known_weaknesses(monkeypatch):
     assert "minimum-password-length" in render_html(findings)
 
 
+def test_invalid_password_policy_commentary_is_reported(monkeypatch):
+    definition = policy.load_finding_definition("password_policy", "PASS-001")
+    definition["settings"]["minimum_length"]["commentary"] = 123
+    monkeypatch.setattr(policy, "load_finding_definition", lambda *_args: definition)
+    values, _ = _assess_policy(minimum_length="8")
+
+    with pytest.raises(ValueError, match="Invalid commentary for password policy setting"):
+        _run_policy(monkeypatch, values)
+
+
 @pytest.mark.parametrize("maximum_age", ["42 days", "Not Set", "unexpected", None])
 def test_maximum_age_is_not_assessed_or_displayed(monkeypatch, maximum_age):
     output = io.StringIO()

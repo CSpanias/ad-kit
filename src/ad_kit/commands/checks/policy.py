@@ -444,7 +444,10 @@ def run_password_policy_checks(
                 "how long must pass without a failed attempt before the failed-attempt "
                 "counter is reset."
             )
-        return "- " + content["commentary"].format(**format_values)
+        template = content["commentary"]
+        if not isinstance(template, str):
+            raise ValueError(f"Invalid commentary for password policy setting '{definition_key}'.")
+        return "- " + template.format(**format_values)
 
     commentary = [finding.commentary.strip()]
     if weak_settings:
@@ -791,12 +794,12 @@ def _password_account_groups(
         if finding.evidence_table is None:
             raise RuntimeError(f"Missing account evidence table for {finding.id}")
         show_groups = groups is None or bool(groups)
-        columns = ("Enabled Account",)
+        columns: tuple[str, ...] = ("Enabled Account",)
         if show_groups:
             columns += ("Privileged Group",)
-        rows = []
+        rows: list[tuple[str, ...]] = []
         for account in accounts:
-            row = (account,)
+            row: tuple[str, ...] = (account,)
             if show_groups:
                 membership = (
                     "Unknown" if groups is None
@@ -1300,7 +1303,7 @@ def run_dns_checks(
             if title == previous_title:
                 screenshot_steps[-1].output += f"\n{output}"
             else:
-                proof = (r"successfully added", r"^Result: confirmed")
+                proof: tuple[str, ...] = (r"successfully added", r"^Result: confirmed")
                 if title.startswith("3."):
                     proof = (r"successfully removed",)
                 screenshot_steps.append(ScreenshotStep(title, output, proof, wide=True))
@@ -1427,7 +1430,7 @@ def run_pre2k_checks(
         )
         if status == "Successful":
             status = "[red]✗ Successful[/red]"
-        row = [object_text([account]), status]
+        row: list[Text | str] = [object_text([account]), status]
         if successful_accounts:
             validated = validations.get(account.casefold())
             row.append(
