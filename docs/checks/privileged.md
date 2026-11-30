@@ -108,6 +108,9 @@ Otherwise, only trustees with both core rights are included in the table or find
 Partial rights remain in the raw DACL evidence. Cisco's AD Connector requires
 Replicating Directory Changes but not Replicating Directory Changes All; an
 account such as `Cisco_Connector` is reported if it has both core rights.
+Account-status lookups and their coverage gaps apply only to trustees with both
+core rights or `GenericAll`, since partial-right trustees are not included in
+this finding.
 
 This is not an effective-permissions calculation: permissions can also be
 inherited or combined through group membership, and deny entries can restrict

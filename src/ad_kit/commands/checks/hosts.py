@@ -5,8 +5,8 @@ from ad_kit.checks.scriptpath import scriptpath_check
 from ad_kit.core.checks import capture_check_evidence, get_evidence_dir
 from ad_kit.core.console import console, print_info, print_section
 from ad_kit.core.finding import EvidenceTable, ScreenshotStep
-from ad_kit.core.util import progress, require_session
-from ad_kit.reporting.results import record_findings, record_incomplete
+from ad_kit.core.util import count_form, progress, require_session
+from ad_kit.reporting.results import record_findings, record_incomplete, record_observation
 
 from .credentials import authenticate_standard_user
 
@@ -153,6 +153,15 @@ def run_scriptpath_checks(
             standard_user,
             std_pass,
         )
+
+    total = len(results)
+    denied = sum(result["standard_user_writable"] == "No" for result in results)
+    unknown = sum(result["standard_user_writable"] == "Unknown" for result in results)
+    writable = sum(result["standard_user_writable"] == "Yes" for result in results)
+    record_observation(
+        f"{total} script {count_form(total, 'assignment', 'assignments')}: "
+        f"{writable} writable, {denied} not writable, {unknown} unknown"
+    )
 
     table = Table()
     table.add_column("User", style="cyan")

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import (
     BarColumn,
@@ -22,7 +23,7 @@ from rich.table import Table
 from ad_kit.checks.ldap import ldap_connection_scope
 from ad_kit.core.console import console as console
 from ad_kit.core.exceptions import ADKitError
-from ad_kit.core.util import get_artefacts_dir, require_session
+from ad_kit.core.util import count_form, get_artefacts_dir, require_session
 from ad_kit.reporting import results
 
 from .checks.credentials import (
@@ -129,7 +130,7 @@ def _print_summary(findings: int, incomplete: int, total: int) -> None:
     ui.print()
     parts = [f"{total} checks", f"{findings} findings"]
     if incomplete:
-        parts.append(f"{incomplete} incomplete or skipped")
+        parts.append(f"{incomplete} coverage {count_form(incomplete, 'gap', 'gaps')}")
     ui.print(" · ".join(parts))
 
 
@@ -143,18 +144,40 @@ def _quiet_console() -> Iterator[None]:
         console.quiet = previous
 
 
-def _report_step(module: str, findings: int, incomplete: int) -> None:
+def _report_step(module: str, findings: int, incomplete: int, observations: int) -> None:
     raised = results.finding_count() - findings
-    if results.incomplete_count() > incomplete:
-        reason = results.last_incomplete().split(": ", 1)[-1]
-        line = f"[yellow]![/yellow] {module:<24}[yellow]incomplete: {reason}[/yellow]"
+    gaps = results.incomplete_count() - incomplete
+    details = results.observations_since(observations)
+    if raised:
+        noun = count_form(raised, "finding", "findings")
+        ids = ", ".join(results.finding_ids_since(findings))
+        details.append(f"{raised} {noun} ({ids})")
+    if gaps:
+        gap_text = f"{gaps} coverage {count_form(gaps, 'gap', 'gaps')}"
+        if gaps == 1:
+            gap_text += f": {results.last_incomplete()}"
+        else:
+            categories = list(dict.fromkeys(
+                entry.split(" - ", 1)[0].split(": ", 1)[0]
+                for entry in results.incomplete_since(incomplete)
+            ))
+            category_summary = ", ".join(categories[:3])
+            if len(categories) > 3:
+                category_summary += ", other areas"
+            gap_text += f" ({category_summary}); see HTML report"
+        details.append(gap_text)
+        line = f"[yellow]![/yellow] {module:<24}[yellow]{escape('; '.join(details))}[/yellow]"
     elif raised > 0:
         noun = "finding" if raised == 1 else "findings"
         ids = ", ".join(results.finding_ids_since(findings))
         count = f"{raised} {noun}"
-        line = f"[red]●[/red] {module:<24}[red]{count:<12}[/red][dim]{ids}[/dim]"
+        observation = "; ".join(results.observations_since(observations))
+        prefix = f"{escape(observation)}; " if observation else ""
+        line = f"[red]●[/red] {module:<24}[red]{prefix}{count:<12}[/red][dim]{ids}[/dim]"
     else:
-        line = f"[green]✔[/green] {module:<24}[green]clean[/green]"
+        observation = "; ".join(details)
+        text = f"{observation}; clean" if observation else "clean"
+        line = f"[green]✔[/green] {module:<24}[green]{escape(text)}[/green]"
     ui.print(line)
     _advance()
 
@@ -251,15 +274,25 @@ def _run_step(
     """
 
     findings, incomplete = results.finding_count(), results.incomplete_count()
+    observations = results.observation_count()
     _announce(module)
     try:
         with _quiet_console():
             result = runnable()
     except (ADKitError, OSError, ValueError, RuntimeError) as exc:
-        _record_skipped_check(module, exc)
+        if (
+            results.finding_count() > findings
+            or results.incomplete_count() > incomplete
+            or results.observation_count() > observations
+        ):
+            results.record_incomplete(module, "", str(exc), notify=False)
+            results.record_check_failure()
+            _report_step(module, findings, incomplete, observations)
+        else:
+            _record_skipped_check(module, exc)
         return std_pass
 
-    _report_step(module, findings, incomplete)
+    _report_step(module, findings, incomplete, observations)
     return result if result is not None else std_pass
 
 

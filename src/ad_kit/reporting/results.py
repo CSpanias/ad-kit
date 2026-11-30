@@ -10,6 +10,7 @@ from ad_kit.reporting import html, json, screenshots, sureformat
 
 _findings: list[Finding] = []
 _incomplete: list[str] = []
+_observations: list[str] = []
 _failed_checks = False
 
 
@@ -18,6 +19,7 @@ def reset() -> None:
     global _failed_checks
     _findings.clear()
     _incomplete.clear()
+    _observations.clear()
     _failed_checks = False
     json.reset()
 
@@ -36,6 +38,23 @@ def incomplete_count() -> int:
 
 def last_incomplete() -> str:
     return _incomplete[-1] if _incomplete else ""
+
+
+def incomplete_since(start: int) -> list[str]:
+    return _incomplete[start:]
+
+
+def observation_count() -> int:
+    return len(_observations)
+
+
+def observations_since(start: int) -> list[str]:
+    return _observations[start:]
+
+
+def record_observation(observation: str) -> None:
+    """Record a concise confirmed result for the batch progress display."""
+    _observations.append(observation)
 
 
 def record_check_failure() -> None:

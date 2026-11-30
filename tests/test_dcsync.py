@@ -209,9 +209,37 @@ def test_dcsync_check_reports_unexpected_trustees_and_excludes_defaults(
         "example.test/poppy:Password123!",
     ]
     assert searches == [(
-        [f"{DOMAIN_SID}-2806", f"{DOMAIN_SID}-2808"],
+        [f"{DOMAIN_SID}-2806"],
         ["sAMAccountType", "userAccountControl"],
     )]
+
+
+def test_dcsync_does_not_query_partial_rights_but_retains_unresolved_full_rights(monkeypatch):
+    partial_sid = f"{DOMAIN_SID}-2001"
+    full_sid = f"{DOMAIN_SID}-2002"
+    acl = (
+        _ace(0, "1131f6aa-9c07-11d1-f79f-00c04fc2dcd2", "partial", partial_sid)
+        + _full_control_ace(1, "unknown", full_sid, "0xf01ff")
+    )
+    searches = []
+    gaps = []
+    monkeypatch.setattr(dcsync, "domain_sid", lambda *_args: DOMAIN_SID)
+    monkeypatch.setattr(dcsync, "run_check", lambda *_args, **_kwargs: acl)
+    monkeypatch.setattr(
+        dcsync, "sid_entries",
+        lambda _name, _dc, _domain, _user, _password, sids, _attrs: searches.append(sids) or {},
+    )
+    monkeypatch.setattr(dcsync, "record_incomplete", lambda *args: gaps.append(args))
+
+    trustees = dcsync.dcsync_check("dc", "example.test", "user", "password", set(), [])
+
+    assert searches == [[full_sid]]
+    assert len(gaps) == 1 and gaps[0][1] == full_sid
+    assert "Account status unknown" in gaps[0][2]
+    assert [(t["sid"], t["complete"]) for t in trustees] == [
+        (partial_sid, False), (full_sid, True),
+    ]
+    assert dcsync.dcsync_findings(trustees)[0].evidence_table.rows[0][3] == "Unknown"
 
 
 def test_dcsync_excludes_disabled_accounts_and_keeps_groups_and_unknown(monkeypatch):

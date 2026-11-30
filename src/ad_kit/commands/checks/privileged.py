@@ -439,7 +439,7 @@ def run_privileged_group_checks(
             )
             for record in dcsync_evidence if record.name == "dcsync-rights"
         )
-        confirmed_principals = (
+        matching_trustees = (
             len(finding.evidence_table.rows) if finding.evidence_table else 0
         )
         _apply_finding_presentation(
@@ -447,8 +447,8 @@ def run_privileged_group_checks(
             record_prefixes=("dcsync-account-status-",),
             notes=(
                 "**Result**:\n\n"
-                "- Confirmed principals: "
-                f"{_inline_code(str(confirmed_principals))}",
+                "- Trustees with matching rights: "
+                f"{_inline_code(str(matching_trustees))}",
             ),
         )
     record_findings(replication_findings)

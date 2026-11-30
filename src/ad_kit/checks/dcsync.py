@@ -278,9 +278,10 @@ def dcsync_check(
         and _normalize_principal(trustee["name"]) not in default_names
     ]
 
-    filtered: list[DCSyncTrustee] = []
-    for start in range(0, len(trustees), 50):
-        batch = trustees[start:start + 50]
+    filtered = [trustee for trustee in trustees if not trustee["complete"]]
+    status_candidates = [trustee for trustee in trustees if trustee["complete"]]
+    for start in range(0, len(status_candidates), 50):
+        batch = status_candidates[start:start + 50]
         try:
             entries = sid_entries(
                 f"dcsync-account-status-{start // 50 + 1}", dc_ip, domain, username, password,
@@ -299,7 +300,9 @@ def dcsync_check(
                     raise ValueError("LDAP did not return the trustee.")
                 status = _account_status(entries[trustee_sid.upper()])
             except ValueError as exc:
-                record_incomplete("DCSync account status", trustee_sid, str(exc))
+                record_incomplete(
+                    "DCSync account status", trustee_sid, f"Account status unknown: {exc}"
+                )
                 trustee["account_status"] = "unknown"
             else:
                 if status == "disabled":
@@ -307,7 +310,7 @@ def dcsync_check(
                 trustee["account_status"] = status
             filtered.append(trustee)
 
-    return filtered
+    return sorted(filtered, key=lambda trustee: trustee["name"].casefold())
 
 
 def dcsync_findings(trustees: list[DCSyncTrustee]) -> list[Finding]:

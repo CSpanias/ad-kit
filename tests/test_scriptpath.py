@@ -326,6 +326,8 @@ def test_scriptpath_acl_failure_is_recorded_as_incomplete(monkeypatch, tmp_path)
         "error": "ACL query failed (NTSTATUS 0xC000000D).",
     }], []))
     incomplete = []
+    observations = []
+    monkeypatch.setattr(hosts, "record_observation", observations.append)
     monkeypatch.setattr(
         hosts, "record_incomplete",
         lambda check, path, reason, *, notify: incomplete.append((check, path, reason)),
@@ -334,10 +336,35 @@ def test_scriptpath_acl_failure_is_recorded_as_incomplete(monkeypatch, tmp_path)
     assert incomplete == [
         ("scriptPath", r"\\dc\NETLOGON\test.ps1", "ACL query failed (NTSTATUS 0xC000000D).")
     ]
+    assert observations == ["1 script assignment: 1 writable, 0 not writable, 0 unknown"]
     assert "ACL query failed" in output.getvalue()
     assert "Notes" in output.getvalue()
     assert "WRITE_DATA" not in output.getvalue()
     assert "WRITE_DATA" in (tmp_path / "scriptpath-permissions.txt").read_text()
+
+
+def test_scriptpath_summary_distinguishes_denied_and_missing_files(monkeypatch, tmp_path):
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
+    })
+    monkeypatch.setattr(hosts, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(hosts, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "scriptpath_check", lambda *_args: ([
+        {"username": "alice", "script_path": "one.bat", "resolved_path": "one",
+         "acl_entries": [], "standard_user_writable": "No", "error": None},
+        {"username": "bob", "script_path": "two.bat", "resolved_path": "two",
+         "acl_entries": [], "standard_user_writable": "Unknown", "error": "File not found"},
+    ], []))
+    observations = []
+    gaps = []
+    monkeypatch.setattr(hosts, "record_observation", observations.append)
+    monkeypatch.setattr(hosts, "record_incomplete", lambda *args, **_kwargs: gaps.append(args))
+    monkeypatch.setattr(hosts, "record_findings", lambda *_args: None)
+
+    hosts.run_scriptpath_checks("password")
+
+    assert observations == ["2 script assignments: 0 writable, 1 not writable, 1 unknown"]
+    assert gaps == [("scriptPath", "two", "File not found")]
 
 
 def test_scriptpath_screenshot_retains_acl_and_incomplete_notes(monkeypatch, tmp_path):

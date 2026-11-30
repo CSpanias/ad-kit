@@ -31,7 +31,7 @@ from ad_kit.core.checks import (
 )
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.util import require_session
-from ad_kit.reporting.results import record_incomplete
+from ad_kit.reporting.results import record_incomplete, record_observation
 
 _LDAP_ERRORS = (LDAPSessionError, OSError, SSL.Error, EOFError, PyAsn1Error, ValueError)
 _LDAPResponse = TypeVar("_LDAPResponse", AddResponse, DelResponse)
@@ -158,6 +158,8 @@ def _read_maq(dc_ip: str, domain: str, username: str, password: str) -> tuple[st
     except ValueError as exc:
         raise CheckExecutionError("maq", [], stderr=str(exc)) from None
 
+    record_observation(f"machine account quota: {quota}")
+
     try:
         authenticated_ldap_search(
             "maq-computer-containers", dc_ip, domain, username, password,
@@ -169,7 +171,10 @@ def _read_maq(dc_ip: str, domain: str, username: str, password: str) -> tuple[st
 
     controller_scope = objects.get(ou.casefold())
     if controller_scope is None:
-        record_incomplete("MAQ delegated group", ou, "LDAP did not return the DC policy scope.")
+        record_incomplete(
+            "MAQ linked policy", ou,
+            f"Machine account quota: {quota}; LDAP did not return the DC policy scope.",
+        )
         return quota, "Unknown"
     try:
         links = []
@@ -198,7 +203,10 @@ def _read_maq(dc_ip: str, domain: str, username: str, password: str) -> tuple[st
                     continue
                 links.append(match.group(1).upper())
     except (ValueError, UnicodeError) as exc:
-        record_incomplete("MAQ delegated group", dc_ip, str(exc))
+        record_incomplete(
+            "MAQ linked policy", dc_ip,
+            f"Machine account quota: {quota}; could not inspect linked policies: {exc}",
+        )
         return quota, "Unknown"
 
     details = [f"Target: {dc_ip}", "Method: authenticated SMB read of linked policy templates"]
@@ -220,12 +228,18 @@ def _read_maq(dc_ip: str, domain: str, username: str, password: str) -> tuple[st
                 buffer = io.BytesIO()
                 try:
                     connection.getFile("SYSVOL", path, buffer.write)
-                except SessionError as exc:
-                    if exc.getErrorCode() in missing:
+                    text = buffer.getvalue().decode("utf-16le")
+                except (SessionError, OSError, NetBIOSError, NetBIOSTimeout, UnicodeError) as exc:
+                    if isinstance(exc, SessionError) and exc.getErrorCode() in missing:
                         details.append(f"Policy {guid}: security template not present")
                         continue
-                    raise
-                text = buffer.getvalue().decode("utf-16le")
+                    message = str(exc).replace(password, "[REDACTED]") if password else str(exc)
+                    details.append(f"Policy {guid}: {type(exc).__name__}: {message}")
+                    record_incomplete(
+                        "MAQ linked policy", f"{dc_ip} (policy {guid})",
+                        f"Machine account quota: {quota}; policy template unreadable: {message}",
+                    )
+                    continue
                 for line in text.splitlines():
                     privilege_match = re.match(
                         r"^\s*SeMachineAccountPrivilege\s*=(.*)$", line.lstrip("\ufeff")
@@ -240,7 +254,10 @@ def _read_maq(dc_ip: str, domain: str, username: str, password: str) -> tuple[st
         except (SessionError, OSError, NetBIOSError, NetBIOSTimeout, UnicodeError) as exc:
             message = str(exc).replace(password, "[REDACTED]") if password else str(exc)
             details.append(f"Error: {type(exc).__name__}: {message}")
-            record_incomplete("MAQ delegated group", dc_ip, message)
+            record_incomplete(
+                "MAQ linked policy", dc_ip,
+                f"Machine account quota: {quota}; policy templates unreadable: {message}",
+            )
         finally:
             if connection is not None:
                 connection.close()

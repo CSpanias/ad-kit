@@ -20,7 +20,9 @@ for an
 `Authenticated Users` machine-account privilege assignment. This is not an
 effective-policy calculation; the table's Linked Policy Assignment is not proof
 that the assignment applies to a particular domain controller. Unreadable
-policy data is reported as incomplete.
+policy data is reported as incomplete without hiding a successfully read quota.
+Other linked templates are still inspected when an individual template cannot
+be read.
 
 If the Machine Account Quota is greater than zero, ad-kit uses Impacket to
 create a test machine account under `CN=Computers` over encrypted NT LAN Manager (NTLM)/Simple Authentication and Security Layer (SASL)

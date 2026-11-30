@@ -141,6 +141,11 @@ findings and lists incomplete checks in the console and HTML report. The JSON
 export contains findings only; consult the collapsed **Incomplete checks**
 section at the end of the HTML report for coverage gaps.
 
+In batch runs, a check can show both findings and coverage gaps. MAQ and
+scriptPath also summarise their confirmed results separately from any gaps.
+The final coverage-gap count is a count of individual incomplete or skipped
+operations, not a count of whole checks.
+
 The HTML report is self-contained and has **Copy Markdown** buttons for each 
 finding and for its individual commentary, evidence, and remediation sections. 
 Affected assets are included in commentary, and references in remediation. 

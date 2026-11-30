@@ -3,7 +3,9 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
+from impacket import nt_errors
 from impacket.ldap.ldapasn1 import AddRequest, DelRequest, LDAPMessage, SearchResultEntry
+from impacket.smbconnection import SessionError
 from pyasn1.codec.ber import encoder
 from rich.console import Console
 
@@ -34,6 +36,8 @@ def test_maq_reads_quota_and_linked_sysvol_policy(monkeypatch, tmp_path):
     ]
     monkeypatch.setattr(maq, "authenticated_ldap_search", lambda *_args: (rows, "dc"))
     monkeypatch.setattr(maq, "get_evidence_dir", lambda: tmp_path)
+    observations = []
+    monkeypatch.setattr(maq, "record_observation", observations.append)
 
     class SMB:
         closed = False
@@ -55,6 +59,7 @@ def test_maq_reads_quota_and_linked_sysvol_policy(monkeypatch, tmp_path):
         "10", "Authenticated Users",
     )
     assert connection.closed
+    assert observations == ["machine account quota: 10"]
     assert "secret" not in (tmp_path / "maq-policy.txt").read_text(encoding="utf-8")
 
 
@@ -95,6 +100,47 @@ def test_maq_closes_smb_and_reports_unreadable_policy(monkeypatch, tmp_path):
     assert maq._read_maq("dc", "example.test", "user", "secret") == ("0", "Unknown")
     assert connection.closed
     assert any("SMB unavailable" in item[2] for item in incomplete)
+
+
+def test_maq_continues_after_unreadable_policy_and_preserves_known_quota(monkeypatch, tmp_path):
+    denied = "11111111-2222-3333-4444-555555555555"
+    readable = "22222222-2222-3333-4444-555555555555"
+    base = "DC=example,DC=test"
+    links = "".join(
+        f"[LDAP://CN={{{guid}}},CN=Policies,CN=System,{base};0]"
+        for guid in (denied, readable)
+    )
+    rows = [
+        _entry(base, {"ms-DS-MachineAccountQuota": "0"}),
+        _entry(f"OU=Domain Controllers,{base}", {"gPLink": links}),
+    ]
+    monkeypatch.setattr(maq, "authenticated_ldap_search", lambda *_args: (rows, "dc"))
+    monkeypatch.setattr(maq, "get_evidence_dir", lambda: tmp_path)
+    gaps = []
+    monkeypatch.setattr(maq, "record_incomplete", lambda *args: gaps.append(args))
+
+    class SMB:
+        def login(self, *_args):
+            pass
+
+        def getFile(self, _share, path, write):
+            if denied in path:
+                raise SessionError(nt_errors.STATUS_ACCESS_DENIED)
+            assert readable in path
+            write("SeMachineAccountPrivilege = *S-1-5-11\n".encode("utf-16le"))
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(maq, "SMBConnection", lambda *_args: SMB())
+    assert maq._read_maq("dc", "example.test", "user", "secret") == (
+        "0", "Authenticated Users",
+    )
+    assert len(gaps) == 1 and denied in gaps[0][1]
+    assert "Machine account quota: 0" in gaps[0][2]
+    evidence = (tmp_path / "maq-policy.txt").read_text(encoding="utf-8")
+    assert denied in evidence and readable in evidence
+    assert "secret" not in evidence
 
 
 def test_maq_ignores_disabled_and_blocked_inherited_links(monkeypatch, tmp_path):

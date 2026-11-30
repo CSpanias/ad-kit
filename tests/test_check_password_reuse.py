@@ -322,3 +322,60 @@ def test_check_summary_marks_findings(monkeypatch):
     text = output.getvalue()
     assert "● raised" in text and "1 finding" in text and "X-001" in text
     assert "✔ clean" in text
+
+
+def test_check_summary_preserves_observations_and_findings_with_coverage_gaps(monkeypatch):
+    output = io.StringIO()
+    monkeypatch.setattr(check, "ui", Console(file=output, force_terminal=False, width=200))
+    check.results.reset()
+
+    def partial():
+        check.results.record_observation("machine account quota: 0")
+        check.results._findings.append(types.SimpleNamespace(id="X-001"))
+        check.results.record_incomplete("MAQ linked policy", "dc", "access denied", notify=False)
+
+    try:
+        check._run_step("maq", partial, None)
+        check._run_step("clean", lambda: None, None)
+        text = output.getvalue()
+        assert "machine account quota: 0; 1 finding (X-001); 1 coverage gap:" in text
+        assert "MAQ linked policy - dc: access denied" in text
+        assert "✔ clean" in text
+        assert text.count("machine account quota") == 1
+    finally:
+        check.results.reset()
+
+
+def test_check_summary_summarizes_multiple_gaps_instead_of_showing_only_the_last(monkeypatch):
+    output = io.StringIO()
+    monkeypatch.setattr(check, "ui", Console(file=output, force_terminal=False, width=200))
+    check.results.reset()
+
+    def partial():
+        check.results.record_incomplete("SMB", "host-a", "no route", notify=False)
+        check.results.record_incomplete("SMB", "host-b", "no route", notify=False)
+
+    try:
+        check._run_step("smb", partial, None)
+        assert "2 coverage gaps (SMB); see HTML report" in output.getvalue()
+        assert "host-b" not in output.getvalue()
+    finally:
+        check.results.reset()
+
+
+def test_check_failure_after_finding_keeps_finding_visible(monkeypatch):
+    output = io.StringIO()
+    monkeypatch.setattr(check, "ui", Console(file=output, force_terminal=False, width=200))
+    check.results.reset()
+
+    def partial():
+        check.results._findings.append(types.SimpleNamespace(id="X-001"))
+        raise RuntimeError("later probe failed")
+
+    try:
+        check._run_step("smb", partial, None)
+        assert "1 finding (X-001)" in output.getvalue()
+        assert "1 coverage gap: smb: later probe failed" in output.getvalue()
+        assert check.results.has_failed_checks()
+    finally:
+        check.results.reset()
