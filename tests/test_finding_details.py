@@ -808,6 +808,11 @@ def test_delegation_parses_enabled_accounts_from_netexec_table(monkeypatch):
     assert [finding.id for finding in findings] == [
         "DELEG-001", "DELEG-002", "DELEG-004", "DELEG-003"
     ]
+    for finding in findings[:2]:
+        assert "<li>SQL Service</li>" in render_html([finding])
+        assert "- SQL Service" in integration_finding(finding)["description"]
+        assert "<th>Account</th>" not in render_html([finding])
+    assert "<th>Account</th>" in render_html([findings[-1]])
     assert findings[-1].evidence_table.introduction == (
         "The following privileged account was configured with a Kerberos delegation mechanism:"
     )
@@ -1443,8 +1448,8 @@ def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
     report = render_html(findings)
     assert "<summary>Evidence</summary>" not in report
     assert "<h3>Evidence</h3>" not in report
-    assert "<th>Host</th>" in report
-    assert "<th>Domain Controller</th>" in report
+    assert "<li>WS01</li>" in report
+    assert "<li>DC01</li>" in report
 
 
 @pytest.mark.parametrize("kind", ["local_admin", "adcs", "pre2k", "tombstone"])
@@ -1510,7 +1515,7 @@ def test_other_checks_show_known_affected_objects(monkeypatch, tmp_path, kind):
             "The following table summarises indicated local administrator access:"
         )
         assert recorded_findings[0].evidence_table.rows == [("WS01",)]
-        assert "<td>WS01</td>" in render_html(recorded_findings)
+        assert "<li>WS01</li>" in render_html(recorded_findings)
     if kind == "tombstone":
         assert "on one Domain Controller" in recorded_findings[0].commentary
         table = recorded_findings[0].evidence_table

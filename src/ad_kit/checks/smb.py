@@ -1,5 +1,6 @@
 """SMB configuration, anonymous enumeration and read-only share probes."""
 
+import errno
 import ipaddress
 import struct
 from typing import TypedDict
@@ -9,7 +10,7 @@ import dns.resolver
 from impacket import nt_errors, smb, smb3structs, system_errors
 from impacket.dcerpc.v5 import samr, srvs, transport
 from impacket.dcerpc.v5.rpcrt import DCERPCException
-from impacket.nmb import NetBIOSError, NetBIOSTimeout
+from impacket.nmb import ERRCLASS_OS, NetBIOSError, NetBIOSTimeout
 from impacket.smbconnection import SessionError, SMBConnection
 
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence, get_evidence_dir
@@ -46,6 +47,12 @@ def _error_code(error: Exception) -> int | None:
     if isinstance(error, DCERPCException):
         return error.get_error_code()
     return None
+
+
+def _connection_reset(error: Exception) -> bool:
+    if isinstance(error, NetBIOSError):
+        return error.error_class == ERRCLASS_OS and error.error_code == errno.ECONNRESET
+    return isinstance(error, OSError) and error.errno == errno.ECONNRESET
 
 
 def _evidence(name: str, lines: list[str], password: str = "") -> None:
@@ -408,6 +415,11 @@ def smb_configuration_check(
             if _error_code(error) == nt_errors.STATUS_NOT_SUPPORTED:
                 smbv1 = "[green]✓ Disabled[/green]"
                 lines.append(f"SMBv1 negotiation rejected: {error}")
+            elif _connection_reset(error):
+                smbv1 = "[green]✓ Disabled[/green]"
+                lines.append(
+                    f"SMBv1 negotiation reset: {error} (treated as disabled)"
+                )
             else:
                 lines.append(f"SMBv1 negotiation inconclusive: {error}")
         else:

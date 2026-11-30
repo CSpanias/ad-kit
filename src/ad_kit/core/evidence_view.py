@@ -38,6 +38,20 @@ def cap_listing(output: str, limit: int = LIST_LIMIT) -> str:
     return "\n".join(result)
 
 
+def omit_denied_smb_enumeration(output: str) -> str:
+    """Omit explicitly denied enumeration probes from a screenshot sample."""
+    sections = re.split(
+        r"(?=^Method: (?:SRVS RPC share-name|SAMR RPC account) enumeration$)",
+        output,
+        flags=re.MULTILINE,
+    )
+    denied = {"Result: share enumeration denied", "Result: user enumeration denied"}
+    return "".join(
+        section for section in sections
+        if not any(line in denied for line in section.splitlines())
+    ).rstrip()
+
+
 def _ldap_blocks(text: str) -> tuple[list[str], list[list[str]], list[str]]:
     header: list[str] = []
     blocks: list[list[str]] = []

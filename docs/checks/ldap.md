@@ -28,6 +28,11 @@ DC hostnames are resolved using the selected DC as the DNS server. Failed
 lookups are reported as incomplete for the affected controller without
 preventing checks of other controllers.
 
+LDAP screenshot evidence shows one affected controller and the count of
+additional affected controllers. For LDAP-003, the user listing shows up to
+five rows; if there are more, it shows four users and a count of the remainder.
+The findings and saved evidence retain the full results.
+
 Anonymous enumeration is marked as permitted only when the search returns
 user entries. A successful zero-result search or an explicit search rejection
 requiring a successful bind is reported as disabled, without a coverage gap.

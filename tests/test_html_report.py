@@ -196,7 +196,7 @@ def test_html_contains_complete_copyable_findings_and_escapes_data():
         markdown.format_findings([finding]),
         "First line continues.\n\nSecond paragraph.\n\n"
         "The following assets were identified:\n\n"
-        "| Asset |\n| --- |\n| host &lt;one&gt; |",
+        "- host &lt;one&gt;",
         "1. Evidence </textarea><script>alert(1)</script>",
         "Fix <issue> & retry.\n\n### References\n\n"
         "- [https://example.com/?a=1&b=2](https://example.com/?a=1&b=2)",
@@ -241,6 +241,48 @@ def test_html_evidence_copy_retains_table_and_list_without_heading():
         "Detected methods:\n\n| Host | Methods |\n| --- | --- |\n"
         "| DC\\|1 | PetitPotam |\n\n1. Additional evidence."
     )
+
+
+def test_single_column_evidence_renders_as_list_with_limit_and_escaping():
+    finding = Finding(
+        "TEST-002", "Evidence", "Description.", "",
+        evidence_table=EvidenceTable(
+            "Accounts:", ("Account",),
+            [("first_*",), ("second <&>",), ("third",)],
+            display_limit=2, omission_note="+1 more account not shown.",
+        ),
+        evidence_in_commentary=True,
+    )
+    report = html.render_html([finding])
+    parser = ReportParser()
+    parser.feed(report)
+
+    assert "<ul><li>first_*</li><li>second &lt;&amp;&gt;</li></ul>" in report
+    assert "<th>Account</th>" not in report
+    assert "<li>third</li>" not in report
+    expected = (
+        "Description.\n\nAccounts:\n\n- first\\_\\*\n- second &lt;&amp;&gt;\n\n"
+        "**Note:** +1 more account not shown."
+    )
+    assert parser.copy_texts[1] == expected
+    assert json_report.integration_finding(finding)["description"] == expected
+    assert finding.evidence_table.rows[-1] == ("third",)
+
+
+def test_affected_assets_use_lists_in_html_markdown_and_integration():
+    finding = Finding(
+        "LDAP-001", "LDAP", "Affected controllers:", "", affected_assets=["DC1", "DC2"],
+        show_assets_introduction=False,
+    )
+    report = html.render_html([finding])
+    parser = ReportParser()
+    parser.feed(report)
+    expected = "Affected controllers:\n\n- DC1\n- DC2"
+
+    assert "<ul><li>DC1</li><li>DC2</li></ul>" in report
+    assert "<th>Asset</th>" not in report
+    assert parser.copy_texts[1] == expected
+    assert json_report.integration_finding(finding)["description"] == expected
 
 
 def test_evidence_inside_commentary_is_copyable_and_exported():
@@ -294,7 +336,7 @@ def test_html_sections_handle_missing_text_and_multiple_findings():
     assert parser.copy_texts == [
         markdown.format_findings([first]),
         "The following assets were identified:\n\n"
-        "| Asset |\n| --- |\n| asset |",
+        "- asset",
         markdown.format_findings([second]),
         "Other commentary",
         "Other fix",

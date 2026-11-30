@@ -1,3 +1,4 @@
+import errno
 import io
 import re
 import threading
@@ -83,6 +84,78 @@ def test_smb_empty_credentials_use_actual_session_flags(
     identity = "Guest" if guest else "null" if expected_null else "identity unverified"
     assert f"Session: SMB login with empty username and password ({identity})" in evidence
     assert "\n\nMethod: SRVS" in evidence and "\n\nMethod: SAMR" in evidence
+
+
+@pytest.mark.parametrize(("error", "expected", "evidence_label"), [
+    (
+        smb.NetBIOSError("Error occurs while reading from remote", smb.ERRCLASS_OS, errno.ECONNRESET),
+        "[green]✓ Disabled[/green]",
+        "SMBv1 negotiation reset:",
+    ),
+    (
+        ConnectionResetError(errno.ECONNRESET, "connection reset"),
+        "[green]✓ Disabled[/green]",
+        "SMBv1 negotiation reset:",
+    ),
+    (
+        smb.SessionError(smb.nt_errors.STATUS_NOT_SUPPORTED),
+        "[green]✓ Disabled[/green]",
+        "SMBv1 negotiation rejected:",
+    ),
+    (smb.NetBIOSTimeout(), "[yellow]⚠ Unknown[/yellow]", "SMBv1 negotiation inconclusive:"),
+    (
+        smb.NetBIOSError("other NetBIOS error", 0, errno.ECONNRESET),
+        "[yellow]⚠ Unknown[/yellow]",
+        "SMBv1 negotiation inconclusive:",
+    ),
+    (
+        ConnectionRefusedError(errno.ECONNREFUSED, "connection refused"),
+        "[yellow]⚠ Unknown[/yellow]",
+        "SMBv1 negotiation inconclusive:",
+    ),
+    (
+        TimeoutError(errno.ETIMEDOUT, "timed out"),
+        "[yellow]⚠ Unknown[/yellow]",
+        "SMBv1 negotiation inconclusive:",
+    ),
+])
+def test_smbv1_reset_is_distinct_from_other_probe_failures(
+    monkeypatch, tmp_path, error, expected, evidence_label
+):
+    class Connection:
+        def getDialect(self):
+            return smb.smb3structs.SMB2_DIALECT_21
+
+        def isSigningRequired(self):
+            return True
+
+        def login(self, *_args):
+            raise smb.SessionError(smb.nt_errors.STATUS_LOGON_FAILURE)
+
+        def close(self):
+            pass
+
+    def connect(*_args, **kwargs):
+        if "preferredDialect" in kwargs:
+            raise error
+        return Connection()
+
+    monkeypatch.setattr(smb, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(smb, "_resolve_host", lambda *_args: "192.0.2.2")
+    monkeypatch.setattr(smb, "SMBConnection", connect)
+    result = smb.smb_configuration_check("dc", "192.0.2.1")
+
+    assert result["smbv1"] == expected
+    assert result["signing"] == "[green]✓ Enabled[/green]"
+    evidence = (tmp_path / "smb-dc.txt").read_text(encoding="utf-8")
+    assert evidence_label in evidence
+    assert str(error) in evidence
+
+
+def test_smbv1_recognizes_linux_netbios_reset(monkeypatch):
+    monkeypatch.setattr(smb.errno, "ECONNRESET", 104)
+    error = smb.NetBIOSError("Error occurs while reading from remote", smb.ERRCLASS_OS, 104)
+    assert smb._connection_reset(error)
 
 
 def test_smb_users_are_paged_and_partial_results_are_preserved(monkeypatch):
@@ -687,12 +760,25 @@ def test_smb_signing_finding_summarises_affected_systems(
         assert "Affected Assets" not in html.render_html([finding])
         assert finding.evidence_in_commentary
         assert finding.evidence_table is not None
-        assert finding.evidence_table.introduction == ""
-        assert [row[0] for row in finding.evidence_table.rows] == sorted(unsigned)
         normalized_controllers = {dc.rstrip(".").casefold() for dc in controllers}
+        groups = [finding.evidence_table, *finding.additional_evidence_tables]
+        assert [(group.introduction, [row[0] for row in group.rows]) for group in groups] == [
+            (label, group)
+            for label, group in (
+                ("Domain controllers:", [
+                    host for host in sorted(unsigned)
+                    if host.rstrip(".").casefold() in normalized_controllers
+                ]),
+                ("Hosts:", [
+                    host for host in sorted(unsigned)
+                    if host.rstrip(".").casefold() not in normalized_controllers
+                ]),
+            )
+            if group
+        ]
         assert [step.title for step in finding.screenshot_steps if step.title] == [
             "SMB signing was not enforced"
-            + (" on both domain controllers and hosts" if any(
+            + (" for both domain controllers and hosts" if any(
                 host.rstrip(".").casefold() in normalized_controllers for host in unsigned
             ) and any(
                 host.rstrip(".").casefold() not in normalized_controllers for host in unsigned
@@ -700,11 +786,13 @@ def test_smb_signing_finding_summarises_affected_systems(
         ]
         assert len(finding.screenshot_steps) == 1
         assert finding.title == "SMB Signing Not Enforced"
-        assert finding.evidence_table.columns == ("Host", "SMB Signing")
+        assert all(group.columns == ("Host",) for group in groups)
         report = html.render_html([finding])
         assert "<summary>Evidence</summary>" not in report
         commentary = report.index("<summary>Commentary</summary>")
-        assert commentary < report.index("<table>", commentary)
+        assert commentary < report.index("<ul>", commentary)
+        assert "<th>SMB Signing</th>" not in report
+        assert all(host in markdown.format_findings([finding]) for host in unsigned)
     results.reset()
 
 
@@ -761,7 +849,23 @@ def test_smbv1_finding_summarises_affected_systems(
         assert sorted(finding.affected_assets) == sorted(enabled)
         assert finding.evidence_in_commentary
         assert finding.evidence_table is not None
-        assert finding.evidence_table.introduction == ""
+        groups = [finding.evidence_table, *finding.additional_evidence_tables]
+        normalized_controllers = {dc.rstrip(".").casefold() for dc in controllers}
+        assert [(group.introduction, [row[0] for row in group.rows]) for group in groups] == [
+            (label, group)
+            for label, group in (
+                ("Domain controllers:", [
+                    host for host in sorted(enabled)
+                    if host.rstrip(".").casefold() in normalized_controllers
+                ]),
+                ("Hosts:", [
+                    host for host in sorted(enabled)
+                    if host.rstrip(".").casefold() not in normalized_controllers
+                ]),
+            )
+            if group
+        ]
+        assert all(group.columns == ("Host",) for group in groups)
         assert "Affected Assets" not in markdown.format_findings([finding])
         assert "Affected Assets" not in html.render_html([finding])
     results.reset()
@@ -916,10 +1020,14 @@ def test_anonymous_finding_commentary_matches_observed_objects(
     assert sorted(finding.affected_assets) == hosts
     assert finding.evidence_in_commentary
     assert finding.evidence_table is not None
-    assert finding.evidence_table.introduction == (
-        "The following assets permitted anonymous SMB enumeration:"
-    )
-    assert [row[0] for row in finding.evidence_table.rows] == hosts
+    assert "following assets" in finding.evidence_table.introduction
+    assert [row[0].split(" (", 1)[0] for row in finding.evidence_table.rows] == hosts
+    for row, (shares, users, complete) in zip(finding.evidence_table.rows, observations):
+        if users:
+            assert f"{users} {'user' if users == 1 else 'users'}" in row[0]
+            assert ("users (incomplete)" in row[0]) is (not complete)
+        if shares:
+            assert f"{shares} {'share' if shares == 1 else 'shares'}" in row[0]
     assert not finding.evidence
     formatted = markdown.format_findings([finding])
     report = html.render_html([finding])
@@ -930,6 +1038,30 @@ def test_anonymous_finding_commentary_matches_observed_objects(
     assert "<h3>Evidence</h3>" not in report
     assert "Remediation" in report
     results.reset()
+
+
+def test_smb_anonymous_list_counts_per_host_without_combining_accounts():
+    same = [
+        {
+            "host": host, "anonymous_users": 513, "anonymous_shares": 0,
+            "anonymous_users_complete": True,
+        }
+        for host in ("DC1", "DC2")
+    ]
+    table = unauthenticated._anonymous_smb_list(same)
+    assert "513 users were enumerated on each of the following assets" in table.introduction
+    assert table.rows == [("DC1 (513 users)",), ("DC2 (513 users)",)]
+
+    varied = [
+        {
+            "host": "DC1", "anonymous_users": 1, "anonymous_shares": 2,
+            "anonymous_users_complete": False, "anonymous_shares_complete": True,
+        },
+        {"host": "DC2", "anonymous_users": 3, "anonymous_shares": 0},
+    ]
+    table = unauthenticated._anonymous_smb_list(varied)
+    assert "counts are per asset" in table.introduction
+    assert table.rows == [("DC1 (1 user (incomplete), 2 shares)",), ("DC2 (3 users)",)]
 
 
 @pytest.mark.parametrize(("shares", "users"), [(False, True), (True, False), (True, True)])
@@ -970,6 +1102,7 @@ def test_smb_anonymous_screenshot_highlights_only_successful_enumeration(
     finding = next(finding for finding in results._findings if finding.id == "SMB-003")
     rendered = html._highlight_output(finding.screenshot_steps[0])
     assert '<mark class="screenshot-proof">Target: DC</mark>' in rendered
+    assert '<mark class="screenshot-proof">Session: SMB login' in rendered
     for label, item, successful in (
         ("SRVS RPC share-name", "public", shares),
         ("SAMR RPC account", "alice", users),
@@ -977,7 +1110,12 @@ def test_smb_anonymous_screenshot_highlights_only_successful_enumeration(
         assert (
             f'<mark class="screenshot-proof">Method: {label} enumeration</mark>' in rendered
         ) is successful
-        assert (f'<mark class="screenshot-proof">  {item}</mark>' in rendered) is successful
+        assert f'<mark class="screenshot-proof">  {item}</mark>' not in rendered
+        assert (f"  {item}" in rendered) is successful
+        assert (f"Method: {label} enumeration" in rendered) is successful
+    assert '<mark class="screenshot-proof">Users:</mark>' not in rendered
+    assert '<mark class="screenshot-proof">Shares:</mark>' not in rendered
+    assert "enumeration denied" not in rendered
     assert '<mark class="screenshot-proof">Result:' not in rendered
     results.reset()
 

@@ -4,6 +4,8 @@ Markdown formatting for copyable findings.
 This module formats findings identified during an Active Directory assessment.
 """
 
+import re
+
 from ad_kit.core.finding import Finding
 
 
@@ -61,6 +63,16 @@ def _format_table(columns: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
                 .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 .replace("\r", " ").replace("\n", " "))
 
+    if len(columns) == 1:
+        def list_item(value: str) -> str:
+            value = (value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                     .replace("\r", " ").replace("\n", " "))
+            value = re.sub(r"([\\`*_{}\[\]])", r"\\\1", value)
+            value = re.sub(r"^([+\-#])(?=\s)", r"\\\1", value)
+            return re.sub(r"^(\d+)([.)])(?=\s)", r"\1\\\2", value)
+
+        return "\n".join(f"- {list_item(row[0])}" for row in rows)
+
     table_rows = [columns, tuple("---" for _ in columns), *rows]
     return "\n".join(
         "| " + " | ".join(cell(value) for value in row) + " |"
@@ -69,12 +81,16 @@ def _format_table(columns: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
 
 
 def format_evidence(finding: Finding, heading: str) -> str:
-    if finding.show_evidence and (finding.evidence or finding.evidence_table):
+    if finding.show_evidence and (
+        finding.evidence or finding.evidence_table or finding.additional_evidence_tables
+    ):
         parts = [f"{heading} Evidence"] if heading else []
         if finding.evidence_introduction:
             parts.append(finding.evidence_introduction)
-        if finding.evidence_table:
-            table = finding.evidence_table
+        tables = ([finding.evidence_table] if finding.evidence_table else []) + (
+            finding.additional_evidence_tables
+        )
+        for table in tables:
             parts.extend(filter(None, [
                 table.introduction,
                 _format_table(table.columns, table.rows[:table.display_limit]),

@@ -50,19 +50,26 @@ def _references_section(references: list[str]) -> str:
 def _evidence_table(
     table: EvidenceTable, *, include_introduction: bool = True
 ) -> str:
-    headers = "".join(f"<th>{escape(value)}</th>" for value in table.columns)
-    rows = "".join(
-        "<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>"
-        for row in table.rows[:table.display_limit]
-    )
     introduction = (
         f"<p>{escape(table.introduction)}</p>"
         if include_introduction and table.introduction else ""
     )
+    displayed = table.rows[:table.display_limit]
+    if len(table.columns) == 1:
+        content = _list_section("", [row[0] for row in displayed])
+    else:
+        headers = "".join(f"<th>{escape(value)}</th>" for value in table.columns)
+        rows = "".join(
+            "<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>"
+            for row in displayed
+        )
+        content = (
+            '<div class="table-container"><table>'
+            f"<thead><tr>{headers}</tr></thead><tbody>{rows}</tbody>"
+            "</table></div>"
+        )
     return (
-        introduction + '<div class="table-container"><table>'
-        f"<thead><tr>{headers}</tr></thead><tbody>{rows}</tbody>"
-        "</table></div>"
+        introduction + content
         + (
             f"<p><strong>Note:</strong> {escape(table.omission_note)}</p>"
             if table.omission_note else ""
@@ -85,6 +92,8 @@ def _evidence_body(finding: Finding) -> str:
     )
     if finding.evidence_table:
         body += _evidence_table(finding.evidence_table)
+    for table in finding.additional_evidence_tables:
+        body += _evidence_table(table)
     return body + _list_section("", finding.evidence, ordered=True)
 
 
@@ -238,7 +247,10 @@ def _render_finding(finding: Finding) -> str:
                 + (
                     _evidence_body(finding)
                     if finding.evidence_in_commentary and finding.show_evidence
-                    and (finding.evidence or finding.evidence_table) else ""
+                    and (
+                        finding.evidence or finding.evidence_table
+                        or finding.additional_evidence_tables
+                    ) else ""
                 )
             )
         elif label == "Evidence":

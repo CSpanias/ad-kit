@@ -28,9 +28,11 @@ with confirmed missing A and AAAA records are skipped and counted in a console
 notice. DNS timeouts and other lookup errors are not treated as missing
 records. The account inventory remains unchanged.
 
-SMBv1 is probed separately. A failed negotiation that does not explicitly
-reject the protocol is reported as unknown, rather than as proof that SMBv1 is
-disabled.
+SMBv1 is probed separately. An explicit rejection or a connection reset during
+the SMBv1-only probe is treated as disabled, consistent with the relevant
+NetExec behavior. A reset is not definitive proof: filtering or a transient
+network problem may also cause it. Other failures, including timeouts, remain
+unknown. The raw reset is retained in the per-host evidence.
 
 The share-access checks use the Standard User account and are prompted only
 when needed. SMB configuration is checked on DCs first, and their results are
@@ -97,10 +99,9 @@ established. If SMB accepts empty credentials without identifying the session
 as null or Guest, ad-kit tries SMBv1 when available, and otherwise tests the
 accepted session without claiming a particular identity.
 
-The SMB signing and SMBv1 findings summarise the number of affected systems,
-including the number of DCs where applicable, rather than listing each host.
-Per-host probe evidence remains in the evidence directory. Incomplete checks
-are also recorded in the HTML report.
+The SMB signing and SMBv1 findings summarise affected systems and list DCs
+and other hosts separately. Per-host probe evidence remains in the evidence
+directory. Incomplete checks are also recorded in the HTML report.
 
 Enumeration counts reflect names returned by RPC, not whether shares are
 readable. Partially returned share and account counts are marked as
@@ -113,9 +114,11 @@ names were observed; when only accounts were observed, it notes that no share
 names were observed on the affected systems. A denied or incomplete share
 probe does not invalidate separately observed account enumeration. Its
 commentary summarises the number of affected systems
-and distinguishes null and Guest-mapped sessions. Its affected-assets and
-evidence sections are omitted from the report; per-host probe evidence
-remains in the evidence directory.
+and distinguishes null and Guest-mapped sessions where verified. It lists
+observed user and share counts per affected asset; partial counts are marked
+incomplete and are not combined into a deduplicated domain-wide total.
+Its screenshot evidence omits explicitly denied enumeration probes. Full
+per-host probe evidence remains in the evidence directory.
 
 For confirmed anonymous-enumeration findings, the console displays one
 current-run sample showing the actual probe and observed names, limited to 10

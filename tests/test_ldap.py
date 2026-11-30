@@ -1,4 +1,5 @@
 import threading
+from contextlib import nullcontext
 from contextvars import copy_context
 
 import dns.exception
@@ -8,10 +9,17 @@ from impacket.ldap.ldap import LDAPSearchError, LDAPSessionError
 from impacket.ldap.ldapasn1 import SearchResultEntry
 
 from ad_kit.checks import ldap
+from ad_kit.commands.checks import unauthenticated
 from ad_kit.core import util
-from ad_kit.core.checks import CheckEvidence, capture_check_evidence, format_check_evidence
+from ad_kit.core.checks import (
+    CheckEvidence,
+    append_captured_evidence,
+    capture_check_evidence,
+    format_check_evidence,
+)
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.reporting.html import render_html
+from ad_kit.core.findings import load_finding
+from ad_kit.reporting.html import render_html, screenshot_card_image_pages
 from ad_kit.reporting.markdown import format_finding_sections, format_paragraphs
 
 UNKNOWN = "[yellow]⚠ Unknown[/yellow]"
@@ -603,3 +611,83 @@ def test_ldap_requires_valid_dns_server_ip(monkeypatch, dc_ip):
     monkeypatch.setattr(ldap, "require_session", lambda: {"domain": "example.test", "dc_ip": dc_ip})
     with pytest.raises(ValueError, match="Domain Controller IP"):
         ldap.ldap_check()
+
+
+@pytest.mark.parametrize("count", [1, 2, 7])
+@pytest.mark.parametrize(("finding_id", "proof"), [
+    ("LDAP-001", "Response: bind succeeded"),
+    ("LDAP-002", "Channel binding result: Never"),
+])
+def test_ldap_screenshot_shows_one_controller_and_count(monkeypatch, count, finding_id, proof):
+    hosts = [f"DC{i}.example.test" for i in range(count)]
+    finding = load_finding("ldap", finding_id)
+    finding.affected_assets.extend(hosts)
+    evidence = [
+        CheckEvidence(
+            f"ldap-{host}", [],
+            f"Target: {host}\nLDAP signing: unsigned NTLM/SASL bind with empty username "
+            "and password\nResponse: bind succeeded\nChannel binding result: Never",
+            "",
+        )
+        for host in hosts
+    ]
+
+    def check():
+        append_captured_evidence(evidence)
+        return [], [finding]
+
+    monkeypatch.setattr(unauthenticated, "ldap_check", check)
+    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(unauthenticated, "record_findings", lambda *_args: None)
+    unauthenticated.run_ldap_checks()
+
+    assert finding.affected_assets == hosts
+    assert len(finding.screenshot_steps) == 1
+    output = finding.screenshot_steps[0].output
+    assert f"Target: {hosts[0]}" in output
+    assert all(f"Target: {host}" not in output for host in hosts[1:])
+    assert (f"(+{count - 1} more DCs)" in output) is (count > 1)
+    page, = screenshot_card_image_pages(finding)
+    assert f'<mark class="screenshot-proof">{proof}</mark>' in page
+    assert all(f"Target: {host}" in record.stdout for host, record in zip(hosts, evidence))
+
+
+@pytest.mark.parametrize("user_count", [1, 5, 6, 12])
+def test_ldap_anonymous_screenshot_limits_users_and_controllers(monkeypatch, user_count):
+    hosts = ["DC1.example.test", "DC2.example.test"]
+    users = [f"user{index}" for index in range(user_count)]
+    finding = load_finding("ldap", "LDAP-003")
+    finding.affected_assets.extend(hosts)
+    evidence = [
+        CheckEvidence(
+            f"ldap-anonymous-users-{host}", [],
+            f"Target: {host}\nBind response: success\n"
+            f"Search response: success; {user_count} user entries returned\nUsers:\n"
+            + "\n".join(f"  {user}" for user in users),
+            "",
+        )
+        for host in hosts
+    ]
+
+    def check():
+        append_captured_evidence(evidence)
+        return [], [finding]
+
+    monkeypatch.setattr(unauthenticated, "ldap_check", check)
+    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(unauthenticated, "record_findings", lambda *_args: None)
+    unauthenticated.run_ldap_checks()
+
+    output = finding.screenshot_steps[0].output
+    assert len(finding.screenshot_steps) == 1
+    assert f"Target: {hosts[0]}" in output and f"Target: {hosts[1]}" not in output
+    assert "(+1 more DCs)" in output
+    displayed = users if user_count <= 5 else users[:4]
+    assert [line.strip() for line in output.splitlines() if line.startswith("  user")] == displayed
+    if user_count > 5:
+        assert f"(+{user_count - 4} more)" in output
+    else:
+        assert "  (+1 more)" not in output
+    page, = screenshot_card_image_pages(finding)
+    assert '<mark class="screenshot-proof">Bind response: success</mark>' in page
+    assert all(f"  {users[-1]}" in record.stdout for record in evidence)

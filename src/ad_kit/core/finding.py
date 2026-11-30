@@ -75,8 +75,8 @@ class Finding:
             Whether the affected asset list is displayed in reports.
 
         show_assets_introduction:
-            Whether the affected asset table is preceded by a generic introduction.
-            Disabled when the commentary already introduces the table.
+            Whether the affected asset list is preceded by a generic introduction.
+            Disabled when the commentary already introduces the list.
 
         show_evidence:
             Whether the evidence section is displayed in reports.
@@ -96,6 +96,9 @@ class Finding:
 
         evidence_table:
             Optional tabular evidence with an introduction.
+
+        additional_evidence_tables:
+            Additional evidence tables or lists displayed after evidence_table.
 
         evidence_introduction:
             Optional introduction to the evidence list.
@@ -126,3 +129,4 @@ class Finding:
     screenshot_evidence: list[ScreenshotEvidence] = field(default_factory=list)
     screenshot_steps: list[ScreenshotStep] = field(default_factory=list)
     show_evidence_heading: bool = True
+    additional_evidence_tables: list[EvidenceTable] = field(default_factory=list)
