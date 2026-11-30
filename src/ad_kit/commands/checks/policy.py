@@ -1,3 +1,5 @@
+import re
+
 import typer
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 from rich.table import Table
@@ -228,6 +230,7 @@ def run_password_policy_checks(
     fine_grained: list[FineGrainedPolicy] = []
     fgpp_incomplete = None
     fgpp_skipped = False
+    da_pass = ""
     resultant_checked = False
     resultant_dn = None
     resultant_pso: FineGrainedPolicy | None = None
@@ -555,53 +558,100 @@ def run_password_policy_checks(
         + "\n\n" + validation
     )
     finding.references = list(dict.fromkeys(references))
-    default_attributes = {
-        "minimum_length": "minPwdLength", "password_history": "pwdHistoryLength",
-        "minimum_age": "minPwdAge", "complexity": "pwdProperties",
-        "observation_window": "lockoutObservationWindow",
-        "lockout_duration": "lockoutDuration", "lockout_threshold": "lockoutThreshold",
-    }
-    pso_attributes = {
-        "minimum_length": "msDS-MinimumPasswordLength",
-        "password_history": "msDS-PasswordHistoryLength",
-        "minimum_age": "msDS-MinimumPasswordAge",
-        "complexity": "msDS-PasswordComplexityEnabled",
-        "reversible_encryption": "msDS-PasswordReversibleEncryptionEnabled",
-        "observation_window": "msDS-LockoutObservationWindow",
-        "lockout_duration": "msDS-LockoutDuration",
-        "lockout_threshold": "msDS-LockoutThreshold",
-    }
-    pso_weak_settings = {
-        setting
-        for pso in fine_grained
-        if pso.applies_to or pso is resultant_pso
-        for setting, status in password_policy_assessment(pso.settings).items()
-        if status.startswith("[red]")
-    }
-    policy_proof = {
-        "password-policy": tuple(
-            rf"^  {default_attributes[setting]}:" for setting in weak_settings
-            if setting in default_attributes
-        ),
-        "password-policy-fine-grained": (
-            r"^  name:", r"^  msDS-PSOAppliesTo:",
-            *(
-                rf"^  {pso_attributes[setting]}:" for setting in sorted(pso_weak_settings)
-                if setting in pso_attributes
-            ),
-        ),
-    }
-    finding.screenshot_steps.extend(
-        ScreenshotStep(
-            "Default password policy" if record.name == "password-policy"
-            else "Fine-grained password policies",
-            format_check_evidence(record),
-            policy_proof[record.name],
-            new_card=record.name != "password-policy",
+    def screenshot_text(value: str) -> str:
+        if value == UNKNOWN:
+            return "Unknown"
+        for secret in (std_pass, da_pass):
+            if secret:
+                value = value.replace(secret, "[REDACTED]")
+        return ascii(value)[1:-1]
+
+    def policy_screenshot(
+        title: str, values: dict[str, str], evidence_name: str,
+        *, pso: FineGrainedPolicy | None = None,
+    ) -> ScreenshotStep:
+        policy_settings = (
+            (*settings, ("Reversible Encryption", "reversible_encryption")) if pso else settings
         )
-        for record in policy_evidence
-        if record.name in {"password-policy", "password-policy-fine-grained"}
-    )
+        statuses = password_policy_assessment(values)
+        lines = [
+            f"Target: {screenshot_text(session_data['dc_ip'])}",
+            "Source: Authenticated LDAP query",
+            f"Full evidence: {evidence_name}.txt",
+            "",
+            "Observed settings:",
+        ]
+        if pso and fgpp_incomplete:
+            lines.insert(3, "Policy enumeration: Incomplete")
+        highlights = []
+        for label, key in policy_settings:
+            value = screenshot_text(values[key])
+            if key == "minimum_length" and values[key].isdecimal():
+                value += " characters"
+            elif key == "password_history" and values[key].isdecimal():
+                value += " passwords"
+            elif key == "lockout_threshold" and values[key].isdecimal():
+                value += " (lockout disabled)" if int(values[key]) == 0 else " attempts"
+            if key in {"lockout_duration", "observation_window"} and (
+                values["lockout_threshold"].isdecimal()
+                and int(values["lockout_threshold"]) == 0
+            ):
+                value += " (not applicable while lockout is disabled)"
+            lines.append(f"  {label}: {value}")
+            if statuses[key].startswith("[red]") and (
+                pso is None or pso.applies_to or pso is resultant_pso
+            ):
+                highlights.append(rf"^  {re.escape(label)}:.*$")
+        if highlights:
+            lines.extend(["", "Highlighted settings are below the current ad-kit baseline."])
+        if pso:
+            lines.extend(["", f"Precedence: {screenshot_text(pso.precedence)}"])
+            if pso.applies_to:
+                label = (
+                    "Reported assignments" if pso.assignments_seen
+                    else "Reported assignments (incomplete)"
+                )
+                lines.append(f"{label}:")
+                lines.extend(f"  {screenshot_text(entry)}" for entry in pso.applies_to)
+                lines.append("Assignments do not establish the effective policy for every account.")
+            else:
+                lines.append(
+                    "Assignments: None reported" if pso.assignments_seen
+                    else "Assignments: Unknown"
+                )
+            if pso is resultant_pso:
+                lines.append(
+                    "Resultant policy for testing account: "
+                    + screenshot_text(session_data["standard_user"])
+                )
+                lines.append("Resultant evidence: password-policy-resultant.txt")
+        return ScreenshotStep(
+            title, "\n".join(lines), tuple(highlights), new_card=True,
+        )
+
+    if any(record.name == "password-policy" for record in policy_evidence):
+        finding.screenshot_steps.append(policy_screenshot(
+            "Default password policy", password_policy, "password-policy",
+        ))
+    if any(record.name == "password-policy-fine-grained" for record in policy_evidence):
+        for pso in fine_grained:
+            finding.screenshot_steps.append(policy_screenshot(
+                f"Fine-grained password policy: {screenshot_text(pso.name)}", pso.settings,
+                "password-policy-fine-grained", pso=pso,
+            ))
+        if not fine_grained:
+            result = (
+                "No policies available to display; enumeration was incomplete."
+                if fgpp_incomplete else "No fine-grained password policies were returned."
+            )
+            finding.screenshot_steps.append(ScreenshotStep(
+                "Fine-grained password policies",
+                f"Target: {screenshot_text(session_data['dc_ip'])}\n"
+                "Source: Authenticated LDAP query\n"
+                "Full evidence: password-policy-fine-grained.txt\n\n"
+                + result,
+                new_card=True,
+            ))
     record_findings([finding])
 
 def _password_account_groups(

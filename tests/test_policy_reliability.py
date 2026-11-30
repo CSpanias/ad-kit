@@ -455,6 +455,104 @@ def _run_policy(monkeypatch, values):
     return findings, incomplete
 
 
+def test_password_policy_screenshots_show_readable_observations_per_policy(monkeypatch):
+    values, _ = _assess_policy(minimum_length="8", minimum_age="0 minutes")
+    _patch_ldap_search(monkeypatch, [
+        _pso_entry(name="Unassigned", minimum_age="0"),
+        _pso_entry(name="Assigned", applies_to=["CN=Staff,DC=example,DC=test"]),
+    ])
+    policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
+
+    def captured(name):
+        checks.append_captured_evidence([checks.CheckEvidence(name, [], "raw LDAP", "")])
+
+    def default_policy(*_args):
+        captured("password-policy")
+        return values
+
+    def fine_grained(*_args):
+        captured("password-policy-fine-grained")
+        return policies, None
+
+    monkeypatch.setattr(policy, "require_session", lambda: {"dc_ip": "dc", "standard_user": "user"})
+    monkeypatch.setattr(policy, "progress", no_progress)
+    monkeypatch.setattr(policy, "password_policy_check", default_policy)
+    monkeypatch.setattr(policy, "fine_grained_password_policies", fine_grained)
+    findings = []
+    monkeypatch.setattr(policy, "record_findings", findings.extend)
+    monkeypatch.setattr(policy, "record_incomplete", lambda *_args, **_kwargs: None)
+    policy.run_password_policy_checks("password")
+
+    default, unassigned, assigned = findings[0].screenshot_steps
+    assert "Minimum Length: 8 characters" in default.output
+    assert "Minimum Age: 0 minutes" in default.output
+    assert "Full evidence: password-policy.txt" in default.output
+    assert "raw LDAP" not in default.output
+    assert unassigned.title == "Fine-grained password policy: Unassigned"
+    assert "Lockout Threshold: 0 (lockout disabled)" in unassigned.output
+    assert "30 minutes (not applicable while lockout is disabled)" in unassigned.output
+    assert "Assignments: None reported" in unassigned.output
+    assert not unassigned.highlights
+    assert "Reported assignments:\n  CN=Staff,DC=example,DC=test" in assigned.output
+    assert "Assignments do not establish the effective policy" in assigned.output
+    assert any("Lockout\\ Threshold" in pattern for pattern in assigned.highlights)
+    preview = render_html(findings).split('<details class="screenshot-preview">')[1]
+    assert preview.count('class="screenshot-card"') == 3
+
+
+def test_password_policy_screenshot_preserves_unknown_and_partial_assignments(monkeypatch):
+    values, _ = _assess_policy(minimum_length="8")
+    _patch_ldap_search(monkeypatch, [_pso_entry(
+        name="secret-policy", **{
+            "msDS-PasswordComplexityEnabled": "unexpected",
+            "msDS-PSOAppliesTo;range=0-1499": ["CN=secret-group,DC=example,DC=test"],
+        },
+    )])
+    policies, incomplete = passwords.fine_grained_password_policies("dc", "admin", "secret")
+
+    def fine_grained(*_args):
+        checks.append_captured_evidence([
+            checks.CheckEvidence("password-policy-fine-grained", [], "raw LDAP", "")
+        ])
+        return policies, incomplete
+
+    monkeypatch.setattr(policy, "fine_grained_password_policies", fine_grained)
+    monkeypatch.setattr(policy, "authenticate_domain_admin", lambda: ("admin", "secret"))
+    findings, gaps = _run_policy(monkeypatch, values)
+
+    step = findings[0].screenshot_steps[0]
+    assert "secret" not in step.title + step.output
+    assert "[REDACTED]-policy" in step.title
+    assert "Policy enumeration: Incomplete" in step.output
+    assert "Complexity: Unknown" in step.output
+    assert "Reported assignments (incomplete):" in step.output
+    assert "CN=[REDACTED]-group" in step.output
+    assert gaps
+
+
+def test_screenshot_identifies_resultant_policy_only_for_testing_account(monkeypatch):
+    values, _ = _assess_policy(minimum_length="8")
+    dn = "CN=Strong policy,CN=Password Settings Container,CN=System,DC=example,DC=test"
+    _patch_ldap_search(monkeypatch, [_pso_entry()])
+    policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
+
+    def fine_grained(*_args):
+        checks.append_captured_evidence([
+            checks.CheckEvidence("password-policy-fine-grained", [], "raw LDAP", "")
+        ])
+        return policies, None
+
+    monkeypatch.setattr(policy, "fine_grained_password_policies", fine_grained)
+    monkeypatch.setattr(policy, "resultant_password_policy", lambda *_args: dn)
+    monkeypatch.setattr(policy, "resultant_policy_name", lambda *_args: "Strong policy")
+    findings, _ = _run_policy(monkeypatch, values)
+
+    output = findings[0].screenshot_steps[0].output
+    assert "Assignments: None reported" in output
+    assert "Resultant policy for testing account: user" in output
+    assert "Resultant evidence: password-policy-resultant.txt" in output
+
+
 @pytest.mark.parametrize(("account", "attribute", "escaped"), [
     ("EXAMPLE\\us*er", "sAMAccountName", r"us\2aer"),
     ("user@example.test", "userPrincipalName", "user@example.test"),

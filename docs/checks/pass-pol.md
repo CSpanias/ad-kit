@@ -101,6 +101,13 @@ and precedence in a separate table. Relevant settings and assignments are also
 included in the finding. The fine-grained assessment flags reversible password
 encryption.
 
+Screenshot evidence presents the observed default policy and each returned
+fine-grained policy as separate readable cards. The cards identify the target
+and saved LDAP evidence file, translate settings into readable values, and
+show reported assignments and precedence without assuming effective coverage.
+Unknown settings and incomplete assignments remain labelled. The full LDAP
+query output is retained in the evidence directory.
+
 An assignment to a broad group does not prove that the policy applies
 to every user: direct assignments, group membership and precedence affect the
 resultant policy.
