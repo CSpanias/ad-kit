@@ -1,6 +1,6 @@
 # NoPAC Check
 
-Tests each discovered Domain Controller (DC) for the NoPAC vulnerability chain
+Checks each discovered Domain Controller (DC) for indicators of the NoPAC vulnerability chain
 ([`CVE-2021-42278`](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42278)
 and
 [`CVE-2021-42287`](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42287))
@@ -25,8 +25,19 @@ then compares the encoded ticket sizes in-process; no separate command is run.
 ## What it checks
 
 ad-kit compares the size of a TGT returned with a PAC against one returned
-without it. A "without PAC" TGT smaller than the "with PAC" TGT indicates the
-controller is vulnerable.
+without it. A "without PAC" TGT smaller than the "with PAC" TGT is reported as
+a NoPAC indicator. This comparison does not establish that the complete
+privilege-escalation chain is exploitable or that the user can create or
+modify a suitable machine account.
+
+The report explains Kerberos ticket context and the attack prerequisites
+before describing the operator's authenticated requests. Ticket sizes for
+all affected DCs remain in the finding, followed by a closing limitations
+note instead of a separate Technical details section.
+
+Screenshot evidence shows one affected DC's captured ticket requests and
+sizes in a soft-grey output card, highlighting both sizes and the assessment.
+Additional affected DCs are counted without changing the full finding evidence.
 
 ## How it works
 

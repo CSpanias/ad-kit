@@ -4,7 +4,7 @@ from rich.table import Table
 
 from ad_kit.checks.nopac import nopac_check
 from ad_kit.checks.scriptpath import scriptpath_check
-from ad_kit.core.checks import capture_check_evidence, get_evidence_dir
+from ad_kit.core.checks import capture_check_evidence, format_check_evidence, get_evidence_dir
 from ad_kit.core.console import console, print_info, print_section
 from ad_kit.core.finding import EvidenceTable, ScreenshotStep
 from ad_kit.core.util import count_form, progress, require_session
@@ -88,39 +88,23 @@ def run_nopac_checks(
                 continue
             if result["with_pac_size"] is None or result["without_pac_size"] is None:
                 continue
-            target = (
-                result["dc_ip"].replace(std_pass, "[REDACTED]")
-                if std_pass else result["dc_ip"]
-            )
-            notes = [
-                line for line in record.stdout.splitlines()
-                if line.startswith(("Error:", "Skipped:"))
-            ]
-            if record.stderr:
-                notes.append(record.stderr)
+            output = format_check_evidence(record)
+            extra_dcs = len(finding.affected_assets) - 1
+            if extra_dcs:
+                output += (
+                    f"\n(+{extra_dcs} more affected {count_form(extra_dcs, 'DC', 'DCs')})"
+                )
             if std_pass:
-                notes = [line.replace(std_pass, "[REDACTED]") for line in notes]
-            summary = (
-                f"Domain controller: {target}\n"
-                "Source: Kerberos ticket requests with and without a requested PAC\n"
-                f"Assessment: {result['status']}"
-            )
-            if notes:
-                summary += "\n\n" + "\n".join(notes)
+                output = output.replace(std_pass, "[REDACTED]")
             finding.screenshot_steps.append(ScreenshotStep(
-                "NoPAC ticket comparison", summary,
-                new_card=True,
-                table=EvidenceTable("", ("Ticket request", "Observed size"), [
-                    ("PAC requested", f"{result['with_pac_size']} bytes"),
-                    ("PAC not requested", f"{result['without_pac_size']} bytes"),
-                ]),
-                highlighted_rows=(1,),
+                "NoPAC ticket comparison (sizes in bytes)", output,
+                highlights=(
+                    r"^TGT with PAC size (?P<hl>\d+)$",
+                    r"^TGT without PAC size (?P<hl>\d+)$",
+                    r"^Result: (?P<hl>Vulnerable)$",
+                ),
             ))
-        if finding.screenshot_steps:
-            finding.technical_details = (
-                "Kerberos AS-REQ ticket sizes were compared using Impacket "
-                "`getKerberosTGT` with and without requesting a PAC."
-            )
+            break
     record_findings(findings)
 
 def run_scriptpath_checks(

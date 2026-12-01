@@ -45,9 +45,15 @@ When a finding is generated, the console shows the redacted commands and
 output under numbered creation, confirmation, and cleanup headings, without
 repeating state-changing commands.
 The console shows the decoded A values; the LDAP response is retained in the
-evidence directory. The finding's technical details list the tool used for
-record creation and removal and the LDAP search used to check the DNS node.
-DNS screenshot tables keep each field and response on one line.
+evidence directory. The finding describes the authenticated operator,
+linked tooling, and validation method in its commentary rather than a
+separate Technical details section. Limitations follow the recorded outcomes
+as a closing note, distinguishing record creation from existing-record
+modification and directory confirmation from DNS resolution.
+
+Screenshot evidence retains the redacted commands and captured responses in
+soft-grey output cards rather than tables. Creation, confirmation, and cleanup
+proof is highlighted, including administrator cleanup when attempted.
 
 ## How it works
 

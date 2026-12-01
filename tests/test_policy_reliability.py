@@ -186,33 +186,23 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert "successfully added" in preview and "successfully removed" in preview
     assert "standard-secret" not in preview and "admin-secret" not in preview
     creation = recorded[0].screenshot_steps[0]
-    assert creation.table is not None
-    assert not creation.wrap
-    assert ("Response", "successfully added") in creation.table.rows
+    assert all(step.table is None and step.wrap for step in recorded[0].screenshot_steps)
+    assert "$ bloodyAD" in creation.output
+    assert "successfully added" in creation.output
     step = next(step for step in recorded[0].screenshot_steps if step.title.startswith("2."))
-    assert step.table is not None
-    assert not step.wrap
-    assert step.table.rows == [
-        ("DNS record", "ad-kit-ffff.example.test"),
-        ("A values", "192.0.2.1"),
-        ("Result", "confirmed"),
-    ]
-    assert recorded[0].technical_details == (
-        "- Record creation and removal were attempted with `bloodyAD` "
-        "([https://github.com/CravateRouge/bloodyAD]"
-        "(https://github.com/CravateRouge/bloodyAD)).\n"
-        "- The DNS node was checked using an authenticated LDAP base search "
-        "for `(objectClass=dnsNode)`."
+    assert "Record: ad-kit-ffff.example.test" in step.output
+    assert "A values: 192.0.2.1\nResult: confirmed" in step.output
+    assert not recorded[0].technical_details
+    assert recorded[0].commentary_note_after_evidence
+    assert "The operator authenticated as `user` (standard user)" in sections["Commentary"]
+    assert sections["Commentary"].index("LDAP confirmed an A record") < (
+        sections["Commentary"].index("**Note**:")
     )
-    assert recorded[0].technical_details in sections["Commentary"]
+    assert '<mark class="screenshot-proof">confirmed</mark>' in preview
+    assert 'class="screenshot-table"' not in preview
     assert (
-        '<li>Record creation and removal were attempted with <code>bloodyAD</code> '
-        '(<a href="https://github.com/CravateRouge/bloodyAD" target="_blank" '
-        'rel="noopener noreferrer">https://github.com/CravateRouge/bloodyAD</a>).</li>'
-    ) in html
-    assert (
-        "<li>The DNS node was checked using an authenticated LDAP base search "
-        "for <code>(objectClass=dnsNode)</code>.</li>"
+        '`bloodyAD` (<a href="https://github.com/CravateRouge/bloodyAD" target="_blank" '
+        'rel="noopener noreferrer">https://github.com/CravateRouge/bloodyAD</a>)'
     ) in html
 
 
@@ -1519,7 +1509,9 @@ def test_unknown_lockout_threshold_does_not_assume_lockout_is_enabled(monkeypatc
 def test_dns_unconfirmed_cleanup_warns(monkeypatch, remove_output):
     monkeypatch.setattr(dns.secrets, "token_hex", lambda _size: "abcd")
     monkeypatch.setattr(dns, "_confirm_dns_record", lambda *_args: True)
-    monkeypatch.setattr(dns, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
+    monkeypatch.setattr(
+        dns, "load_finding", lambda *_args: SimpleNamespace(commentary="", evidence=[])
+    )
     warnings = []
     monkeypatch.setattr(dns, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
 
@@ -1558,7 +1550,9 @@ def test_admin_cleanup_failure_warns(monkeypatch, kind, cleanup):
     monkeypatch.setattr(policy, "progress", no_progress)
     monkeypatch.setattr(policy, "authenticate_domain_admin", lambda: ("admin", "secret"))
     monkeypatch.setattr(policy, "record_findings", lambda _findings: None)
-    monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(evidence=[]))
+    monkeypatch.setattr(
+        policy, "load_finding", lambda *_args: SimpleNamespace(commentary="", evidence=[])
+    )
     warnings = []
     monkeypatch.setattr(policy, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
 

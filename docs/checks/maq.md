@@ -56,13 +56,24 @@ authentication, and attempted cleanup evidence without repeating state-changing
 operations. Full computer-container search results and other evidence are
 retained in evidence files.
 
+The report presents protocol context and risk before the operator's method,
+then records the quota and the outcomes of each attempted validation step.
+A non-zero quota is not presented as proof of successful account creation.
+Limitations follow the evidence as a closing note.
+
+Screenshot evidence uses the captured, redacted output for the numbered
+quota, creation, authentication, and cleanup steps rather than tables.
+Soft-grey cards highlight the quota, tested account names, and successful
+operation responses, while retaining failures and cleanup diagnostics.
+
 ## How it works
 
 By default Active Directory allows any authenticated user to create up to 10
 computer accounts. This simplifies workstation provisioning but is often
-unnecessary in mature environments. A non-zero quota grants machine-account
-creation domain-wide, which can be combined with Resource-Based Constrained
-Delegation or other Kerberos techniques to extend a foothold.
+unnecessary in mature environments. A non-zero quota can permit machine-account
+creation, subject to permissions and policy. This capability can be combined
+with Resource-Based Constrained Delegation or other Kerberos techniques to
+extend a foothold when their additional prerequisites are met.
 
 ## Why it matters
 

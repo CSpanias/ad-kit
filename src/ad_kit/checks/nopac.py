@@ -159,6 +159,11 @@ def nopac_check(
 
     if vulnerable_results:
         finding = load_finding("nopac", "NOPAC-001")
+        finding.commentary = finding.commentary.format(operator=username)
+        finding.commentary_note_after_evidence = True
+        finding.evidence_in_commentary = True
+        finding.show_affected_assets = False
+        finding.show_evidence_heading = False
         for result in vulnerable_results:
             finding.affected_assets.append(result["dc_ip"])
             finding.evidence.append(

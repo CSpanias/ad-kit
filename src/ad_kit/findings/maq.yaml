@@ -16,24 +16,35 @@ MAQ-001:
   title: Machine Account Quota Permits Machine Creation
 
   commentary: |
-    The assessment identified that the Active Directory (AD) Machine Account 
-    Quota (MAQ) was configured to allow standard domain users to create 
-    computer accounts. By default, AD permits authenticated users to create up 
-    to 10 computer accounts within the domain. While this behaviour is intended 
-    to simplify workstation provisioning, it is frequently unnecessary within 
-    mature enterprise environments.
+    Active Directory uses the Machine Account Quota (MAQ), stored in the
+    `ms-DS-MachineAccountQuota` attribute, to limit the number of computer
+    accounts a standard domain user can create without explicit delegation.
+    The default quota permits up to 10 accounts per user. Although this
+    supports workstation provisioning, broad machine-account creation rights
+    are often unnecessary where device joins are centrally managed.
 
-    For example, a threat actor may combine machine account creation with 
-    authentication coercion, NT LAN Manager (NTLM) relay, or Kerberos delegation attacks to
-    establish a foothold within the environment, facilitate further 
-    enumeration, or escalate privileges. Machine accounts may also be abused in 
-    Resource-Based Constrained Delegation (RBCD) attacks and other 
-    Kerberos-based techniques when combined with additional weaknesses or 
-    misconfigurations.
+    An attacker with valid domain credentials may be able to use a newly
+    created machine account in authentication relay or Kerberos delegation
+    attacks, including Resource-Based Constrained Delegation (RBCD). These
+    attack paths require additional permissions or weaknesses, but unnecessary
+    account-creation rights can make them easier to pursue.
 
-    The presence of a non-zero MAQ represents a deviation from the Principle of 
-    Least Privilege (PoLP), as it grants domain-wide machine account creation 
-    capabilities to all authenticated users without  explicit delegation.
+    The operator authenticated as `{operator}` (standard user) over
+    Lightweight Directory Access Protocol (LDAP) and used Impacket's
+    `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    to query the quota and attempt to create a temporary machine account.
+    Where creation succeeded, authentication was attempted using
+    `SMBConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    over Server Message Block (SMB), followed by an attempt to remove the account.
+
+  commentary_note: |
+    A non-zero quota alone does not establish that the operator could create
+    or use a machine account; the validation outcomes above distinguish these
+    results. Linked policy assignments do not, on their own, establish the
+    effective policy applied to a domain controller. No delegation or
+    privilege-escalation attack was attempted.
 
   remediation: |
     Configure the domain Machine Account Quota (MAQ) to zero unless there is a
@@ -48,6 +59,6 @@ MAQ-001:
     ensure they do not rely on MAQ functionality.
 
   references:
-    - https://www.netspi.com/blog/technical-blog/network-pentesting/machineaccountquota-is-useful-sometimes/
-    - https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/default-workstation-numbers-join-domain
-    - https://www.packetlabs.net/posts/the-overlooked-danger-how-ms-ds-machine-account-quota-fuels-ad-attacks/
+    - "[NetSPI - MachineAccountQuota is USEFUL Sometimes: Exploiting One of Active Directory's Oddest Settings](https://www.netspi.com/blog/technical-blog/network-pentesting/machineaccountquota-is-useful-sometimes/)"
+    - "[Microsoft - Default limit to number of workstations a user can join to the domain](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/default-workstation-numbers-join-domain)"
+    - "[Packetlabs - How MS-DS-Machine-Account-Quota Fuels AD Attacks](https://www.packetlabs.net/posts/the-overlooked-danger-how-ms-ds-machine-account-quota-fuels-ad-attacks/)"

@@ -49,7 +49,7 @@ def test_maq_quota_value_color(
     monkeypatch.setattr(policy, "progress", fake_progress)
     monkeypatch.setattr(policy, "maq_check", lambda *_args: results)
     monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
-        evidence=[], screenshot_steps=[],
+        commentary="", evidence=[], screenshot_steps=[],
     ))
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
     monkeypatch.setattr(policy.console, "print", fake_print)
@@ -91,7 +91,7 @@ def test_maq_admin_cleanup_uses_ldap(monkeypatch):
         lambda *args: commands.append(args) or True,
     )
     monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
-        evidence=[], screenshot_steps=[],
+        commentary="", evidence=[], screenshot_steps=[],
     ))
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
 
@@ -134,7 +134,7 @@ def test_maq_admin_cleanup_can_be_declined(monkeypatch):
     )
     monkeypatch.setattr(policy, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
     monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
-        evidence=[], screenshot_steps=[],
+        commentary="", evidence=[], screenshot_steps=[],
     ))
     monkeypatch.setattr(policy, "record_findings", lambda entries: findings.extend(entries))
 
@@ -185,7 +185,7 @@ def test_maq_reports_failed_cleanup_before_prompt_and_warns_only_at_end(monkeypa
     )
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
     monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
-        evidence=[], screenshot_steps=[],
+        commentary="", evidence=[], screenshot_steps=[],
     ))
     policy.run_maq_checks("password")
     text = output.getvalue()
@@ -234,7 +234,7 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
 
     monkeypatch.setattr(policy, "maq_check", check)
     monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
-        evidence=[], screenshot_steps=[],
+        commentary="", evidence=[], screenshot_steps=[],
     ))
     monkeypatch.setattr(policy, "record_findings", findings.extend)
     policy.run_maq_checks("password")
@@ -257,19 +257,21 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     assert "Result: Unknown" in text
     assert len(text.splitlines()) < 30
     assert not any("manual remediation" in item for item in findings[0].evidence)
+    assert "Creation of a test machine account was not confirmed." in findings[0].evidence
     assert findings[0].evidence_in_commentary
     assert findings[0].evidence_introduction.startswith(
-        "The following steps were performed to validate the quota"
+        "The quota and outcomes of the attempted validation steps"
     )
+    assert findings[0].commentary_note_after_evidence
     assert not findings[0].show_evidence_heading
     steps = findings[0].screenshot_steps
     assert [step.title for step in steps] == ["1. Checking MAQ", "2. Creating a machine account"]
-    assert "Target DC: dc\nSource: Authenticated LDAP query" in steps[0].output
-    assert steps[0].table is not None
-    assert steps[0].table.rows == [("Machine account quota", "10")]
+    assert (
+        "Target DC: dc\nMethod: authenticated LDAP query\nms-DS-MachineAccountQuota: 10"
+    ) in steps[0].output
+    assert all(step.table is None for step in steps)
     assert "Method: authenticated SMB read of linked policy templates" in steps[0].output
-    assert steps[1].table is not None
-    assert ("LDAP result", "insufficientAccessRights") in steps[1].table.rows
+    assert "LDAP result: insufficientAccessRights" in steps[1].output
     assert "Object: container" not in "".join(step.output for step in steps)
 
 
@@ -427,7 +429,7 @@ def test_maq_failed_admin_cleanup_warns_after_evidence(monkeypatch, raises):
         policy, "record_incomplete", lambda *args, **kwargs: incomplete.append(args)
     )
     monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
-        evidence=[], screenshot_steps=[],
+        commentary="", evidence=[], screenshot_steps=[],
     ))
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
     monkeypatch.setattr(

@@ -3,10 +3,12 @@ NOPAC-001:
   title: NoPAC Vulnerability Detected
 
   commentary: |
-    The Domain Controller (DC) returned a Ticket Granting Ticket (TGT) without a
-    Privilege Attribute Certificate (PAC) that was smaller than the TGT
-    returned with a PAC. This response pattern is associated with the NoPAC
-    vulnerabilities CVE-2021-42278 and CVE-2021-42287.
+    Kerberos uses Ticket Granting Tickets (TGTs) to obtain tickets for domain
+    services. A Privilege Attribute Certificate (PAC) carries authorisation
+    information, such as group memberships, within a ticket. The NoPAC
+    vulnerabilities, CVE-2021-42278 and CVE-2021-42287, affect the handling
+    of machine-account names and Kerberos ticket requests by a domain
+    controller (DC).
 
     NoPAC chains two issues. CVE-2021-42278 allows `sAMAccountName` spoofing
     when an attacker can create or modify a suitable machine account. The
@@ -16,12 +18,20 @@ NOPAC-001:
     the matching machine account. The resulting ticket behavior can enable
     privilege escalation, potentially to Domain Administrator.
 
-    The check only compares PAC and non-PAC TGT response sizes; it does not
-    attempt `sAMAccountName` spoofing or verify that the authenticated user can
-    create or modify machine accounts. A Machine Account Quota of zero can
-    prevent ordinary users without delegated permissions from creating
-    machine accounts, but it does not patch either vulnerability or prevent
-    exploitation by principals that already have the required permissions.
+    The operator authenticated as `{operator}` (standard user) using
+    Impacket's `getKerberosTGT`
+    ([https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py](https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py))
+    and requested TGTs with and without a PAC from the discovered DCs.
+    The following response-size differences were observed:
+
+  commentary_note: |
+    The size comparison is a NoPAC indicator, not proof that the full attack
+    chain is exploitable. No account creation, `sAMAccountName` spoofing, or
+    privilege-escalation attempt was made, so the operator's ability to
+    create or modify a suitable machine account was not established.
+    Setting `ms-DS-MachineAccountQuota` to zero can restrict ordinary users'
+    account creation, but does not patch these vulnerabilities or remove
+    existing delegated rights.
 
   remediation: |
     Apply the Microsoft security updates addressing CVE-2021-42278 and
@@ -37,6 +47,6 @@ NOPAC-001:
     substitute for patching and enforcing PAC validation.
 
   references:
-    - https://www.fortinet.com/blog/threat-research/cve-2021-42278-cve-2021-42287-from-user-to-domain-admin-60-seconds
-    - https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42278
-    - https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42287
+    - "[Fortinet - From User to Domain Admin in (less than) 60 seconds: CVE-2021-42278/CVE-2021-42287](https://www.fortinet.com/blog/threat-research/cve-2021-42278-cve-2021-42287-from-user-to-domain-admin-60-seconds)"
+    - "[MSRC - Active Directory Domain Services Elevation of Privilege Vulnerability](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42278)"
+    - "[MSRC - Active Directory Domain Services Elevation of Privilege Vulnerability](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-42287)"

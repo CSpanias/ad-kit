@@ -1234,10 +1234,11 @@ def run_maq_checks(
     if maq > 0:
 
         finding = load_finding("maq", "MAQ-001")
+        finding.commentary = finding.commentary.format(operator=session_data["standard_user"])
+        finding.commentary_note_after_evidence = True
         finding.evidence_in_commentary = True
         finding.evidence_introduction = (
-            "The following steps were performed to validate the quota and confirm that "
-            "machine accounts could be created and used:"
+            "The quota and outcomes of the attempted validation steps were as follows:"
         )
         finding.show_evidence_heading = False
 
@@ -1251,6 +1252,12 @@ def run_maq_checks(
                 f"Authenticated user `{session_data['standard_user']}` "
                 f"successfully created machine account "
                 f"`{maq_results['machine_name']}$`."
+            )
+
+        else:
+
+            finding.evidence.append(
+                "Creation of a test machine account was not confirmed."
             )
 
         if maq_results["machine_authenticated"]:
@@ -1307,7 +1314,10 @@ def run_maq_checks(
                 console.print(Text(title, style="bold cyan"))
             excerpt = None
             if record.name == "maq":
-                excerpt = f"ms-DS-MachineAccountQuota: {maq_value}"
+                excerpt = (
+                    "Method: authenticated LDAP query\n"
+                    f"ms-DS-MachineAccountQuota: {maq_value}"
+                )
             elif record.name in titles:
                 excerpt = "\n".join(
                     line for line in record.stdout.splitlines()
@@ -1316,68 +1326,23 @@ def run_maq_checks(
             output = format_check_evidence(record, excerpt)
             console.print(output, markup=False, highlight=False)
             if title == previous_title:
-                screenshot_steps[-1].output += f"\n{output}"
+                screenshot_steps[-1].output += f"\n\n{output}"
             else:
                 if not screenshot_steps:
                     output = f"Target DC: {session_data['dc_ip']}\n{output}"
-                if record.name == "maq" and not record.stderr:
-                    target = session_data["dc_ip"]
-                    if std_pass:
-                        target = target.replace(std_pass, "[REDACTED]")
-                    screenshot_steps.append(ScreenshotStep(
-                        title, f"Target DC: {target}\n"
-                        "Source: Authenticated LDAP query",
-                        table=EvidenceTable("", ("Setting", "Observed value"), [
-                            ("Machine account quota", str(maq_value)),
-                        ]),
-                        highlighted_rows=(0,) if maq > 0 else (),
-                    ))
-                elif record.name in {
-                    "maq-create-machine", "maq-auth-machine",
-                    "maq-delete-machine", "maq-delete-machine-da",
-                } and not record.command and not record.stderr:
-                    entries = [line.partition(": ") for line in record.stdout.splitlines()]
-                    allowed = {
-                        "Target", "Method", "Account", "Distinguished name", "Password",
-                        "LDAP result", "Result", "Diagnostic", "Error",
-                    }
-                    if (
-                        any(key == "Method" for key, _, _ in entries)
-                        and all(separator and key in allowed for key, separator, _ in entries)
-                    ):
-                        rows: list[tuple[str, ...]] = [
-                            (key, value) for key, _, value in entries
-                            if key not in {"Target", "Method", "Distinguished name", "Password"}
-                        ]
-                        methods = [value for key, _, value in entries if key == "Method"]
-                        screenshot_steps.append(ScreenshotStep(
-                            title, "Source: " + "; ".join(methods),
-                            table=EvidenceTable("", ("Field", "Observed value"), rows),
-                            highlighted_rows=tuple(
-                                index for index, (key, value) in enumerate(rows)
-                                if key in {"LDAP result", "Result"}
-                                and value.casefold() in {"success", "authenticated"}
-                            ),
-                        ))
-                    else:
-                        screenshot_steps.append(ScreenshotStep(
-                            title, output, (r"^(?:LDAP )?Result:",), wide=True, width=900,
-                        ))
-                else:
-                    screenshot_steps.append(ScreenshotStep(
-                        title, output,
-                        (r"^(?:LDAP )?Result:",),
-                        wide=True,
-                        width=900,
-                    ))
+                if std_pass:
+                    output = output.replace(std_pass, "[REDACTED]")
+                screenshot_steps.append(ScreenshotStep(
+                    title, output,
+                    highlights=(
+                        r"^ms-DS-MachineAccountQuota: (?P<hl>\d+)$",
+                        r"^(?:LDAP )?Result: (?P<hl>success|authenticated)$",
+                        r"^Account: (?P<hl>.+)$",
+                    ),
+                ))
             previous_title = title
         for finding in generated_findings:
             finding.screenshot_steps.extend(screenshot_steps)
-            finding.technical_details = (
-                "The domain's `ms-DS-MachineAccountQuota` attribute was queried over LDAP. "
-                "Machine-account creation was tested; cleanup was attempted if an account "
-                "was created."
-            )
 
     record_findings(generated_findings)
     if maq_results["cleanup_method"] == "Manual Intervention Required":
@@ -1527,77 +1492,19 @@ def run_dns_checks(
             if title == previous_title:
                 screenshot_steps[-1].output += f"\n{output}"
             else:
-                proof: tuple[str, ...] = (r"successfully added", r"^Result: confirmed")
-                if title.startswith("3."):
-                    proof = (r"successfully removed",)
-                if (
-                    record.name in {
-                        "dns-record-create", "dns-record-remove", "dns-record-remove-da",
-                    }
-                    and record.command and record.stdout.strip() and not record.stderr
-                ):
-                    response = record.stdout.strip()
-                    name = dns_results["record_name"]
-                    address = dns_results["record_ip"]
-                    if std_pass:
-                        response = response.replace(std_pass, "[REDACTED]")
-                        name = name.replace(std_pass, "[REDACTED]")
-                        address = address.replace(std_pass, "[REDACTED]")
-                    screenshot_steps.append(ScreenshotStep(
-                        title, "Source: DNS record operation",
-                        wrap=False,
-                        table=EvidenceTable("", ("Field", "Observed value"), [
-                            ("DNS record", name), ("A address", address), ("Response", response),
-                        ]),
-                        highlighted_rows=(2,) if any(
-                            phrase in response.casefold()
-                            for phrase in ("successfully added", "successfully removed")
-                        ) else (),
-                    ))
-                elif record.name == "dns-record-confirm" and not record.stderr:
-                    fields = dict(
-                        line.split(": ", 1) for line in record.stdout.splitlines()
-                        if ": " in line
-                    )
-                    expected = {"Target DC", "Method", "Record", "A values", "Result"}
-                    if set(fields) == expected and len(record.stdout.splitlines()) == len(expected):
-                        confirmed = fields["Result"] == "confirmed"
-                        if std_pass:
-                            fields = {
-                                key: value.replace(std_pass, "[REDACTED]")
-                                for key, value in fields.items()
-                            }
-                        screenshot_steps.append(ScreenshotStep(
-                            title,
-                            f"Target DC: {fields['Target DC']}\nSource: {fields['Method']}",
-                            wrap=False,
-                            table=EvidenceTable("", ("Field", "Observed value"), [
-                                ("DNS record", fields["Record"]),
-                                ("A values", fields["A values"]),
-                                ("Result", fields["Result"]),
-                            ]),
-                            highlighted_rows=(2,) if confirmed else (),
-                        ))
-                    else:
-                        screenshot_steps.append(ScreenshotStep(title, output, proof, wide=True))
-                else:
-                    screenshot_steps.append(ScreenshotStep(title, output, proof, wide=True))
+                if std_pass:
+                    output = output.replace(std_pass, "[REDACTED]")
+                screenshot_steps.append(ScreenshotStep(
+                    title, output,
+                    highlights=(
+                        r"successfully added", r"successfully removed",
+                        r"^Result: (?P<hl>confirmed)$",
+                        r"^Record: (?P<hl>.+)$",
+                    ),
+                ))
             previous_title = title
         for finding in findings:
             finding.screenshot_steps.extend(screenshot_steps)
-            details = []
-            if any(record.name == "dns-record-create" and record.command for record in evidence):
-                details.append(
-                    "- Record creation and removal were attempted with `bloodyAD` "
-                    "([https://github.com/CravateRouge/bloodyAD]"
-                    "(https://github.com/CravateRouge/bloodyAD))."
-                )
-            if has_summary:
-                details.append(
-                    "- The DNS node was checked using an authenticated LDAP base search "
-                    "for `(objectClass=dnsNode)`."
-                )
-            finding.technical_details = "\n".join(details)
 
     record_findings(findings)
 

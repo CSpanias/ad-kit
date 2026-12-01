@@ -209,6 +209,7 @@ def _screenshot_cards(finding: Finding, *, for_image: bool = False) -> list[str]
                 "LA-001", "ASREP-001", "ASREP-002", "KERB-001", "KERB-002",
                 "SMB-001", "SMB-002", "SMB-003", "SMB-004",
                 "LDAP-001", "LDAP-002", "LDAP-003", "LDAPINFO-001",
+                "MAQ-001", "DNS-001", "NOPAC-001",
             }:
                 css_class += " screenshot-card--probe"
             width = next((step.width for step in group if step.width), None)

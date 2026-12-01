@@ -1,9 +1,13 @@
 from contextlib import nullcontext
 
+import pytest
+
 from ad_kit.checks import nopac
 from ad_kit.commands.checks import hosts
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence
 from ad_kit.core.finding import Finding
+from ad_kit.reporting.html import screenshot_card_image_pages
+from ad_kit.reporting.markdown import format_finding_sections
 
 
 def _tgt(length):
@@ -50,6 +54,17 @@ def test_nopac_check_compares_ticket_sizes_and_finds_vulnerable_dc(monkeypatch, 
     assert findings[0].evidence[0] == (
         "192.0.2.1 returned a TGT of 1800 bytes with a PAC and 1700 bytes without a PAC."
     )
+    assert "The operator authenticated as `poppy` (standard user)" in findings[0].commentary
+    assert findings[0].evidence_in_commentary
+    assert findings[0].commentary_note_after_evidence
+    assert "not proof that the full attack chain is exploitable" in (
+        " ".join(findings[0].commentary_note.split())
+    )
+    sections = format_finding_sections(findings[0])
+    assert "Evidence" not in sections
+    assert sections["Commentary"].index("192.0.2.1 returned a TGT") < (
+        sections["Commentary"].index("**Note**:")
+    )
     assert requests == [
         ("192.0.2.1", True, "example.test"),
         ("192.0.2.1", False, "example.test"),
@@ -91,9 +106,11 @@ def test_nopac_stops_all_requests_after_auth_failure(monkeypatch, tmp_path):
     assert "request failed" not in skipped
 
 
-def test_nopac_screenshot_preserves_ticket_sizes_and_result(monkeypatch):
+@pytest.mark.parametrize("controller_count", [1, 3])
+def test_nopac_screenshot_preserves_sizes_and_samples_one_controller(monkeypatch, controller_count):
     finding = Finding("NOPAC-001", "Title", "Commentary", "Fix")
-    finding.affected_assets.append("192.0.2.1")
+    addresses = [f"192.0.2.{index + 1}" for index in range(controller_count)]
+    finding.affected_assets.extend(addresses)
     monkeypatch.setattr(hosts, "require_session", lambda: {
         "dc_ip": "192.0.2.1", "standard_user": "user", "domain": "example.test",
     })
@@ -102,18 +119,33 @@ def test_nopac_screenshot_preserves_ticket_sizes_and_result(monkeypatch):
     monkeypatch.setattr(hosts, "record_findings", recorded.extend)
 
     def check(*_args):
-        append_captured_evidence([CheckEvidence(
-            "nopac-192.0.2.1", [], "Result: Vulnerable", "",
-        )])
+        append_captured_evidence([
+            CheckEvidence(
+                f"nopac-{address}", [], f"Target DC: {address}\n"
+                "Method: Kerberos AS-REQ with and without a requested PAC\n"
+                "TGT with PAC size 1800\nTGT without PAC size 1700\nResult: Vulnerable", "",
+            )
+            for address in addresses
+        ])
         return ([{
-            "dc_ip": "192.0.2.1", "with_pac_size": 1800,
+            "dc_ip": address, "with_pac_size": 1800,
             "without_pac_size": 1700, "status": "Vulnerable",
-        }], [finding])
+        } for address in addresses], [finding])
 
     monkeypatch.setattr(hosts, "nopac_check", check)
     hosts.run_nopac_checks("secret")
     step = recorded[0].screenshot_steps[0]
-    assert step.table is not None
-    assert step.table.rows == [("PAC requested", "1800 bytes"), ("PAC not requested", "1700 bytes")]
-    assert "Assessment: Vulnerable" in step.output
-    assert "`getKerberosTGT`" in recorded[0].technical_details
+    assert step.table is None
+    assert len(recorded[0].screenshot_steps) == 1
+    assert "TGT with PAC size 1800\nTGT without PAC size 1700" in step.output
+    assert "Result: Vulnerable" in step.output
+    assert not recorded[0].technical_details
+    assert finding.affected_assets == addresses
+    if controller_count > 1:
+        assert "(+2 more affected DCs)" in step.output
+        assert "Target DC: 192.0.2.2" not in step.output
+    page, = screenshot_card_image_pages(finding)
+    assert 'class="screenshot-card screenshot-card--probe"' in page
+    assert '<mark class="screenshot-proof">1800</mark>' in page
+    assert '<mark class="screenshot-proof">1700</mark>' in page
+    assert '<mark class="screenshot-proof">Vulnerable</mark>' in page

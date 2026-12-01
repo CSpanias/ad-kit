@@ -135,6 +135,8 @@ def dns_record_creation_check(
         results["dns_record_creation"] = True
 
         finding = load_finding("dns_records", "DNS-001")
+        finding.commentary = finding.commentary.format(operator=username)
+        finding.commentary_note_after_evidence = True
         finding.evidence_in_commentary = True
         finding.evidence_introduction = (
             "The following steps were performed to test DNS record creation and cleanup:"
@@ -142,8 +144,8 @@ def dns_record_creation_check(
         finding.show_evidence_heading = False
 
         finding.evidence.append(
-            f"Authenticated             user `{username}` successfully created DNS "
-                        f"record `{record_name}.{domain}`."
+            f"The operator authenticated as `{username}` (standard user) and created "
+            f"DNS record `{record_name}.{domain}`."
         )
 
         findings.append(finding)

@@ -385,6 +385,9 @@ def test_privileged_roasting_commentary_links_the_script_and_reads_independently
     ("ldap", "LDAP-002", "LDAPConnection"),
     ("ldap", "LDAP-003", "LDAPConnection"),
     ("ldap_info", "LDAPINFO-001", "LDAPConnection"),
+    ("maq", "MAQ-001", "LDAPConnection"),
+    ("dns_records", "DNS-001", "LDAPConnection"),
+    ("nopac", "NOPAC-001", "getKerberosTGT"),
 ])
 def test_probe_method_context_and_references_render_as_links(category, finding_id, tool):
     finding = load_finding(category, finding_id)
@@ -401,7 +404,11 @@ def test_probe_method_context_and_references_render_as_links(category, finding_i
     if finding_id == "SMB-001":
         assert paragraphs[0].index("is widely used") < paragraphs[0].index("signing")
     report = html.render_html([finding])
-    path = "smbconnection.py" if category == "smb" else "ldap/ldap.py"
+    path = {
+        "SMBConnection": "smbconnection.py",
+        "LDAPConnection": "ldap/ldap.py",
+        "getKerberosTGT": "krb5/kerberosv5.py",
+    }[tool]
     url = f"https://github.com/fortra/impacket/blob/master/impacket/{path}"
     assert (
         f'`{tool}` (<a href="{url}" target="_blank" '
@@ -416,7 +423,7 @@ def test_probe_method_context_and_references_render_as_links(category, finding_i
         assert " - " in label
         assert any(link.get("href") == target for link in parser.links)
     assert "Technical details" not in finding.commentary
-    if finding_id in {"SMB-004", "LDAPINFO-001"}:
+    if finding_id in {"SMB-004", "LDAPINFO-001", "MAQ-001", "DNS-001", "NOPAC-001"}:
         assert "authenticated as `tester` (standard user)" in finding.commentary
     else:
         assert "standard user" not in finding.commentary.casefold()
