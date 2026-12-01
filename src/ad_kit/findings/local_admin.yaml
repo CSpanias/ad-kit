@@ -16,7 +16,7 @@ LA-001:
   title: Indicated Standard User Local Administrator Access
 
   commentary: |
-    The operator authenticated as {standard_user} (standard user) over SMB and
+    The operator authenticated as `{standard_user}` (standard user) over SMB and
     connected to the `ADMIN$` share on {count} domain-joined {subject},
     indicating local administrator access.
 
@@ -64,7 +64,7 @@ LA-002:
   title: Indicated Standard User Administrative Access to Domain Controller
 
   commentary: |
-    The operator authenticated as {standard_user} (standard user) over SMB and
+    The operator authenticated as `{standard_user}` (standard user) over SMB and
     connected to the `ADMIN$` share on {count} {subject}, indicating
     administrative access.
 

@@ -1555,8 +1555,8 @@ def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
     assert findings[1].evidence_table is not None
     assert findings[1].evidence_table.rows == [("DC01",)]
     assert all(not finding.technical_details for finding in findings)
-    assert "authenticated as user (standard user) over SMB" in findings[0].commentary
-    assert "authenticated as user (standard user) over SMB" in findings[1].commentary
+    assert "authenticated as `user` (standard user) over SMB" in findings[0].commentary
+    assert "authenticated as `user` (standard user) over SMB" in findings[1].commentary
     assert "Active Directory (AD)" not in findings[0].commentary
     assert "Active Directory environments" in findings[0].commentary
     assert findings[0].commentary_note == "The probe did not create files."
