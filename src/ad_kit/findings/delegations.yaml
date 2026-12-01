@@ -83,8 +83,7 @@ DELEG-002:
 
   commentary_note: |
     No S4U tickets were requested, impersonation was not attempted, and no
-    delegation settings were changed. The assessment identified configured
-    targets rather than demonstrating access to them.
+    delegation settings were changed.
 
   remediation: |
     Retain protocol transition only where it supports a documented application
