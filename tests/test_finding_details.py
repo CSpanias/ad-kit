@@ -117,7 +117,9 @@ def test_kerberoast_parses_names_not_spns_and_ignores_other_output(monkeypatch, 
     assert result["privileged_groups"] == {"websvc": ["Domain Admins", "DNSAdmins"]}
     assert [finding.id for finding in findings] == ["KERB-001", "KERB-002"]
     assert "identified\ntwo accounts associated" in findings[0].commentary
-    assert "identified one\nprivileged account associated" in findings[1].commentary
+    assert "identified one privileged account with registered SPNs" in (
+        " ".join(findings[1].commentary.split())
+    )
     assert findings[0].evidence_in_commentary
     assert findings[0].evidence_table is not None
     assert findings[0].evidence_table.columns == ("Account", "Privileged Group")
@@ -205,7 +207,7 @@ def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, co
     assert "<summary>Evidence</summary>" not in report
     assert "<h3>Evidence</h3>" not in report
     assert "<li>user0 (Domain Admins)</li>" in report
-    assert f"A total of {count_word} {account_word} configured" in (
+    assert f"The assessment identified {count_word} {account_word} configured" in (
         privileged_findings[0].commentary
     )
 
@@ -219,7 +221,7 @@ def test_asreproast_captured_output_redacts_hashes(monkeypatch, tmp_path):
     monkeypatch.setattr(asreproast, "run_check", lambda *_args, **_kwargs: "")
     with capture_check_evidence() as records:
         asreproast.asreproast_check("dc", "example.test")
-    assert records[0].stdout == "$krb5asrep$23$alice@example.test:[REDACTED]"
+    assert records[0].stdout == "$krb5asrep$23$alice@example.test:sec[REDACTED]"
     assert "secret-hash" not in records[0].stdout
 
 

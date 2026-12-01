@@ -328,6 +328,51 @@ def test_technical_details_links_are_safe_and_preserve_inline_code():
     assert "<code>[literal](https://example.com/)</code>" in report
 
 
+def test_commentary_links_are_safe_and_preserve_copyable_markdown():
+    commentary = (
+        'Used [<script name>](https://example.com/?q="quoted"&x=1) as `tester`.\n\n'
+        '### Method\n\n'
+        '[source](https://example.com/source) and [unsafe](javascript:alert). '
+        '`[literal](https://example.com/literal)`'
+    )
+    finding = Finding("TEST-001", "Title", commentary, "")
+    report = html.render_html([finding])
+    parser = ReportParser()
+    parser.feed(report)
+    assert (
+        '<a href="https://example.com/?q=&quot;quoted&quot;&amp;x=1" target="_blank" '
+        'rel="noopener noreferrer">&lt;script name&gt;</a>'
+    ) in report
+    assert '<a href="https://example.com/source"' in report
+    assert '<a href="javascript:' not in report
+    assert '<a href="https://example.com/literal"' not in report
+    assert "`tester`" in report
+    assert parser.copy_texts[1] == commentary
+
+
+@pytest.mark.parametrize(("category", "finding_id", "script"), [
+    ("kerberoast", "KERB-002", "GetUserSPNs.py"),
+    ("asreproast", "ASREP-002", "GetNPUsers.py"),
+])
+def test_privileged_roasting_commentary_links_the_script_and_reads_independently(
+    category, finding_id, script,
+):
+    from ad_kit.core.findings import format_counted_commentary
+
+    finding = load_finding(category, finding_id)
+    format_counted_commentary(finding, 2, "account", "accounts", operator="tester")
+    commentary = " ".join(finding.commentary.split())
+    report = html.render_html([finding])
+    assert (
+        f'<a href="https://github.com/fortra/impacket/blob/master/examples/{script}"'
+    ) in report
+    assert "also identified" not in commentary
+    assert not finding.remediation.startswith("In addition")
+    if category == "asreproast":
+        assert commentary.count("Authentication Service Response") == 1
+        assert "impact of AS-REP roasting:" in commentary
+
+
 def test_html_evidence_copy_retains_table_and_list_without_heading():
     finding = Finding(
         "TEST-002", "Evidence", "", "",

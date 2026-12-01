@@ -272,43 +272,46 @@ def screenshot_card_image_pages(finding: Finding) -> list[str]:
     ]
 
 
-def _technical_details_html(text: str) -> str:
+def _inline_html(value: str, *, format_markup: bool = True) -> str:
     inline_pattern = re.compile(
         r"(?P<fence>`+)(?P<code>.*?)(?P=fence)|\*\*(?P<bold>[^*\n]+)\*\*"
         r"|\[(?P<link_text>[^\]\n]+)\]\((?P<url>https?://[^\s\x00-\x1f\x7f\\)]+)\)",
         re.IGNORECASE,
     )
 
-    def inline(value: str) -> str:
-        parts = []
-        end = 0
-        for match in inline_pattern.finditer(value):
-            parts.append(escape(value[end:match.start()]))
-            code = match.group("code")
-            if code is not None:
-                if code.startswith(" ") and code.endswith(" "):
-                    code = code[1:-1]
-                parts.append(f"<code>{escape(code)}</code>")
-            elif match.group("bold") is not None:
-                parts.append(f"<strong>{escape(match.group('bold'))}</strong>")
-            else:
-                parts.append(
-                    f'<a href="{escape(match.group("url"))}" target="_blank" '
-                    f'rel="noopener noreferrer">{escape(match.group("link_text"))}</a>'
-                )
-            end = match.end()
-        parts.append(escape(value[end:]))
-        return "".join(parts)
+    parts = []
+    end = 0
+    for match in inline_pattern.finditer(value):
+        parts.append(escape(value[end:match.start()]))
+        code = match.group("code")
+        if match.group("url") is not None:
+            parts.append(
+                f'<a href="{escape(match.group("url"))}" target="_blank" '
+                f'rel="noopener noreferrer">{escape(match.group("link_text"))}</a>'
+            )
+        elif not format_markup:
+            parts.append(escape(match.group()))
+        elif code is not None:
+            if code.startswith(" ") and code.endswith(" "):
+                code = code[1:-1]
+            parts.append(f"<code>{escape(code)}</code>")
+        else:
+            parts.append(f"<strong>{escape(match.group('bold'))}</strong>")
+        end = match.end()
+    parts.append(escape(value[end:]))
+    return "".join(parts)
 
+
+def _technical_details_html(text: str) -> str:
     blocks = []
     for paragraph in text.strip().split("\n\n"):
         lines = paragraph.splitlines()
         if lines and all(line.startswith("- ") for line in lines):
             blocks.append(
-                "<ul>" + "".join(f"<li>{inline(line[2:])}</li>" for line in lines) + "</ul>"
+                "<ul>" + "".join(f"<li>{_inline_html(line[2:])}</li>" for line in lines) + "</ul>"
             )
         elif paragraph:
-            blocks.append(f'<div class="text">{inline(paragraph)}</div>')
+            blocks.append(f'<div class="text">{_inline_html(paragraph)}</div>')
     return '<div class="technical-details">' + "".join(blocks) + "</div>"
 
 
@@ -316,11 +319,11 @@ def _commentary_html(commentary: str) -> str:
     text = format_paragraphs(commentary)
     headings = list(re.finditer(r"(?m)^(#{3,4}) ([^\n]+)$", text))
     if not headings:
-        return f'<div class="text">{escape(text)}</div>'
+        return f'<div class="text">{_inline_html(text, format_markup=False)}</div>'
     parts = []
     introduction = text[:headings[0].start()].strip()
     if introduction:
-        parts.append(f'<div class="text">{escape(introduction)}</div>')
+        parts.append(f'<div class="text">{_inline_html(introduction, format_markup=False)}</div>')
     for index, heading in enumerate(headings):
         level = len(heading.group(1))
         title = heading.group(2)
@@ -330,7 +333,7 @@ def _commentary_html(commentary: str) -> str:
         if content:
             parts.append(
                 _technical_details_html(content) if title == "Technical details"
-                else f'<div class="text">{escape(content)}</div>'
+                else f'<div class="text">{_inline_html(content, format_markup=False)}</div>'
             )
     return "".join(parts)
 

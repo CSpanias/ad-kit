@@ -204,7 +204,9 @@ def test_asrep_details_only_include_relevant_accounts_and_redacted_response():
 
     rows = unauthenticated._asrep_evidence_rows(finding, output)
 
-    assert rows == [("alice@example.test", "[REDACTED]")]
+    assert rows == [(
+        "alice@example.test", "$krb5asrep$23$alice@example.test:abc[REDACTED]"
+    )]
     assert "bob" not in repr(rows)
 
 
@@ -224,7 +226,7 @@ def test_asrep_findings_show_only_redacted_responses_for_relevant_accounts(monke
         "asreproast-hashes",
         [],
         "$krb5asrep$23$alice@example.test:abc[REDACTED]\n"
-        "$krb5asrep$23$bob@example.test:def[REDACTED]",
+        "$krb5asrep$23$bob@example.test:def456789",
         "",
     )]
     monkeypatch.setattr(unauthenticated, "print_section", lambda *_args: None)
@@ -253,14 +255,23 @@ def test_asrep_findings_show_only_redacted_responses_for_relevant_accounts(monke
     assert captured_findings == [base, privileged]
     base_step, privileged_step = base.screenshot_steps[0], privileged.screenshot_steps[0]
     assert base_step.table is None and privileged_step.table is None
-    assert "Account: alice@example.test\nAS-REP response: [REDACTED]" in base_step.output
-    assert "Account: bob@example.test\nAS-REP response: [REDACTED]" in base_step.output
+    assert (
+        "Account: alice@example.test\n"
+        "AS-REP response: $krb5asrep$23$alice@example.test:abc[REDACTED]"
+    ) in base_step.output
+    assert (
+        "Account: bob@example.test\n"
+        "AS-REP response: $krb5asrep$23$bob@example.test:def[REDACTED]"
+    ) in base_step.output
     assert "Correlated privileged groups: Domain Admins" in privileged_step.output
     assert "bob@example.test" not in privileged_step.output
-    assert "abc" not in base_step.output and "def" not in base_step.output
+    assert "456789" not in base_step.output
     assert "GetNPUsers.py" in privileged_step.output
     assert not privileged.technical_details
     assert privileged.commentary_note_after_evidence
+    assert (
+        '<mark class="screenshot-proof">Domain Admins</mark>'
+    ) in render_html([privileged])
 
 
 def test_tombstone_screenshot_uses_redacted_ldap_object_table(monkeypatch):

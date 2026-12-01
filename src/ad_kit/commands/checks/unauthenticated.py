@@ -32,6 +32,7 @@ from ad_kit.core.console import (
     print_section,
     print_warning,
 )
+from ad_kit.core.evidence_view import redact_roast_hashes
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.findings import load_finding
@@ -752,7 +753,7 @@ def _asrep_evidence_rows(finding: Finding, output: str) -> list[tuple[str, str]]
             continue
         if not re.match(r"^\$krb5asrep\$\d+\$", line) or not line.partition(":")[2]:
             continue
-        rows.append((principal.rsplit("$", 1)[-1], "[REDACTED]"))
+        rows.append((principal.rsplit("$", 1)[-1], redact_roast_hashes(line)))
     return rows
 
 
@@ -1480,7 +1481,10 @@ def run_asreproast_checks(
                 f"Target: {session_data['dc_ip']}\n"
                 "Source: GetNPUsers.py response records\n"
                 "Authentication: none\n\n" + "\n\n".join(blocks),
-                (r"^Account: .+", r"^AS-REP response: .+"),
+                (
+                    r"^Account: .+", r"^AS-REP response: .+",
+                    r"^Correlated privileged groups: (?P<hl>.+)$",
+                ),
             ))
         finding.commentary_note_after_evidence = True
 

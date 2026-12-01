@@ -219,8 +219,15 @@ def _apply_finding_presentation(
     finding.technical_details = "\n\n".join(details)
 
 
+def _kerberoast_screenshot_output(text: str) -> str:
+    return "\n".join(
+        line for line in text.splitlines()
+        if line.strip() != "[-] CCache file is not found. Skipping..."
+    )
+
+
 def _kerberoast_screenshot_sample(text: str, names: list[str], limit: int = 5) -> str:
-    lines = text.splitlines()
+    lines = _kerberoast_screenshot_output(text).splitlines()
     header = next((
         re.match(r"^ServicePrincipalName\s+(?P<name>Name)\s+(?P<member>MemberOf)\s", line)
         for line in lines if line.startswith("ServicePrincipalName ")
@@ -882,19 +889,26 @@ def run_kerberoast_checks(
     ))
 
     for finding in findings:
+        command_errors = []
         for record in evidence:
             if record.name == "kerberoast":
                 safe_record = CheckEvidence(
                     record.name, record.command,
-                    redact_roast_hashes(record.stdout), redact_roast_hashes(record.stderr),
+                    _kerberoast_screenshot_output(redact_roast_hashes(record.stdout)),
+                    _kerberoast_screenshot_output(redact_roast_hashes(record.stderr)),
                 )
+                if safe_record.stderr.strip():
+                    command_errors.append(
+                        f"Command error: {_inline_code(safe_record.stderr.strip())}"
+                    )
                 names = _table_names(finding)
                 sample = _kerberoast_screenshot_sample(safe_record.stdout, names)
-                groups = [
-                    f"{row[0]}: {row[1]}"
+                group_rows = [
+                    row
                     for row in finding.evidence_table.rows
                     if len(row) > 1 and row[1] not in {"", "-"}
                 ] if finding.evidence_table else []
+                groups = [f"{row[0]}: {row[1]}" for row in group_rows]
                 if groups:
                     sample += "\n\nCorrelated privileged groups:\n" + "\n".join(
                         groups[:_SCREENSHOT_TABLE_LIMIT]
@@ -911,7 +925,14 @@ def run_kerberoast_checks(
                         "SPN-associated accounts",
                         f"Target: {session_data['dc_ip']}\n"
                         "Source: GetUserSPNs.py (captured output excerpt)\n\n" + output,
-                        (r"^Account: .+", r"^SPN: .+"),
+                        (
+                            r"^Account: .+", r"^SPN: .+",
+                            r"\bPrincipal:\s*(?P<hl>.+?)(?=\s+-\s+|$)",
+                            *(
+                                rf"^{re.escape(row[0])}: (?P<hl>{re.escape(row[1])})$"
+                                for row in group_rows
+                            ),
+                        ),
                     )
                 )
         notes = [finding.commentary_note] if finding.commentary_note else []
@@ -920,10 +941,7 @@ def run_kerberoast_checks(
                 "Privileged group membership could not be fully assessed; see the "
                 "assessment's incomplete-check results."
             )
-        notes.extend(
-            f"Command error: {_inline_code(redact_roast_hashes(record.stderr.strip()))}"
-            for record in evidence if record.name == "kerberoast" and record.stderr.strip()
-        )
+        notes.extend(command_errors)
         finding.commentary_note = "\n\n".join(notes)
         finding.commentary_note_after_evidence = True
     record_findings(findings)

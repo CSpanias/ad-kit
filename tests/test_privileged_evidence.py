@@ -210,6 +210,10 @@ def test_kerberoast_excerpt_matches_complete_account_names_without_a_header():
 @pytest.mark.parametrize(("captured", "redacted"), [
     (
         "$krb5asrep$23$alice@example.test:secret-checksum$secret-ciphertext",
+        "$krb5asrep$23$alice@example.test:sec[REDACTED]",
+    ),
+    (
+        "$krb5asrep$23$alice@example.test:[REDACTED]",
         "$krb5asrep$23$alice@example.test:[REDACTED]",
     ),
     (
@@ -225,22 +229,28 @@ def test_kerberoast_excerpt_matches_complete_account_names_without_a_header():
         "$krb5tgs$18$[REDACTED]",
     ),
 ])
-def test_roast_hash_redaction_keeps_identity_but_no_response_material(captured, redacted):
+def test_roast_hash_redaction_keeps_only_the_permitted_prefix(captured, redacted):
     assert redact_roast_hashes("Captured: " + captured + "\nNext line") == (
         "Captured: " + redacted + "\nNext line"
     )
+    assert redact_roast_hashes(redacted) == redacted
 
 
-def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(monkeypatch):
+@pytest.mark.parametrize("notice_stream", ["stdout", "stderr"])
+def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(
+    monkeypatch, notice_stream,
+):
+    notice = "[-] CCache file is not found. Skipping..."
     finding = Finding(
         "KERB-002", "Privileged SPNs", "Commentary", "Remediation",
         evidence_table=EvidenceTable(
-            "", ("Account", "Privileged Group"), [("svc", "Domain Admins")],
+            "", ("Account", "Privileged Group"),
+            [("freya", "Domain Admins"), ("poppy", "Enterprise Admins")],
         ),
         commentary_note="Offline password cracking was not performed.",
     )
     monkeypatch.setattr(privileged, "require_session", lambda: {
-        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "tester",
+        "dc_ip": "192.0.2.1", "domain": "ADKIT.TEST", "standard_user": "tester",
     })
     monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
     monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
@@ -249,28 +259,37 @@ def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(monke
     def check(*_args):
         append_captured_evidence([CheckEvidence(
             "kerberoast", [],
-            "HTTP/server svc DomainAdmins 2026-01-01\n"
+            "HTTP/server freya DomainAdmins 2026-01-01\n"
+            "HTTP/server2 poppy EnterpriseAdmins 2026-01-01\n"
             "HTTP/other bob DomainUsers 2026-01-01\n"
-            "[-] Principal: svc - ticket request failed\n"
-            "$krb5tgs$23$*svc$EXAMPLE.TEST$HTTP/server*$secret-material",
-            "Error: partial ticket request failure",
+            "[-] Principal: ADKIT.TEST\\freya - ticket request failed\n"
+            "[-] Principal: ADKIT.TEST\\poppy - ticket request failed\n"
+            "$krb5tgs$23$*freya$ADKIT.TEST$HTTP/server*$secret-material\n"
+            + (notice if notice_stream == "stdout" else ""),
+            "Error: partial ticket request failure\n"
+            + (notice if notice_stream == "stderr" else ""),
         )])
-        return {"accounts": ["svc", "bob"], "privileged_groups": None}, [finding]
+        return {"accounts": ["freya", "poppy", "bob"], "privileged_groups": None}, [finding]
 
     monkeypatch.setattr(privileged, "kerberoast_check", check)
     privileged.run_kerberoast_checks("password")
 
     step = finding.screenshot_steps[0]
     assert step.table is None
-    assert "Account: svc\nSPN: HTTP/server" in step.output
+    assert "Account: freya\nSPN: HTTP/server" in step.output
     assert "HTTP/other" not in step.output and "secret-material" not in step.output
     assert "ticket request failed" in step.output
     assert "partial ticket request failure" in step.output
-    assert "svc: Domain Admins" in step.output
+    assert "freya: Domain Admins" in step.output
+    assert "CCache" not in step.output and "CCache" not in finding.commentary_note
     assert finding.commentary_note_after_evidence
     assert "could not be fully assessed" in finding.commentary_note
     assert not finding.technical_details
-    assert 'class="screenshot-card screenshot-card--probe"' in render_html([finding])
+    report = render_html([finding])
+    assert 'class="screenshot-card screenshot-card--probe"' in report
+    for highlighted in ("ADKIT.TEST\\freya", "ADKIT.TEST\\poppy",
+                        "Domain Admins", "Enterprise Admins"):
+        assert f'<mark class="screenshot-proof">{highlighted}</mark>' in report
 
 
 def test_adcs_excerpt_keeps_only_esc_specific_proof_fields():

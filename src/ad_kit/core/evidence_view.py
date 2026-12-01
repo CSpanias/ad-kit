@@ -12,10 +12,12 @@ LIST_LIMIT = 5
 
 
 def redact_roast_hashes(text: str) -> str:
-    """Remove Kerberos response material, retaining AS-REP account principals."""
+    """Redact roast hashes, retaining AS-REP principals and three hash characters."""
     text = re.sub(
-        r"\$krb5asrep\$\d+\$[^:\r\n]+:[^\r\n]*",
-        lambda match: match.group().partition(":")[0] + ":[REDACTED]",
+        r"(\$krb5asrep\$\d+\$[^:\r\n]+:)([^\r\n]*)",
+        lambda match: (
+            match.group(1) + match.group(2).partition("[REDACTED]")[0][:3] + "[REDACTED]"
+        ),
         text,
         flags=re.IGNORECASE,
     )

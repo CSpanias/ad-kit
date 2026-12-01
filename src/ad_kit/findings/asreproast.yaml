@@ -47,7 +47,8 @@ ASREP-001:
     recovery.
 
   commentary_note: |
-    Captured response values are redacted in screenshot evidence. Offline
+    Screenshot evidence retains the hash format and the first three hash
+    characters; the remaining response material is redacted. Offline
     password cracking was not performed, so password recovery was not
     demonstrated.
 
@@ -85,18 +86,18 @@ ASREP-002:
   title: Privileged Accounts Susceptible to AS-REP Roasting
 
   commentary: |
-    A total of {count} {subject} configured without Kerberos pre-authentication {was}
-    also identified as members of a monitored privileged Active Directory
-    group.
+    The assessment identified {count} {subject} configured without Kerberos
+    pre-authentication and belonging to monitored privileged Active Directory
+    groups.
 
-    The operator used Impacket's `GetNPUsers.py` to obtain Authentication
-    Service Responses (AS-REPs) without authentication for these accounts.
-    The operator authenticated as `{operator}` (standard user) for Lightweight
-    Directory Access Protocol (LDAP) searches that established their privileged
-    group memberships.
+    The operator used Impacket's
+    [GetNPUsers.py](https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py)
+    to request Authentication Service Responses (AS-REPs) for the affected
+    accounts without authentication. Their privileged group memberships were
+    established separately through Lightweight Directory Access Protocol (LDAP)
+    searches, for which the operator authenticated as `{operator}` (standard user).
 
-    This combination increases the potential impact of Authentication Service
-    Response (AS-REP) roasting:
+    This combination increases the potential impact of AS-REP roasting:
     authentication material may be obtained without authenticating as the
     affected account, and a recovered password could provide access to
     permissions assigned through the account's group memberships. Membership
@@ -104,14 +105,13 @@ ASREP-002:
     administrative rights; the effective permissions should be reviewed.
 
   commentary_note: |
-    Captured response values are redacted in screenshot evidence. Offline
+    Screenshot evidence retains the hash format and the first three hash
+    characters; the remaining response material is redacted. Offline
     password cracking was not performed, so password recovery was not
     demonstrated.
 
   remediation: |
-    In addition to addressing the Authentication Service Response (AS-REP)
-    roasting exposure, review the affected
-    accounts' group memberships and effective permissions.
+    To reduce the risk of privileged account compromise through AS-REP roasting:
 
     - Enable Kerberos pre-authentication for each account wherever possible.
     - Remove unnecessary privileged group memberships and apply least

@@ -42,7 +42,9 @@ incomplete.
 
 Screenshot evidence shows a bounded excerpt of captured response records,
 with account principals and correlated privileged groups rather than a table.
-Response values are fully redacted. A closing finding note records that
+The hash format and first three hash characters remain visible; the rest of
+each response value is redacted. Privileged group names are highlighted.
+A closing finding note records that
 offline password cracking was not performed and flags incomplete membership
 lookups. When ASREP-002 is raised, HTML reports it instead of a separate
 ASREP-001, retaining the combined account list.
