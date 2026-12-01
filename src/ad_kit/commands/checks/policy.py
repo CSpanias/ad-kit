@@ -134,7 +134,13 @@ def run_local_admin_checks(
     if local_admin_results["hosts"]:
 
         finding = load_finding("local_admin", "LA-001")
-        format_counted_commentary(finding, len(local_admin_results["hosts"]), "system", "systems")
+        format_counted_commentary(
+            finding,
+            len(local_admin_results["hosts"]),
+            "system",
+            "systems",
+            standard_user=session_data["standard_user"],
+        )
         finding.evidence_table = EvidenceTable(
             "The following systems had indicated local administrator access:",
             ("Host",),
@@ -151,7 +157,11 @@ def run_local_admin_checks(
         finding.show_affected_assets = False
         controller_count = len(local_admin_results["domain_controllers"])
         format_counted_commentary(
-            finding, controller_count, "Domain Controller (DC)", "Domain Controllers (DCs)"
+            finding,
+            controller_count,
+            "Domain Controller (DC)",
+            "Domain Controllers (DCs)",
+            standard_user=session_data["standard_user"],
         )
         finding.evidence_table = EvidenceTable(
             "The following table summarises indicated administrative access to DCs:",
@@ -163,6 +173,7 @@ def run_local_admin_checks(
         findings.append(finding)
 
     for finding in findings:
+        finding.commentary_note_after_evidence = True
         affected = (
             local_admin_results["hosts"] if finding.id == "LA-001"
             else local_admin_results["domain_controllers"]

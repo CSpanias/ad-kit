@@ -1110,8 +1110,8 @@ def test_smb_anonymous_note_follows_uniform_account_list_in_all_exports(monkeypa
         note = "A total of one host could not be fully assessed"
         assert expected in rendered
         assert "- DC1\n- DC2" in rendered and "DC1 (513 users)" not in rendered
-        assert rendered.index("- DC2") < rendered.index("**Note:** " + note)
-        assert report.index("<li>DC2</li>") < report.index("<strong>Note:</strong> " + note)
+        assert rendered.index("- DC2") < rendered.index("**Note**: " + note)
+        assert report.index("<li>DC2</li>") < report.index("<strong>Note</strong>: " + note)
         assert description.index("- DC2") < description.index("Note: " + note)
         assert "No share names were observed" not in rendered
     finally:

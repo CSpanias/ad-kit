@@ -79,11 +79,12 @@ def load_finding(category: str, finding_id: str) -> Finding:
 
 
 def format_counted_commentary(
-    finding: Finding, count: int, singular: str, plural: str
+    finding: Finding, count: int, singular: str, plural: str, **values: str
 ) -> None:
     finding.commentary = finding.commentary.format(
         count=count_text(count),
         subject=count_form(count, singular, plural),
         was=count_form(count, "was", "were"),
         assets=count_form(count, "asset", "assets"),
+        **values,
     )

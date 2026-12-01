@@ -16,9 +16,9 @@ LA-001:
   title: Indicated Standard User Local Administrator Access
 
   commentary: |
-    The check authenticated as the Standard User over SMB and connected to the
-    `ADMIN$` share on {count} domain-joined {subject}, indicating local
-    administrator access. The check did not create files.
+    The operator authenticated as {standard_user} (standard user) over SMB and
+    connected to the `ADMIN$` share on {count} domain-joined {subject},
+    indicating local administrator access.
 
     Local administrator access provides extensive control over a system and
     permits actions including software installation, service modification,
@@ -34,10 +34,9 @@ LA-001:
     attack surface available to adversaries and commonly contributes to
     privilege escalation paths within Active Directory environments.
 
-  remediation: |
-    To reduce the risks associated with excessive local administrative
-    access, the following actions are recommended:
+  commentary_note: The probe did not create files.
 
+  remediation: |
     - Review all local administrator group memberships and identify systems
       where administrative access has been granted to standard user accounts.
     - Remove local administrator privileges from users who do not have a clear 
@@ -54,9 +53,9 @@ LA-001:
       unusual use of local administrator privileges.
 
   references:
-    - https://learn.microsoft.com/en-us/windows/security/identity-protection/access-control/local-accounts
-    - https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model
-    - https://attack.mitre.org/tactics/TA0004/
+    - "[Microsoft - Local Accounts](https://learn.microsoft.com/en-us/windows/security/identity-protection/access-control/local-accounts)"
+    - "[Microsoft - Securing privileged access Enterprise access model - Privileged access](https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model)"
+    - "[MITRE - Privilege Escalation](https://attack.mitre.org/tactics/TA0004/)"
 
 
 LA-002:
@@ -65,9 +64,9 @@ LA-002:
   title: Indicated Standard User Administrative Access to Domain Controller
 
   commentary: |
-    The check authenticated as the Standard User over SMB and connected to the
-    `ADMIN$` share on {count} {subject}, indicating administrative access. The
-    check did not create files.
+    The operator authenticated as {standard_user} (standard user) over SMB and
+    connected to the `ADMIN$` share on {count} {subject}, indicating
+    administrative access.
 
     Administrative access to a DC represents a critical
     security exposure because DCs host Active Directory (AD) services and 
@@ -82,11 +81,9 @@ LA-002:
     authorised administrative accounts with a clearly defined operational 
     requirement.
 
-  remediation: |
-    To reduce the risk of Active Directory (AD) compromise arising from
-    administrative access to Domain Controllers (DCs), the following actions are
-    recommended:
+  commentary_note: The probe did not create files.
 
+  remediation: |
     - Review all administrative permissions granted on DCs
       and confirm that access remains operationally necessary and appropriately 
       authorised.
@@ -105,6 +102,6 @@ LA-002:
       responsibilities.
 
   references:
-    - https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model
-    - https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/securing-domain-controllers-against-attack
-    - https://attack.mitre.org/tactics/TA0004/
+    - "[Microsoft - Securing privileged access Enterprise access model - Privileged access](https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model)"
+    - "[Microsoft - Securing Domain Controllers Against Attack](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/securing-domain-controllers-against-attack)"
+    - "[MITRE - Privilege Escalation](https://attack.mitre.org/tactics/TA0004/)"

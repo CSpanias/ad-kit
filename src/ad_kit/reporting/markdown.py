@@ -8,6 +8,20 @@ import re
 
 from ad_kit.core.finding import Finding
 
+_REFERENCE_LINK_PATTERN = re.compile(
+    r"\[(?P<label>[^\]\n]+)\]\((?P<url>https?://[^\s\x00-\x1f\x7f\\)]+)\)",
+    re.IGNORECASE,
+)
+
+
+def parse_reference_link(reference: str) -> tuple[str, str] | None:
+    match = _REFERENCE_LINK_PATTERN.fullmatch(reference)
+    return (match.group("label"), match.group("url")) if match else None
+
+
+def format_reference(reference: str) -> str:
+    return reference if parse_reference_link(reference) else f"[{reference}]({reference})"
+
 
 def format_paragraphs(
     text: str,
@@ -121,7 +135,7 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
     ) or (finding.evidence_in_commentary and evidence):
         parts = [f"{heading} Commentary", format_paragraphs(finding.commentary)]
         if finding.commentary_note and not finding.commentary_note_after_evidence:
-            parts.append(f"**Note:** {format_paragraphs(finding.commentary_note)}")
+            parts.append(f"**Note**: {format_paragraphs(finding.commentary_note)}")
         if finding.show_affected_assets and finding.affected_assets:
             parts.extend([
                 *(
@@ -133,7 +147,7 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
         if finding.evidence_in_commentary and evidence:
             parts.append(evidence)
         if finding.commentary_note and finding.commentary_note_after_evidence:
-            parts.append(f"**Note:** {format_paragraphs(finding.commentary_note)}")
+            parts.append(f"**Note**: {format_paragraphs(finding.commentary_note)}")
         if finding.technical_details:
             parts.append(
                 "#### Technical details\n\n" + format_paragraphs(finding.technical_details)
@@ -148,7 +162,7 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
         if finding.references:
             parts.extend([
                 f"{subheading} References",
-                "\n".join(f"- [{reference}]({reference})" for reference in finding.references),
+                "\n".join(f"- {format_reference(reference)}" for reference in finding.references),
             ])
         sections["Remediation"] = "\n\n".join(part for part in parts if part)
 

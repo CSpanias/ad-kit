@@ -429,6 +429,26 @@ def test_html_references_only_link_http_urls_and_escape_attributes():
     ]
 
 
+def test_html_renders_labeled_markdown_references():
+    reference = (
+        "[Microsoft - Local Accounts]"
+        "(https://learn.microsoft.com/en-us/windows/security/identity-protection/"
+        "access-control/local-accounts)"
+    )
+    finding = Finding("TEST-003", "References", "", "", references=[reference])
+    parser = ReportParser()
+    report = html.render_html([finding])
+    parser.feed(report)
+
+    assert [link["href"] for link in parser.links] == [
+        "https://learn.microsoft.com/en-us/windows/security/identity-protection/"
+        "access-control/local-accounts"
+    ]
+    assert "<a href=" in report and ">Microsoft - Local Accounts</a>" in report
+    assert reference in parser.copy_texts[0]
+    assert f"- {reference}" in parser.copy_texts[1]
+
+
 def test_html_sections_handle_missing_text_and_multiple_findings():
     first = Finding("ONE", "First", "", "", affected_assets=["asset"])
     second = Finding("TWO", "Second", "Other commentary", "Other fix")

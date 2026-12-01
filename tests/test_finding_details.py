@@ -1555,14 +1555,27 @@ def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
     assert findings[1].evidence_table is not None
     assert findings[1].evidence_table.rows == [("DC01",)]
     assert all(not finding.technical_details for finding in findings)
-    assert "authenticated as the Standard User over SMB" in findings[0].commentary
+    assert "authenticated as user (standard user) over SMB" in findings[0].commentary
+    assert "authenticated as user (standard user) over SMB" in findings[1].commentary
     assert "Active Directory (AD)" not in findings[0].commentary
     assert "Active Directory environments" in findings[0].commentary
+    assert findings[0].commentary_note == "The probe did not create files."
+    assert findings[0].commentary_note_after_evidence
+    assert findings[1].commentary_note_after_evidence
+    assert findings[0].remediation.startswith("- Review all local administrator group")
+    assert findings[0].references[0] == (
+        "[Microsoft - Local Accounts]"
+        "(https://learn.microsoft.com/en-us/windows/security/identity-protection/"
+        "access-control/local-accounts)"
+    )
     report = render_html(findings)
     assert "<summary>Evidence</summary>" not in report
     assert "<h3>Evidence</h3>" not in report
     assert "<li>WS01</li>" in report
     assert "<li>DC01</li>" in report
+    assert report.index("<li>WS01</li>") < report.index(
+        "<strong>Note</strong>: The probe did not create files."
+    )
 
 
 def test_local_admin_screenshot_shows_share_connection(monkeypatch):
@@ -1608,7 +1621,8 @@ def test_local_admin_screenshot_shows_share_connection(monkeypatch):
         "(indicates local administrator access)</mark>"
     ) in screenshot
     assert not findings[0].technical_details
-    assert "did not create files." in findings[0].commentary
+    assert findings[0].commentary_note == "The probe did not create files."
+    assert "<strong>Note</strong>: The probe did not create files." in report
 
 
 @pytest.mark.parametrize("kind", ["local_admin", "adcs", "pre2k", "tombstone"])

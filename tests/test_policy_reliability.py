@@ -1058,8 +1058,8 @@ def test_fine_grained_policy_context_and_weaknesses_are_reported(monkeypatch):
     assert "these settings address the corresponding default-policy weaknesses" in finding.commentary
     assert "lockout threshold was 0, disabling account lockout" in finding.commentary
     assert "effective policy for every account" in finding.commentary_note
-    assert "**Note:**" in format_finding_sections(finding)["Commentary"]
-    assert "<strong>Note:</strong>" in render_html([finding])
+    assert "**Note**:" in format_finding_sections(finding)["Commentary"]
+    assert "<strong>Note</strong>:" in render_html([finding])
     assert "minimum password age" in finding.remediation
     assert "enabling account lockout" in finding.remediation
     assert "verify the resultant policy for affected accounts" in finding.remediation

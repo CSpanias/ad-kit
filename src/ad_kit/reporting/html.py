@@ -12,7 +12,12 @@ from ad_kit.reporting.introductions import (
     group_remediation_introduction,
     group_title,
 )
-from ad_kit.reporting.markdown import format_finding_sections, format_findings, format_paragraphs
+from ad_kit.reporting.markdown import (
+    format_finding_sections,
+    format_findings,
+    format_paragraphs,
+    parse_reference_link,
+)
 
 
 def _copy_controls(markdown: str, label: str) -> str:
@@ -40,8 +45,18 @@ def _references_section(references: list[str]) -> str:
         return ""
     entries = []
     for reference in references:
-        text = escape(reference)
-        if re.fullmatch(r"https?://[^\s\x00-\x1f\x7f\\]+", reference, re.IGNORECASE):
+        parsed_link = parse_reference_link(reference)
+        if parsed_link:
+            label, url = parsed_link
+            text = (
+                f'<a href="{escape(url)}" target="_blank" rel="noopener noreferrer">'
+                f"{escape(label)}</a>"
+            )
+        else:
+            text = escape(reference)
+        if not parsed_link and re.fullmatch(
+            r"https?://[^\s\x00-\x1f\x7f\\]+", reference, re.IGNORECASE
+        ):
             text = f'<a href="{text}" target="_blank" rel="noopener noreferrer">{text}</a>'
         entries.append(f"<li>{text}</li>")
     return f"<h3>References</h3><ul>{''.join(entries)}</ul>"
@@ -328,7 +343,7 @@ def _render_finding(finding: Finding) -> str:
             body = (
                 _commentary_html(finding.commentary)
                 + (
-                    f'<p><strong>Note:</strong> '
+                    f'<p><strong>Note</strong>: '
                     f'{escape(format_paragraphs(finding.commentary_note))}</p>'
                     if finding.commentary_note and not finding.commentary_note_after_evidence
                     else ""
@@ -349,7 +364,7 @@ def _render_finding(finding: Finding) -> str:
                     ) else ""
                 )
                 + (
-                    f'<p><strong>Note:</strong> '
+                    f'<p><strong>Note</strong>: '
                     f'{escape(format_paragraphs(finding.commentary_note))}</p>'
                     if finding.commentary_note and finding.commentary_note_after_evidence else ""
                 )
