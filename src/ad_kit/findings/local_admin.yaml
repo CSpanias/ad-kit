@@ -37,6 +37,9 @@ LA-001:
   commentary_note: The probe did not create files.
 
   remediation: |
+    To reduce the risks associated with excessive local administrative
+    access:
+
     - Review all local administrator group memberships and identify systems
       where administrative access has been granted to standard user accounts.
     - Remove local administrator privileges from users who do not have a clear 
@@ -84,6 +87,9 @@ LA-002:
   commentary_note: The probe did not create files.
 
   remediation: |
+    To reduce the risk of Active Directory (AD) compromise arising from
+    administrative access to Domain Controllers (DCs):
+
     - Review all administrative permissions granted on DCs
       and confirm that access remains operationally necessary and appropriately 
       authorised.

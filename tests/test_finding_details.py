@@ -1562,7 +1562,12 @@ def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
     assert findings[0].commentary_note == "The probe did not create files."
     assert findings[0].commentary_note_after_evidence
     assert findings[1].commentary_note_after_evidence
-    assert findings[0].remediation.startswith("- Review all local administrator group")
+    assert findings[0].remediation.startswith(
+        "To reduce the risks associated with excessive local administrative"
+    )
+    assert findings[1].remediation.startswith(
+        "To reduce the risk of Active Directory (AD) compromise arising from"
+    )
     assert findings[0].references[0] == (
         "[Microsoft - Local Accounts]"
         "(https://learn.microsoft.com/en-us/windows/security/identity-protection/"
