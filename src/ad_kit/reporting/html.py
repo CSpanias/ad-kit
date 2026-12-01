@@ -205,8 +205,8 @@ def _screenshot_cards(finding: Finding, *, for_image: bool = False) -> list[str]
             css_class = "screenshot-card"
             if any(step.wide for step in group):
                 css_class += " screenshot-card--wide"
-            if finding.id == "LA-001":
-                css_class += " screenshot-card--local-admin"
+            if finding.id in {"LA-001", "ASREP-001", "ASREP-002", "KERB-001", "KERB-002"}:
+                css_class += " screenshot-card--probe"
             width = next((step.width for step in group if step.width), None)
             if width:
                 minimum = ";min-width:min-content" if for_image and any(
@@ -405,13 +405,13 @@ _SCREENSHOT_CSS = """
       margin: 1rem 0; font: 15px/1.5 system-ui, sans-serif; overflow-x: auto;
     }
     .screenshot-card.screenshot-card--wide { max-width: min(100%, 1100px); }
-    .screenshot-card--local-admin {
+    .screenshot-card--probe {
       background: #f6f7f9; color: #1f2937; border: 1px solid #cbd5e1;
     }
-    .screenshot-card--local-admin .screenshot-output {
+    .screenshot-card--probe .screenshot-output {
       background: #fff; border: 1px solid #e2e8f0; border-radius: 4px; padding: 12px 14px;
     }
-    .screenshot-card--local-admin .screenshot-proof { background: #fce8b2; }
+    .screenshot-card--probe .screenshot-proof { background: #fce8b2; }
     .screenshot-summary {
       display: inline-block; margin: 0 0 24px; padding: 5px 9px;
       background: #ffffcc; border: 1px solid #a52b26; color: #a52b26;

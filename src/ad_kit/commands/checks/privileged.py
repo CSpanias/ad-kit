@@ -36,6 +36,7 @@ from ad_kit.core.console import (
 from ad_kit.core.evidence_view import (
     condense_groups,
     ldap_header,
+    redact_roast_hashes,
     select_aces,
     select_certipy_blocks,
     select_ldap_flag_objects,
@@ -220,24 +221,37 @@ def _apply_finding_presentation(
 
 def _kerberoast_screenshot_sample(text: str, names: list[str], limit: int = 5) -> str:
     lines = text.splitlines()
-    rows = [
-        line for line in lines
-        if any(
-            re.match(r"^\S+/\S+\s+" + re.escape(name) + r"\s", line, re.IGNORECASE)
-            for name in names
-        )
-    ]
+    header = next((
+        re.match(r"^ServicePrincipalName\s+(?P<name>Name)\s+(?P<member>MemberOf)\s", line)
+        for line in lines if line.startswith("ServicePrincipalName ")
+    ), None)
+    rows = []
+    wanted = {name.casefold() for name in names}
+    for line in lines:
+        if line.startswith(("ServicePrincipalName ", "-", "[", "Error:")):
+            continue
+        if header is not None:
+            account = line[header.start("name"):header.start("member")].strip()
+            spn = line[:header.start("name")].strip()
+            if account.casefold() not in wanted or not spn:
+                continue
+        else:
+            match = next((
+                match for name in sorted(names, key=len, reverse=True)
+                if (match := re.match(
+                    r"^(?P<spn>\S+)\s+" + re.escape(name) + r"\s", line, re.IGNORECASE
+                ))
+            ), None)
+            if match is None:
+                continue
+            spn = match.group("spn")
+            account = line[match.end("spn"):match.end()].strip()
+        rows.append(f"Account: {account}\nSPN: {spn}")
     shown = rows[:limit]
     if len(rows) > limit:
         shown.append(f"(+{len(rows) - limit} more SPN rows)")
-    header = next((index for index, line in enumerate(lines)
-                   if line.startswith("ServicePrincipalName ")), None)
-    if header is not None and shown:
-        prefix = [lines[header]]
-        if header + 1 < len(lines) and lines[header + 1].startswith("-"):
-            prefix.append(lines[header + 1])
-        shown = prefix + shown
-    return "\n".join(shown)
+    shown.extend(line for line in lines if line.startswith(("[-]", "Error:")))
+    return "\n\n".join(shown)
 
 
 def _adcs_proof_excerpt(text: str, finding_id: str) -> str:
@@ -870,48 +884,48 @@ def run_kerberoast_checks(
     for finding in findings:
         for record in evidence:
             if record.name == "kerberoast":
-                def redact_hashes(text: str) -> str:
-                    return "\n".join(
-                        f"{line.strip()[:3]}[REDACTED]" if "$krb5" in line.casefold() else line
-                        for line in text.splitlines()
-                    )
-
                 safe_record = CheckEvidence(
                     record.name, record.command,
-                    redact_hashes(record.stdout), redact_hashes(record.stderr),
+                    redact_roast_hashes(record.stdout), redact_roast_hashes(record.stderr),
                 )
                 names = _table_names(finding)
                 sample = _kerberoast_screenshot_sample(safe_record.stdout, names)
+                groups = [
+                    f"{row[0]}: {row[1]}"
+                    for row in finding.evidence_table.rows
+                    if len(row) > 1 and row[1] not in {"", "-"}
+                ] if finding.evidence_table else []
+                if groups:
+                    sample += "\n\nCorrelated privileged groups:\n" + "\n".join(
+                        groups[:_SCREENSHOT_TABLE_LIMIT]
+                    )
+                    if len(groups) > _SCREENSHOT_TABLE_LIMIT:
+                        sample += (
+                            f"\n(+{len(groups) - _SCREENSHOT_TABLE_LIMIT} more memberships)"
+                        )
                 output = format_check_evidence(
                     safe_record, sample if sample else safe_record.stdout
                 )
-                spn_rows = tuple(
-                    rf"^\S+/\S+ +(?P<hl>{re.escape(name)})\s" for name in names
-                )
                 finding.screenshot_steps.append(
                     ScreenshotStep(
-                        "Kerberoastable SPN rows", output,
-                        spn_rows,
-                        wide=True, wrap=False,
+                        "SPN-associated accounts",
+                        f"Target: {session_data['dc_ip']}\n"
+                        "Source: GetUserSPNs.py (captured output excerpt)\n\n" + output,
+                        (r"^Account: .+", r"^SPN: .+"),
                     )
                 )
-        notes = [
-            "- Impacket's `GetUserSPNs.py` "
-            "([https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py]"
-            "(https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py)) "
-            "queried accounts associated with SPNs using authenticated LDAP."
-        ]
+        notes = [finding.commentary_note] if finding.commentary_note else []
         if kerberoast_results["privileged_groups"] is None:
             notes.append(
-                "- The lookup was incomplete; see the assessment's incomplete-check results."
+                "Privileged group membership could not be fully assessed; see the "
+                "assessment's incomplete-check results."
             )
-        elif finding.id == "KERB-002":
-            notes.append("- Privileged group membership was checked using authenticated LDAP.")
         notes.extend(
-            f"- Command error: {_inline_code(record.stderr.strip())}"
+            f"Command error: {_inline_code(redact_roast_hashes(record.stderr.strip()))}"
             for record in evidence if record.name == "kerberoast" and record.stderr.strip()
         )
-        finding.technical_details = "\n".join(notes)
+        finding.commentary_note = "\n\n".join(notes)
+        finding.commentary_note_after_evidence = True
     record_findings(findings)
 
 def run_adcs_checks(

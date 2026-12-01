@@ -11,6 +11,22 @@ from collections.abc import Callable
 LIST_LIMIT = 5
 
 
+def redact_roast_hashes(text: str) -> str:
+    """Remove Kerberos response material, retaining AS-REP account principals."""
+    text = re.sub(
+        r"\$krb5asrep\$\d+\$[^:\r\n]+:[^\r\n]*",
+        lambda match: match.group().partition(":")[0] + ":[REDACTED]",
+        text,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(
+        r"(\$krb5tgs\$\d+\$)[^\r\n]*",
+        r"\1[REDACTED]",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
 def _more(count: int, indent: str = "  ") -> str:
     return f"{indent}(+{count} more)"
 

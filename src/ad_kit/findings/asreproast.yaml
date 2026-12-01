@@ -15,7 +15,9 @@ ASREP-001:
   title: Accounts Susceptible to AS-REP Roasting
 
   commentary: |
-    A review of Active Directory (AD) account configurations identified
+    The operator used Impacket's `GetNPUsers.py` with the enumerated domain
+    user list to request Authentication Service Responses (AS-REPs) without
+    authentication. The responses identified
     {count} user {subject} configured without Kerberos pre-authentication.
 
     Accounts configured with the setting 'Do not require Kerberos
@@ -28,11 +30,11 @@ ASREP-001:
     The returned AS-REP response contains password-derived cryptographic 
     material that can be subjected to offline brute-force and dictionary 
     attacks without generating additional authentication attempts against 
-    AD.
+    Active Directory.
 
-    Because password cracking is performed offline, the attack generates 
-    minimal authentication activity and may be difficult to detect through
-    conventional monitoring of authentication events.
+    The initial requests can be logged by domain controllers, but subsequent
+    offline password guesses do not generate authentication events or trigger
+    account lockout controls.
 
     Successful recovery of affected account passwords may provide an attacker 
     with valid domain credentials, facilitating unauthorised access to 
@@ -44,9 +46,14 @@ ASREP-001:
     passwords significantly increase the likelihood of successful credential 
     recovery.
 
+  commentary_note: |
+    Captured response values are redacted in screenshot evidence. Offline
+    password cracking was not performed, so password recovery was not
+    demonstrated.
+
   remediation: |
     To reduce the risk of unauthorised access arising from accounts susceptible 
-    to Authentication Service Response (AS-REP) roasting attacks, the following actions are recommended:
+    to Authentication Service Response (AS-REP) roasting attacks:
 
     - Identify all accounts configured without Kerberos pre-authentication and 
       determine whether the setting remains operationally necessary.
@@ -68,9 +75,9 @@ ASREP-001:
       reviewed and remediated where operationally feasible.
 
   references:
-    - https://attack.mitre.org/techniques/T1558/004/
-    - https://www.thehacker.recipes/ad/movement/kerberos/asreproast
-    - https://itpeoplenetwork.com/blog/itsecurity/Understanding-AS-REP-Roasting-Threat-Analysis-and-Prevention-Strategies.html
+    - "[MITRE - Steal or Forge Kerberos Tickets: AS-REP Roasting](https://attack.mitre.org/techniques/T1558/004/)"
+    - "[The Hacker Recipes - ASREProast](https://www.thehacker.recipes/ad/movement/kerberos/asreproast)"
+    - "[IT People Network - Understanding AS-REP Roasting: Threat Analysis and Prevention Strategies](https://itpeoplenetwork.com/blog/itsecurity/Understanding-AS-REP-Roasting-Threat-Analysis-and-Prevention-Strategies.html)"
 
 ASREP-002:
   id: ASREP-002
@@ -82,6 +89,12 @@ ASREP-002:
     also identified as members of a monitored privileged Active Directory
     group.
 
+    The operator used Impacket's `GetNPUsers.py` to obtain Authentication
+    Service Responses (AS-REPs) without authentication for these accounts.
+    The operator authenticated as `{operator}` (standard user) for Lightweight
+    Directory Access Protocol (LDAP) searches that established their privileged
+    group memberships.
+
     This combination increases the potential impact of Authentication Service
     Response (AS-REP) roasting:
     authentication material may be obtained without authenticating as the
@@ -89,6 +102,11 @@ ASREP-002:
     permissions assigned through the account's group memberships. Membership
     in a monitored group does not necessarily mean the account has domain-wide
     administrative rights; the effective permissions should be reviewed.
+
+  commentary_note: |
+    Captured response values are redacted in screenshot evidence. Offline
+    password cracking was not performed, so password recovery was not
+    demonstrated.
 
   remediation: |
     In addition to addressing the Authentication Service Response (AS-REP)
@@ -107,5 +125,5 @@ ASREP-002:
       credentials promptly.
 
   references:
-    - https://attack.mitre.org/techniques/T1558/004/
-    - https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties
+    - "[MITRE - Steal or Forge Kerberos Tickets: AS-REP Roasting](https://attack.mitre.org/techniques/T1558/004/)"
+    - "[Microsoft - Use the UserAccountControl flags to manipulate user account properties](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)"

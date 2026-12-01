@@ -9,6 +9,7 @@ susceptible to AS-REP roasting attacks.
 """
 
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence, run_check
+from ad_kit.core.evidence_view import redact_roast_hashes
 from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
 from ad_kit.core.privileged import get_account_privileged_groups
@@ -116,9 +117,7 @@ def asreproast_check(
             continue
 
         accounts.append(account)
-        principal, separator, hash_value = line.partition(":")
-        if separator:
-            redacted_hashes.append(f"{principal}:{hash_value[:3]}[REDACTED]")
+        redacted_hashes.append(redact_roast_hashes(line))
 
     if redacted_hashes:
         append_captured_evidence([
@@ -170,7 +169,9 @@ def asreproast_privileged_check(
     findings: list[Finding] = []
     if privileged_accounts:
         finding = load_finding("asreproast", "ASREP-002")
-        format_counted_commentary(finding, len(privileged_accounts), "account", "accounts")
+        format_counted_commentary(
+            finding, len(privileged_accounts), "account", "accounts", operator=username
+        )
         finding.evidence_table = EvidenceTable(
             "The following privileged accounts were configured without Kerberos "
             "pre-authentication:",

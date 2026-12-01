@@ -15,7 +15,9 @@ KERB-001:
   title: Kerberoastable Accounts Identified
 
   commentary: |
-    A review of Active Directory (AD) account configurations identified
+    The operator authenticated as `{operator}` (standard user) and used
+    Impacket's `GetUserSPNs.py` to query Active Directory (AD) over the
+    Lightweight Directory Access Protocol (LDAP). The query identified
     {count} {subject} associated with Service Principal Names (SPNs).
 
     SPNs are commonly used by applications and services to facilitate Kerberos
@@ -40,9 +42,14 @@ KERB-001:
     authentication, the likelihood of successful exploitation is largely 
     dependent upon password strength and credential management practices.
 
+  commentary_note: |
+    SPN discovery does not confirm that a service ticket was obtained for every
+    listed account. Captured hash values are redacted in screenshot evidence.
+    Offline password cracking was not performed.
+
   remediation: |
     To reduce the risk of credential compromise arising from Kerberoasting
-    attacks, the following actions are recommended:
+    attacks:
 
     - Identify all service accounts associated with Service Principal Names (SPNs) and
       verify that each account remains operationally required.
@@ -59,9 +66,9 @@ KERB-001:
       ticket requests involving sensitive or high-value accounts.
 
   references:
-    - https://learn.microsoft.com/en-us/entra/architecture/service-accounts-govern-on-premises
-    - https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts/group-managed-service-accounts-overview
-    - https://infrasos.com/kerberoasting-attack-detection-prevention-mitigation
+    - "[Microsoft - Govern on-premises service accounts](https://learn.microsoft.com/en-us/entra/architecture/service-accounts-govern-on-premises)"
+    - "[Microsoft - Group Managed Service Accounts overview](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts/group-managed-service-accounts-overview)"
+    - "[InfraSOS - Kerberoasting Attack Detection - Prevention & Mitigation](https://infrasos.com/kerberoasting-attack-detection-prevention-mitigation)"
 
 KERB-002:
   id: KERB-002
@@ -69,8 +76,12 @@ KERB-002:
   title: Service Principal Names Assigned to Privileged Accounts
 
   commentary: |
-    A review of Active Directory (AD) configurations identified {count}
+    The operator authenticated as `{operator}` (standard user) and used
+    Impacket's `GetUserSPNs.py` to query Active Directory (AD) over the
+    Lightweight Directory Access Protocol (LDAP). The query identified {count}
     privileged {subject} associated with Service Principal Names (SPNs).
+    Authenticated LDAP searches confirmed membership in monitored privileged
+    groups.
 
     SPNs are typically assigned to dedicated service accounts and facilitate 
     Kerberos authentication for applications and services. Assigning SPNs to 
@@ -83,18 +94,24 @@ KERB-002:
     Kerberoasting.
 
     Where an SPN is associated with an account holding elevated privileges, 
-    successful password recovery may provide an attacker with immediate 
-    privileged access and a direct path towards compromise of the wider AD 
-    environment.
+    successful password recovery may provide an attacker with the permissions
+    assigned to that account and a path towards further compromise of the
+    environment. Membership in a monitored group does not by itself establish
+    domain-wide administrative access.
 
     SPNs may become associated with privileged accounts through historical 
     service configurations, legacy application deployments, temporary testing 
     activities, or misconfigurations where dedicated service accounts were not 
     provisioned.
 
+  commentary_note: |
+    SPN discovery does not confirm that a service ticket was obtained for every
+    listed account. Captured hash values are redacted in screenshot evidence.
+    Offline password cracking was not performed.
+
   remediation: |
     To reduce the risk of privileged account compromise through Kerberoasting
-    attacks, the following actions are recommended:
+    attacks:
     
     - Inventory and review all Service Principal Names (SPNs) configured on 
       privileged accounts and determine whether the associated services remain 
@@ -114,6 +131,6 @@ KERB-002:
       authentication and automated password management.
 
   references:
-    - https://learn.microsoft.com/en-us/entra/architecture/service-accounts-govern-on-premises
-    - https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts/group-managed-service-accounts-overview
-    - https://infrasos.com/kerberoasting-attack-detection-prevention-mitigation
+    - "[Microsoft - Govern on-premises service accounts](https://learn.microsoft.com/en-us/entra/architecture/service-accounts-govern-on-premises)"
+    - "[Microsoft - Group Managed Service Accounts overview](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts/group-managed-service-accounts-overview)"
+    - "[InfraSOS - Kerberoasting Attack Detection - Prevention & Mitigation](https://infrasos.com/kerberoasting-attack-detection-prevention-mitigation)"

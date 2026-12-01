@@ -204,7 +204,7 @@ def test_asrep_details_only_include_relevant_accounts_and_redacted_response():
 
     rows = unauthenticated._asrep_evidence_rows(finding, output)
 
-    assert rows == [("alice@example.test", "abc[REDACTED]")]
+    assert rows == [("alice@example.test", "[REDACTED]")]
     assert "bob" not in repr(rows)
 
 
@@ -251,21 +251,16 @@ def test_asrep_findings_show_only_redacted_responses_for_relevant_accounts(monke
     unauthenticated.run_asreproast_checks("secret")
 
     assert captured_findings == [base, privileged]
-    assert [row[0] for row in base.screenshot_steps[0].table.rows] == [
-        "alice@example.test", "bob@example.test",
-    ]
-    assert [row[0] for row in privileged.screenshot_steps[0].table.rows] == [
-        "alice@example.test",
-    ]
-    assert base.screenshot_steps[0].table.rows == [
-        ("alice@example.test", "abc[REDACTED]"),
-        ("bob@example.test", "def[REDACTED]"),
-    ]
-    assert privileged.screenshot_steps[0].table.rows == [
-        ("alice@example.test", "abc[REDACTED]", "Domain Admins"),
-    ]
-    assert "GetNPUsers.py" in privileged.technical_details
-    assert "bob@example.test" not in privileged.technical_details
+    base_step, privileged_step = base.screenshot_steps[0], privileged.screenshot_steps[0]
+    assert base_step.table is None and privileged_step.table is None
+    assert "Account: alice@example.test\nAS-REP response: [REDACTED]" in base_step.output
+    assert "Account: bob@example.test\nAS-REP response: [REDACTED]" in base_step.output
+    assert "Correlated privileged groups: Domain Admins" in privileged_step.output
+    assert "bob@example.test" not in privileged_step.output
+    assert "abc" not in base_step.output and "def" not in base_step.output
+    assert "GetNPUsers.py" in privileged_step.output
+    assert not privileged.technical_details
+    assert privileged.commentary_note_after_evidence
 
 
 def test_tombstone_screenshot_uses_redacted_ldap_object_table(monkeypatch):

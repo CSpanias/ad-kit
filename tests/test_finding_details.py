@@ -43,6 +43,30 @@ def test_finding_commentary_spells_out_small_counts(count, expected):
     assert finding.commentary == f"Found {expected} {subject}."
 
 
+@pytest.mark.parametrize(("category", "finding_id"), [
+    ("asreproast", "ASREP-001"), ("asreproast", "ASREP-002"),
+    ("kerberoast", "KERB-001"), ("kerberoast", "KERB-002"),
+])
+def test_roasting_report_text_distinguishes_capture_and_discovery(category, finding_id):
+    from ad_kit.core.findings import load_finding
+    from ad_kit.reporting.markdown import parse_reference_link
+
+    finding = load_finding(category, finding_id)
+    format_counted_commentary(finding, 1, "account", "accounts", operator="tester")
+    commentary = " ".join(finding.commentary.split())
+    assert "{operator}" not in commentary
+    if category == "kerberoast" or finding_id == "ASREP-002":
+        assert "authenticated as `tester` (standard user)" in commentary
+    if category == "kerberoast":
+        assert "SPN discovery does not confirm" in finding.commentary_note
+    else:
+        assert "without authentication" in commentary
+        assert "password recovery was not" in finding.commentary_note
+    assert "Offline" in finding.commentary_note
+    assert "the following actions are recommended" not in finding.remediation
+    assert all(" - " in parse_reference_link(ref)[0] for ref in finding.references)
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
@@ -195,7 +219,7 @@ def test_asreproast_captured_output_redacts_hashes(monkeypatch, tmp_path):
     monkeypatch.setattr(asreproast, "run_check", lambda *_args, **_kwargs: "")
     with capture_check_evidence() as records:
         asreproast.asreproast_check("dc", "example.test")
-    assert records[0].stdout == "$krb5asrep$23$alice@example.test:sec[REDACTED]"
+    assert records[0].stdout == "$krb5asrep$23$alice@example.test:[REDACTED]"
     assert "secret-hash" not in records[0].stdout
 
 
@@ -1615,12 +1639,12 @@ def test_local_admin_screenshot_shows_share_connection(monkeypatch):
     assert step.highlights == (r"^Result: ADMIN\$ share connection succeeded",)
     report = render_html(findings)
     screenshot = report.split('<details class="screenshot-preview">')[1].split("</details>")[0]
-    assert 'class="screenshot-card screenshot-card--local-admin"' in screenshot
+    assert 'class="screenshot-card screenshot-card--probe"' in screenshot
     assert '<table class="screenshot-table">' not in screenshot
-    assert ".screenshot-card--local-admin {" in report
+    assert ".screenshot-card--probe {" in report
     assert "background: #f6f7f9; color: #1f2937; border: 1px solid #cbd5e1;" in report
     assert "background: #fff; border: 1px solid #e2e8f0; border-radius: 4px;" in report
-    assert ".screenshot-card--local-admin .screenshot-proof { background: #fce8b2; }" in report
+    assert ".screenshot-card--probe .screenshot-proof { background: #fce8b2; }" in report
     assert (
         '<mark class="screenshot-proof">Result: ADMIN$ share connection succeeded '
         "(indicates local administrator access)</mark>"

@@ -127,7 +127,9 @@ def kerberoast_check(
 
         # KERB-001
         finding = load_finding("kerberoast", "KERB-001")
-        format_counted_commentary(finding, len(accounts), "account", "accounts")
+        format_counted_commentary(
+            finding, len(accounts), "account", "accounts", operator=username
+        )
         finding.evidence_table = EvidenceTable(
             "The following accounts were associated with Service Principal Names (SPNs):",
             ("Account",),
@@ -165,7 +167,9 @@ def kerberoast_check(
         if privileged_accounts:
 
             finding = load_finding("kerberoast", "KERB-002")
-            format_counted_commentary(finding, len(privileged_accounts), "account", "accounts")
+            format_counted_commentary(
+                finding, len(privileged_accounts), "account", "accounts", operator=username
+            )
             finding.evidence_table = EvidenceTable(
                 "The following privileged accounts were associated with Service Principal "
                 "Names (SPNs):",

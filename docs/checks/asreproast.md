@@ -40,6 +40,13 @@ column when direct, nested, or primary-group membership is identified. If
 membership cannot be assessed, it is shown as unknown and recorded as
 incomplete.
 
+Screenshot evidence shows a bounded excerpt of captured response records,
+with account principals and correlated privileged groups rather than a table.
+Response values are fully redacted. A closing finding note records that
+offline password cracking was not performed and flags incomplete membership
+lookups. When ASREP-002 is raised, HTML reports it instead of a separate
+ASREP-001, retaining the combined account list.
+
 ## How it works
 
 Kerberos pre-authentication normally requires a client to prove knowledge of

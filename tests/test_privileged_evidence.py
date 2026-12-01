@@ -1,3 +1,8 @@
+from contextlib import nullcontext
+
+import pytest
+
+from ad_kit.commands.checks import privileged
 from ad_kit.commands.checks.privileged import (
     _adcs_proof_excerpt,
     _apply_finding_presentation,
@@ -5,7 +10,8 @@ from ad_kit.commands.checks.privileged import (
     _ldap_detail_lines,
     _limit_ace_blocks,
 )
-from ad_kit.core.checks import CheckEvidence
+from ad_kit.core.checks import CheckEvidence, append_captured_evidence
+from ad_kit.core.evidence_view import redact_roast_hashes
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.reporting.html import render_html
 
@@ -177,17 +183,94 @@ def test_kerberoast_excerpt_limits_rows_and_reports_omissions():
 
     excerpt = _kerberoast_screenshot_sample(output, ["alice"], limit=5)
 
-    assert excerpt.splitlines()[:5] == output.splitlines()[:5]
+    assert excerpt.count("Account: alice") == 5
+    assert "SPN: HTTP/server4.example.test" in excerpt
+    assert "server5" not in excerpt
     assert excerpt.splitlines()[-1] == "(+2 more SPN rows)"
 
 
-def test_kerberoast_excerpt_keeps_column_headings():
+@pytest.mark.parametrize("account", ["SQL Service", "Name"])
+def test_kerberoast_excerpt_presents_captured_spn_fields_without_a_table(account):
     output = (
-        "ServicePrincipalName Name MemberOf PasswordLastSet\n"
-        "-------------------- ---- -------- ---------------\n"
-        "HTTP/server alice DomainAdmins 2026-01-01\n"
+        f"{'ServicePrincipalName':<24}  {'Name':<16}  MemberOf PasswordLastSet\n"
+        f"{'-' * 24}  {'-' * 16}  {'-' * 8}\n"
+        f"{'HTTP/server':<24}  {account:<16}  DomainAdmins 2026-01-01\n"
     )
-    assert _kerberoast_screenshot_sample(output, ["alice"]) == output.rstrip()
+    assert _kerberoast_screenshot_sample(output, [account]) == (
+        f"Account: {account}\nSPN: HTTP/server"
+    )
+
+
+def test_kerberoast_excerpt_matches_complete_account_names_without_a_header():
+    assert _kerberoast_screenshot_sample(
+        "HTTP/server SQL Service DomainAdmins 2026-01-01", ["SQL", "SQL Service"]
+    ) == "Account: SQL Service\nSPN: HTTP/server"
+
+
+@pytest.mark.parametrize(("captured", "redacted"), [
+    (
+        "$krb5asrep$23$alice@example.test:secret-checksum$secret-ciphertext",
+        "$krb5asrep$23$alice@example.test:[REDACTED]",
+    ),
+    (
+        "$krb5tgs$23$*svc$EXAMPLE.TEST$HTTP/server*$secret-checksum$secret-ciphertext",
+        "$krb5tgs$23$[REDACTED]",
+    ),
+    (
+        "$krb5tgs$18$svc$EXAMPLE.TEST$*HTTP/server*$secret-checksum$secret-ciphertext",
+        "$krb5tgs$18$[REDACTED]",
+    ),
+    (
+        "$krb5tgs$18$svc$EXAMPLE.TEST$secret-checksum$secret-ciphertext",
+        "$krb5tgs$18$[REDACTED]",
+    ),
+])
+def test_roast_hash_redaction_keeps_identity_but_no_response_material(captured, redacted):
+    assert redact_roast_hashes("Captured: " + captured + "\nNext line") == (
+        "Captured: " + redacted + "\nNext line"
+    )
+
+
+def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(monkeypatch):
+    finding = Finding(
+        "KERB-002", "Privileged SPNs", "Commentary", "Remediation",
+        evidence_table=EvidenceTable(
+            "", ("Account", "Privileged Group"), [("svc", "Domain Admins")],
+        ),
+        commentary_note="Offline password cracking was not performed.",
+    )
+    monkeypatch.setattr(privileged, "require_session", lambda: {
+        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "tester",
+    })
+    monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
+    monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(privileged, "record_findings", lambda *_args: None)
+
+    def check(*_args):
+        append_captured_evidence([CheckEvidence(
+            "kerberoast", [],
+            "HTTP/server svc DomainAdmins 2026-01-01\n"
+            "HTTP/other bob DomainUsers 2026-01-01\n"
+            "[-] Principal: svc - ticket request failed\n"
+            "$krb5tgs$23$*svc$EXAMPLE.TEST$HTTP/server*$secret-material",
+            "Error: partial ticket request failure",
+        )])
+        return {"accounts": ["svc", "bob"], "privileged_groups": None}, [finding]
+
+    monkeypatch.setattr(privileged, "kerberoast_check", check)
+    privileged.run_kerberoast_checks("password")
+
+    step = finding.screenshot_steps[0]
+    assert step.table is None
+    assert "Account: svc\nSPN: HTTP/server" in step.output
+    assert "HTTP/other" not in step.output and "secret-material" not in step.output
+    assert "ticket request failed" in step.output
+    assert "partial ticket request failure" in step.output
+    assert "svc: Domain Admins" in step.output
+    assert finding.commentary_note_after_evidence
+    assert "could not be fully assessed" in finding.commentary_note
+    assert not finding.technical_details
+    assert 'class="screenshot-card screenshot-card--probe"' in render_html([finding])
 
 
 def test_adcs_excerpt_keeps_only_esc_specific_proof_fields():

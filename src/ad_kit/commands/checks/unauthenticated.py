@@ -750,8 +750,9 @@ def _asrep_evidence_rows(finding: Finding, output: str) -> list[tuple[str, str]]
         account = principal.rsplit("$", 1)[-1].partition("@")[0]
         if not account or (finding.id == "ASREP-002" and account.casefold() not in accounts):
             continue
-        response = line.partition(":")[2]
-        rows.append((principal.rsplit("$", 1)[-1], response[:3] + "[REDACTED]"))
+        if not re.match(r"^\$krb5asrep\$\d+\$", line) or not line.partition(":")[2]:
+            continue
+        rows.append((principal.rsplit("$", 1)[-1], "[REDACTED]"))
     return rows
 
 
@@ -1463,34 +1464,25 @@ def run_asreproast_checks(
                 row[0].casefold(): row[1]
                 for row in finding.evidence_table.rows if len(row) > 1
             } if finding.evidence_table else {}
-            columns: tuple[str, ...] = ("Account principal", "Captured response")
-            screenshot_rows: list[tuple[str, ...]] = list(rows)
-            if finding.id == "ASREP-002":
-                columns += ("Privileged group",)
-                screenshot_rows = [
-                    (account, response, groups_by_account.get(
-                        account.partition("@")[0].casefold(), "Unknown"
-                    ))
-                    for account, response in rows
-                ]
-            finding.screenshot_steps.append(_screenshot_table(
-                "AS-REP responses",
-                columns,
-                screenshot_rows,
-                output="Captured AS-REP responses; response values are redacted.",
+            if not rows:
+                continue
+            blocks = []
+            for account, response in rows[:_SCREENSHOT_LIMIT]:
+                block = f"Account: {account}\nAS-REP response: {response}"
+                group = groups_by_account.get(account.partition("@")[0].casefold())
+                if group:
+                    block += f"\nCorrelated privileged groups: {group}"
+                blocks.append(block)
+            if len(rows) > _SCREENSHOT_LIMIT:
+                blocks.append(f"(+{len(rows) - _SCREENSHOT_LIMIT} more responses)")
+            finding.screenshot_steps.append(ScreenshotStep(
+                "Captured AS-REP responses",
+                f"Target: {session_data['dc_ip']}\n"
+                "Source: GetNPUsers.py response records\n"
+                "Authentication: none\n\n" + "\n\n".join(blocks),
+                (r"^Account: .+", r"^AS-REP response: .+"),
             ))
-            finding.technical_details = (
-                "- Impacket's `GetNPUsers.py` "
-                "([https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py]"
-                "(https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py)) "
-                "requested AS-REP responses without authentication using the enumerated "
-                "user list.\n"
-                "- Captured response values are redacted; offline cracking was not performed."
-            )
-            if finding.id == "ASREP-002":
-                finding.technical_details += (
-                    "\n- Privileged group membership was checked using authenticated LDAP searches."
-                )
+        finding.commentary_note_after_evidence = True
 
     for finding in findings:
         add_asrep_evidence(finding)
@@ -1520,6 +1512,12 @@ def run_asreproast_checks(
         except CheckExecutionError as exc:
             record_incomplete("AS-REP privileged membership", "", str(exc))
             groups = None
+            for finding in findings:
+                finding.commentary_note = "\n\n".join(filter(None, (
+                    finding.commentary_note,
+                    "Privileged group membership could not be fully assessed; see the "
+                    "assessment's incomplete-check results.",
+                )))
 
     console.print(account_group_table(asrep_results["accounts"], groups))
 
