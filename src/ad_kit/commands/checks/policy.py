@@ -186,13 +186,9 @@ def run_local_admin_checks(
                 continue
             finding.screenshot_steps.append(ScreenshotStep(
                 "Local administrator access",
-                "Source: Authenticated SMB probe",
+                format_check_evidence(record),
+                (r"^Result: ADMIN\$ share connection succeeded",),
                 new_card=True,
-                table=EvidenceTable("", ("Field", "Observed value"), [
-                    ("Host", target),
-                    ("ADMIN$ connection", result),
-                ]),
-                highlighted_rows=(1,),
             ))
         if finding.screenshot_steps:
             finding.technical_details = (

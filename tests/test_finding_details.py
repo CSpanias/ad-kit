@@ -1583,14 +1583,21 @@ def test_local_admin_screenshot_shows_share_connection(monkeypatch):
     monkeypatch.setattr(policy, "local_admin_check", check)
     policy.run_local_admin_checks("password")
     step = findings[0].screenshot_steps[0]
-    assert step.table is not None
-    assert step.table.rows == [
-        ("Host", "WS01"),
-        (
-            "ADMIN$ connection",
-            "ADMIN$ share connection succeeded (indicates local administrator access)",
-        ),
-    ]
+    assert step.table is None
+    assert step.new_card
+    assert step.output == (
+        "Target: WS01\n"
+        "Method: authenticated SMB login and ADMIN$ connection (no files created)\n"
+        "Result: ADMIN$ share connection succeeded (indicates local administrator access)"
+    )
+    assert step.highlights == (r"^Result: ADMIN\$ share connection succeeded",)
+    report = render_html(findings)
+    screenshot = report.split('<details class="screenshot-preview">')[1].split("</details>")[0]
+    assert '<table class="screenshot-table">' not in screenshot
+    assert (
+        '<mark class="screenshot-proof">Result: ADMIN$ share connection succeeded '
+        "(indicates local administrator access)</mark>"
+    ) in screenshot
     assert "`ADMIN$`" in findings[0].technical_details
 
 
