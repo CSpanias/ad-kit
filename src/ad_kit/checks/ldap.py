@@ -625,8 +625,12 @@ def ldap_check() -> tuple[list[LDAPResult], list[Finding]]:
         affected = sorted({result["dc_hostname"] for result in results if result[key] == status})
         if affected:
             finding = load_finding("ldap", finding_id)
+            singular, plural = (
+                ("Domain Controller (DC)", "Domain Controllers (DCs)")
+                if finding_id == "LDAP-003" else ("DC", "DCs")
+            )
             format_counted_commentary(
-                finding, len(affected), "Domain Controller (DC)", "Domain Controllers (DCs)"
+                finding, len(affected), singular, plural
             )
             finding.show_assets_introduction = False
             finding.affected_assets.extend(affected)

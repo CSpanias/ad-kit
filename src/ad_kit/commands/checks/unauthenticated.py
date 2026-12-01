@@ -258,7 +258,6 @@ def run_ldap_checks() -> None:
                     ])
                     highlights = (
                         r"^Channel binding result: (?P<hl>Never|Not Enforced)$",
-                        r"test identity (?P<hl>\S+) and no CBT$",
                     )
             output = format_check_evidence(record, excerpt)
             if extra_dcs > 0:

@@ -492,10 +492,11 @@ def test_ldap_findings_describe_methods_and_counted_results(monkeypatch, count, 
     }, [], []))
     _, findings = ldap.ldap_check()
     by_id = {finding.id: finding for finding in findings}
-    assert f"{count_word} {noun} accepted these unsigned binds" in format_paragraphs(
+    abbreviation = "DC" if count == 1 else "DCs"
+    assert f"{count_word} {abbreviation} accepted these unsigned binds" in format_paragraphs(
         by_id["LDAP-001"].commentary
     )
-    assert f"{count_word} {noun} returned responses consistent" in format_paragraphs(
+    assert f"{count_word} {abbreviation} returned responses consistent" in format_paragraphs(
         by_id["LDAP-002"].commentary
     )
     assert f"{count_word} {noun} permitted anonymous LDAP binds and returned user accounts:" in (
@@ -516,11 +517,19 @@ def test_ldap_findings_describe_methods_and_counted_results(monkeypatch, count, 
     assert "does not establish that all LDAP traffic was unsigned" in format_paragraphs(
         by_id["LDAP-001"].commentary_note
     )
-    assert "not bind acceptance alone" in (
+    for finding_id, paragraph_index in (("LDAP-001", 1), ("LDAP-002", 0)):
+        paragraphs = by_id[finding_id].commentary.strip().split("\n\n")
+        assert "domain controller (DC)" in format_paragraphs(paragraphs[paragraph_index])
+        assert "domain controller" not in paragraphs[-1].casefold()
+    assert "NT LAN Manager (NTLM)" in format_paragraphs(by_id["LDAP-002"].commentary)
+    remediation = format_paragraphs(by_id["LDAP-002"].remediation)
+    assert "affected domain controllers (DCs)" in remediation
+    assert "- Configure the DC channel binding policy" in remediation
+    assert "bind acceptance to user-account enumeration" in (
         format_paragraphs(by_id["LDAP-003"].commentary_note)
     )
     assert "`When Supported` only as an interim measure" in by_id["LDAP-002"].remediation
-    assert "Anonymous user account enumeration was confirmed" in render_html(findings)
+    assert "These searches were read-only:" in render_html(findings)
 
 
 def test_ldap_parallel_controllers_keep_evidence_and_incomplete_results(monkeypatch):
@@ -670,6 +679,8 @@ def test_ldap_screenshot_shows_one_controller_and_count(monkeypatch, count, find
     assert 'class="screenshot-card screenshot-card--probe"' in page
     highlighted = "bind succeeded" if finding_id == "LDAP-001" else "Never"
     assert f'<mark class="screenshot-proof">{highlighted}</mark>' in page
+    if finding_id == "LDAP-002":
+        assert '<mark class="screenshot-proof">test-user</mark>' not in page
     assert all(f"Target: {host}" in record.stdout for host, record in zip(hosts, evidence))
 
 
