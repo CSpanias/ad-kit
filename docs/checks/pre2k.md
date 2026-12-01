@@ -39,7 +39,9 @@ The console labels the probe and LDAP validation evidence; full output is
 saved in the evidence directory. Report screenshots use compact captured-output
 cards rather than account tables, with a bounded candidate sample, explicit
 omission counts, and highlighted account names and successful results.
-LDAP validation output and failures remain visible separately.
+LDAP validation output and failures remain visible separately. The first card
+is labelled as enumeration and TGT requests; the closing note only clarifies
+that the acquired tickets were not used to attempt privilege escalation.
 
 Ticket caches are also saved to the existing NetExec-compatible
 `~/.nxc/modules/pre2k/ccache` location, or under `NXC_PATH` when configured.

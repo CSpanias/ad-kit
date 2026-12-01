@@ -278,16 +278,6 @@ def _adcs_proof_excerpt(text: str, finding_id: str) -> str:
     lines = [line for line in text.splitlines() if pattern.search(line.strip())]
     if not lines:
         return text
-    lines.extend(
-        line for line in text.splitlines()
-        if re.match(
-            r"^\s*(?:(?:\[\*\]|\[!\])\s*)?"
-            r"(?:Error|Warning|Failure|Failed|Could not|Unable|Incomplete)\b",
-            line,
-            re.IGNORECASE,
-        )
-        and line not in lines
-    )
     return "\n".join(lines)
 
 
@@ -886,15 +876,14 @@ def run_adcs_checks(
             r"ESC15\s*:",
         ),
     }
-    def drop_info_lines(text: str) -> str:
+    def drop_certipy_noise(text: str) -> str:
         return "\n".join(
-            line for line in text.split("\n")
-            if not line.lstrip().startswith(("[*]", "[!]"))
-            or re.match(
-                r"^\s*(?:(?:\[\*\]|\[!\])\s*)?"
-                r"(?:Error|Warning|Failure|Failed|Could not|Unable|Incomplete)\b",
-                line,
-                re.IGNORECASE,
+            line for line in text.splitlines()
+            if not re.match(
+                r"^\s*(?:Certipy v\d.* - by .+|"
+                r"(?:\[!\]\s*)?Failed to connect to remote registry\. "
+                r"Service should be starting now\. Trying again\.\.\.)\s*$",
+                line, re.IGNORECASE,
             )
         ).strip("\n")
 
@@ -930,14 +919,14 @@ def run_adcs_checks(
         for record in evidence:
             if record.name != "adcs-find":
                 continue
-            stdout = drop_object_control_permissions(drop_info_lines(record.stdout))
-            stderr = record.stderr
+            stdout = drop_object_control_permissions(drop_certipy_noise(record.stdout))
+            stderr = drop_certipy_noise(record.stderr)
             if std_pass:
                 stdout = stdout.replace(std_pass, "[REDACTED]")
                 stderr = stderr.replace(std_pass, "[REDACTED]")
-            quiet = CheckEvidence(record.name, record.command, stdout, stderr)
+            quiet = CheckEvidence(record.name, record.command, stdout, "")
             finding.screenshot_steps.append(ScreenshotStep(
-                "AD CS configuration",
+                f"{', '.join(screenshot_assets)}: {finding.id.removeprefix('ADCS-')}",
                 format_check_evidence(
                     quiet,
                     (
@@ -947,7 +936,7 @@ def run_adcs_checks(
                         )
                         + (
                             f"\n(+{omitted_assets} more affected objects; "
-                            "see finding evidence table)"
+                            "listed in the commentary)"
                             if omitted_assets else ""
                         )
                     ),
@@ -956,16 +945,21 @@ def run_adcs_checks(
                 wide=True,
                 wrap=False,
             ))
-        finding.commentary_note_after_evidence = True
-        for record in evidence:
-            if record.name == "adcs-find" and record.stderr.strip():
-                error = record.stderr.strip()
-                if std_pass:
-                    error = error.replace(std_pass, "[REDACTED]")
+            diagnostics = [
+                line.strip() for line in stdout.splitlines()
+                if re.match(
+                    r"^\s*(?:(?:\[\*\]|\[!\])\s*)?"
+                    r"(?:Error|Warning|Failure|Failed|Could not|Unable|Incomplete)\b",
+                    line, re.IGNORECASE,
+                )
+            ] + [line.strip() for line in stderr.splitlines() if line.strip()]
+            if diagnostics:
+                diagnostic = "\n".join(dict.fromkeys(diagnostics))
                 finding.commentary_note = (
                     finding.commentary_note.rstrip()
-                    + f"\n\nCaptured command error: {_inline_code(error)}"
+                    + f"\n\nCertipy also reported: {_inline_code(diagnostic)}"
                 )
+        finding.commentary_note_after_evidence = True
     record_findings(findings)
 
 def run_ldap_info_checks(
@@ -1077,19 +1071,17 @@ def run_ldap_info_checks(
     if attributes:
         finding = load_finding("ldap_info", "LDAPINFO-001")
         definitions = load_finding_definition("ldap_info", "LDAPINFO-001")["settings"]
-        commentary = []
         remediation = []
         references = []
         for attribute in ("description", "info", "userPassword", "unixUserPassword"):
             if attribute not in attributes:
                 continue
             content = definitions[attribute]
-            commentary.append("- " + content["commentary"])
             remediation.append("- " + content["remediation"])
             references.extend(content["references"])
         finding.commentary = finding.commentary.format(
             operator=_inline_code(session_data["standard_user"]),
-        ).strip() + "\n\n" + "\n".join(commentary)
+        )
         finding.remediation = finding.remediation.strip() + "\n\n" + "\n".join(remediation)
         finding.references = list(dict.fromkeys(references))
         finding.evidence_table = EvidenceTable(
@@ -1277,6 +1269,7 @@ def run_coercion_checks(
             findings[0].screenshot_steps.append(ScreenshotStep(
                 "RPC interface reachability", screenshot_output,
                 (r"^Technique: (?P<hl>.+)$", r"^Result: (?P<hl>.+)$"),
+                wide=True, wrap=False,
             ))
 
     record_findings(findings)

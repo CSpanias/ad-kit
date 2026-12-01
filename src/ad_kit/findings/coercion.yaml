@@ -39,10 +39,10 @@ COERCE-001:
     turn this into a privilege-escalation or domain-compromise path.
 
   commentary_note: |
-    These results establish RPC interface reachability, not successful
-    authentication coercion. No coercion request was sent and no outbound
-    authentication or relay was attempted or observed. Exploitability depends
-    on the interface's behaviour and the availability of a suitable relay target.
+    The assessment stopped at authenticated RPC interface binds, without
+    sending coercion requests or attempting authentication relay. The
+    results therefore identify interfaces for further validation rather
+    than demonstrate an outbound authentication callback or a usable relay path.
 
   remediation: |
     To reduce the risk of authentication relay and coercion-based attack

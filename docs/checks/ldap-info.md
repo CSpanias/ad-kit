@@ -45,7 +45,8 @@ saved LDAP output retains the returned values.
 Screenshot evidence combines target and source context with up to five affected
 attribute previews in a compact output card, rather than a table. Additional
 affected attributes are counted, while the finding retains its full masked
-table. Account names and attribute names are highlighted; the existing value
+table, without duplicating its attribute types in commentary bullets.
+Account names and attribute names are highlighted; the existing value
 redaction is preserved. Routine bind, filter, and search-response diagnostics
 are omitted from the screenshot, while captured errors remain visible and
 the saved LDAP evidence is unchanged.

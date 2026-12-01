@@ -361,7 +361,27 @@ def run_tombstone_checks(
 
     if accessible_objects:
         finding = load_finding("tombstone", "TOMB-001")
-        finding.commentary = finding.commentary.format(operator=_inline_code(standard_user))
+        observations = [
+            f"{count_text(result['deleted_objects'])} deleted "
+            f"{count_form(result['deleted_objects'], 'object', 'objects')} "
+            f"from the {_inline_code(result['dc_hostname'])} DC"
+            for result in accessible_objects
+        ]
+        if len(accessible_objects) == 1:
+            result = accessible_objects[0]
+            dc_summary = (
+                f"The {_inline_code(result['dc_hostname'])} DC returned "
+                f"{count_text(result['deleted_objects'])} deleted "
+                f"{count_form(result['deleted_objects'], 'object', 'objects')}."
+            )
+        else:
+            dc_summary = (
+                "The queries returned " + ", ".join(observations[:-1])
+                + " and " + observations[-1] + "."
+            )
+        finding.commentary = finding.commentary.format(
+            operator=_inline_code(standard_user), dc_summary=dc_summary,
+        )
         finding.evidence_table = EvidenceTable(
             "The following DCs returned deleted objects:",
             ("Domain Controller", "Deleted Objects"),
@@ -369,6 +389,7 @@ def run_tombstone_checks(
              for result in accessible_objects],
         )
         finding.evidence_in_commentary = True
+        finding.show_evidence = False
         finding.commentary_note_after_evidence = True
         finding.show_affected_assets = False
         finding.affected_assets = sorted({result["dc_hostname"] for result in accessible_objects})
@@ -422,6 +443,7 @@ def run_tombstone_checks(
                         r"^Deleted objects returned: (?P<hl>\d+)$",
                         r"^  sAMAccountName: (?P<hl>.+)$",
                     ),
+                    wide=True, wrap=False,
                 ))
         findings.append(finding)
 

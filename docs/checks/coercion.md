@@ -37,7 +37,8 @@ The finding lists affected DCs and the reachable coercion interfaces for each
 host. When matching output is available, a screenshot shows the redacted
 command and a derived RPC-bind summary for one DC, with a count of any
 additional affected hosts. Technique names and reachability results are
-highlighted. The screenshot does not repeat NetExec's `VULNERABLE` label,
+highlighted, and long evidence lines remain unwrapped. The screenshot does
+not repeat NetExec's `VULNERABLE` label,
 which could otherwise imply a demonstrated coercion callback.
 Full evidence remains available on disk.
 

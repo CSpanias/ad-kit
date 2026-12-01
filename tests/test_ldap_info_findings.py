@@ -293,10 +293,9 @@ def test_ldap_info_finding_covers_only_observed_attributes(
     assert all("password note" not in cell and "example" not in cell
                for row in table.rows for cell in row)
     for attribute in ("description", "info", "userPassword", "unixUserPassword"):
-        assert (f"`{attribute}`" in finding.commentary) == (attribute in attributes)
         assert (f"`{attribute}`" in finding.remediation) == (attribute in attributes)
-    if attributes & {"userPassword", "unixUserPassword"}:
-        assert "does not establish that they are usable credentials" in finding.commentary
+    assert "The following attribute types" not in finding.commentary
+    assert "\n- " not in finding.commentary
     assert len(finding.references) == len(set(finding.references))
     for reference in finding.references:
         label, target = parse_reference_link(reference)

@@ -1652,7 +1652,7 @@ def run_pre2k_checks(
         screenshot_steps = []
         for record in evidence:
             if record.name == "pre2k":
-                title = "1. Finding pre-created accounts and requesting TGTs"
+                title = "1. Enumerating pre-created accounts and requesting TGTs"
                 output = format_check_evidence(record)
                 console.print(Text(title, style="bold cyan"))
                 console.print(output, markup=False, highlight=False)

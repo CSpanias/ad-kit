@@ -35,10 +35,7 @@ PRE2K-001:
     account's permissions.
 
   commentary_note: |
-    A candidate account's configuration alone does not establish that its
-    password is predictable. Successful TGT acquisition and subsequent LDAP
-    validation are reported separately; a TGT does not establish privileged
-    access or successful authentication to every domain service.
+    The acquired tickets were not used to attempt privilege escalation.
 
   remediation: |
     To mitigate the risk associated with pre-Windows 2000 computer account

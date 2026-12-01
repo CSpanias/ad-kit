@@ -74,7 +74,8 @@ def test_adcs_commentary_counts_unique_templates(monkeypatch):
     monkeypatch.setattr(adcs, "load_finding", load_finding)
     _, findings = adcs.adcs_check("dc", "example.test", "user", "password")
     by_id = {finding.id: finding for finding in findings}
-    assert "two certificate templates as affected" in by_id["ADCS-ESC1"].commentary
-    assert "one certificate template as potentially affected" in by_id["ADCS-ESC15"].commentary
+    assert "the certificate templates `First` and `Second` as affected" in by_id["ADCS-ESC1"].commentary
+    assert "the certificate template `First` as potentially affected" in by_id["ADCS-ESC15"].commentary
+    assert all(not finding.show_evidence for finding in findings)
     assert "Patch status" in by_id["ADCS-ESC15"].commentary_note
     assert all(finding.commentary_note_after_evidence for finding in findings)

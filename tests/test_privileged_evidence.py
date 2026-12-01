@@ -312,8 +312,9 @@ def test_adcs_excerpt_keeps_only_esc_specific_proof_fields():
 
 
 @pytest.mark.parametrize("esc", ["ESC1", "ESC8", "ESC15"])
+@pytest.mark.parametrize("diagnostic_stream", ["stdout", "stderr", "banner-only"])
 def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
-    monkeypatch, esc,
+    monkeypatch, esc, diagnostic_stream,
 ):
     from ad_kit.checks import adcs
 
@@ -331,13 +332,24 @@ def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
         "    Number of Authorized Signatures Required : 0\n"
         f"    [!] Vulnerabilities\n      {esc} : Configuration requires review.\n"
     )
+    banner = "Certipy v5.1.0 - by Oliver Lyak (ly4k)"
+    retry = "[!] Failed to connect to remote registry. Service should be starting now. Trying again..."
+    diagnostic = (
+        "[!] Error checking web enrollment: timed out (login-secret)"
+        if diagnostic_stream == "stdout"
+        else "[!] Could not retrieve optional configuration: login-secret"
+    )
+    output = retry + "\n" + output
+    if diagnostic_stream == "stdout":
+        output += diagnostic + "\n"
+    stderr = banner + ("\n" + diagnostic if diagnostic_stream == "stderr" else "")
     findings = []
+    records = []
 
     def run(name, _command):
-        append_captured_evidence([CheckEvidence(
-            name, ["certipy", "find"], output,
-            "[!] Could not retrieve optional configuration: login-secret",
-        )])
+        record = CheckEvidence(name, ["certipy", "find"], output, stderr)
+        records.append(record)
+        append_captured_evidence([record])
         return output
 
     monkeypatch.setattr(adcs, "run_check", run)
@@ -350,11 +362,20 @@ def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
     finding, = findings
     step, = finding.screenshot_steps
     assert step.table is None and not step.wrap
+    assert step.title == f"TestObject: {esc}"
     assert "TestObject" in step.output and f"{esc} :" in step.output
-    assert "Could not retrieve optional configuration" in step.output
+    assert "Could not retrieve" not in step.output
+    assert "timed out" not in step.output
+    assert banner not in step.output and retry not in step.output
+    assert "[stderr]" not in step.output
     assert "login-secret" not in step.output
     assert "login-secret" not in finding.commentary_note
-    assert "Captured command error:" in finding.commentary_note
+    assert banner not in finding.commentary_note and retry not in finding.commentary_note
+    assert ("Certipy also reported:" in finding.commentary_note) == (diagnostic_stream != "banner-only")
+    if diagnostic_stream != "banner-only":
+        assert diagnostic.replace("login-secret", "[REDACTED]") in finding.commentary_note
+    assert f"`TestObject` as {'potentially ' if esc == 'ESC15' else ''}affected" in finding.commentary
+    assert records[0].stdout == output and records[0].stderr == stderr
     assert not finding.technical_details
     assert finding.commentary_note_after_evidence
     assert "screenshot-card--probe" in render_html([finding])

@@ -315,9 +315,41 @@ def test_tombstone_screenshot_shows_readable_objects_without_query_noise(
     ))
     assert not finding.technical_details
     assert finding.evidence_table.rows == [("DC1", str(object_count))]
+    assert not finding.show_evidence
+    assert step.wide and not step.wrap
+    count = "one deleted object" if object_count == 1 else "seven deleted objects"
+    assert f"The `DC1` DC returned {count}." in finding.commentary
     assert ("(+2 more deleted objects)" in step.output) == (object_count == 7)
     assert "alice5" not in step.output
     assert "Warning: optional attribute unavailable" in step.output
+
+
+def test_tombstone_commentary_reports_each_dc_count_without_a_table(monkeypatch):
+    findings = []
+    counts = {"1": 1, "2": 12, "3": 0}
+    monkeypatch.setattr(unauthenticated, "console", Console(file=StringIO()))
+    monkeypatch.setattr(unauthenticated, "print_section", lambda *_args: None)
+    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(unauthenticated, "track_items", lambda items, _label: items)
+    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
+        "dc_ips": list(counts), "standard_user": "tester", "domain": "example.test",
+    })
+    monkeypatch.setattr(unauthenticated, "tombstone_check", lambda ip, *_args: {
+        "dc_hostname": f"DC{ip}", "deleted_objects": counts[ip],
+        "sam_account_names": [], "status": "Enumerated",
+    })
+    monkeypatch.setattr(unauthenticated, "record_findings", findings.extend)
+
+    unauthenticated.run_tombstone_checks("secret")
+
+    finding, = findings
+    commentary = format_finding_sections(finding)["Commentary"]
+    assert "one deleted object from the `DC1` DC and 12 deleted objects from the `DC2` DC." in commentary
+    assert "DC3" not in commentary
+    assert "Domain Controller | Deleted Objects" not in commentary
+    assert "The following DCs" not in commentary
+    assert "sAMAccountName" not in finding.commentary_note
+    assert finding.affected_assets == ["DC1", "DC2"]
 
 
 def test_technical_details_inline_code_handles_backticks_and_line_breaks():

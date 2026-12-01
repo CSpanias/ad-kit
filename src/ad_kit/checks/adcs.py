@@ -12,7 +12,7 @@ import re
 
 from ad_kit.core.checks import run_check
 from ad_kit.core.finding import EvidenceTable, Finding
-from ad_kit.core.findings import format_counted_commentary, load_finding
+from ad_kit.core.findings import load_finding
 from ad_kit.core.util import count_form
 
 SUPPORTED_ESC_FINDINGS = {
@@ -152,16 +152,22 @@ def adcs_check(
         if not results[esc]:
             continue
 
+        assets = sorted(set(results[esc]))
+        names = [f"`{asset}`" for asset in assets]
+        named_objects = (
+            " and ".join(names) if len(names) <= 2
+            else ", ".join(names[:-1]) + ", and " + names[-1]
+        )
+        object_type = (
+            count_form(len(assets), "certification authority", "certification authorities")
+            if esc == "ESC8" else count_form(len(assets), "certificate template", "certificate templates")
+        )
         finding = load_finding("adcs", finding_id)
-        if esc != "ESC8":
-            format_counted_commentary(
-                finding, len(results[esc]), "template", "templates", operator=username,
-            )
-        else:
-            finding.commentary = finding.commentary.format(operator=username)
+        finding.commentary = finding.commentary.format(
+            operator=username, affected_objects=f"the {object_type} {named_objects}",
+        )
         finding.commentary_note_after_evidence = True
 
-        assets = sorted(set(results[esc]))
         if esc == "ESC8":
             kind = count_form(len(assets), "Certification Authority", "Certification Authorities")
             column = "Certification Authority"
@@ -175,6 +181,7 @@ def adcs_check(
             [(asset,) for asset in assets],
         )
         finding.evidence_in_commentary = True
+        finding.show_evidence = False
 
         findings.append(finding)
 

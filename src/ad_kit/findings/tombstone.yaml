@@ -16,17 +16,15 @@ TOMB-001:
     Impacket's `LDAPConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     over Lightweight Directory Access Protocol (LDAP) to query the Deleted
-    Objects container on the assessed Domain Controllers (DCs). Deleted
-    objects were returned from the DCs listed below.
+    Objects container on the assessed Domain Controllers (DCs). {dc_summary}
 
     Access beyond an account's approved role can expose historical directory
     information useful for reconnaissance. The significance depends on the
     returned attributes and whether this access has an authorised business purpose.
 
   commentary_note: |
-    The query was read-only. No objects were restored, modified, or deleted,
-    and read access does not establish permission to restore them. Some
-    returned objects do not retain a `sAMAccountName` value.
+    The query was read-only: no objects were restored, modified, or deleted,
+    and the observed read access does not establish permission to restore them.
 
   remediation: |
     Review the permissions on the Deleted Objects container and restrict

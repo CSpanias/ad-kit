@@ -31,8 +31,11 @@ detects ESC classes. It detects the common ESC classes (ESC1, ESC2, ESC3, ESC4,
 ESC6, ESC8, ESC9, ESC10, ESC13, ESC15, ESC16, ESC17) and reports findings for
 the supported set of ESC1, ESC8, and ESC15.
 
-Each finding explains the configuration and conditional impact before the
+Each finding introduces AD CS and ESC attack vectors, then describes the
 authenticated operator's Certipy enumeration and observed classification.
+Affected templates or authorities are named in that sentence rather than
+repeated in a separate report list. The vector-specific explanation and
+conditional impact follow the observation.
 Closing notes distinguish configuration indicators from exploitation:
 no certificate requests, impersonation, or relay are performed. In
 particular, the ESC15 classification does not independently establish the
@@ -41,7 +44,11 @@ certification authority's patch status.
 Screenshot evidence retains the redacted command and ESC-specific captured
 fields, with affected-object sampling and explicit omission counts. Soft-grey
 cards and amber proof highlights match the other report findings. Long
-configuration lines remain unwrapped, and captured errors remain visible.
+configuration lines remain unwrapped, and each card is labelled with its
+affected object names and ESC classification. Version banners and transient
+remote-registry retry messages are omitted. Genuine errors and timeouts are
+retained in the closing note rather than the proof screenshot; full captured
+output remains unchanged.
 Remediation uses a direct introduction followed by action bullets.
 
 ## How it works

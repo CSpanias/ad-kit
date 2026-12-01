@@ -22,21 +22,27 @@ ADCS-ESC1:
 
   commentary: |
     Active Directory Certificate Services (AD CS) uses certificate templates
-    to control enrolment and certificate contents. ESC1 describes a combination
-    of settings that permits a low-privileged enrollee to supply another
-    account's identity when requesting an authentication-capable certificate,
-    without effective approval or signature requirements.
+    to control who can enrol and what issued certificates contain. Certificates
+    trusted for authentication can act as alternative credentials within
+    Active Directory.
 
-    Where certificate issuance and account mapping permit impersonation, an
-    attacker could authenticate as another account without its password.
-    The impact depends on that account's privileges and may extend to domain
-    compromise; issued certificates can also retain value until revoked or expired.
+    Misconfigurations in templates, certification authorities, or enrolment
+    services can create privilege-escalation paths commonly classified as
+    ESC attack vectors. These can allow certificates to be obtained or used
+    beyond the requester's intended permissions.
 
     The operator authenticated as `{operator}` (standard user) and used
     Certipy's `find` command
     ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
     to enumerate certification authorities and certificate templates.
-    Certipy classified {count} certificate {subject} as affected by ESC1.
+    Certipy classified {affected_objects} as affected by ESC1.
+
+    ESC1 arises when a low-privileged enrollee can supply another account's
+    identity in an authentication-capable certificate request without effective
+    approval or signature requirements. Where issuance and account mapping
+    permit impersonation, this could allow authentication as the target
+    account without its password, with impact extending to domain compromise
+    if a sufficiently privileged identity can be impersonated.
 
   commentary_note: |
     The classification is based on enumerated configuration and enrolment
@@ -72,21 +78,26 @@ ADCS-ESC8:
 
   commentary: |
     Active Directory Certificate Services (AD CS) can expose web enrolment
-    services that accept NT LAN Manager (NTLM) authentication. ESC8 describes
-    the relay risk when these services lack effective protections against
-    relayed authentication, including Extended Protection for Authentication (EPA).
+    services that accept NT LAN Manager (NTLM) authentication. Certificates
+    issued through these services may be trusted for domain authentication.
 
-    An attacker who obtains a suitable inbound NTLM authentication could
-    relay it to an enrolment endpoint and request a certificate for that
-    identity. If issuance and authentication succeed, the certificate could
-    provide access as the relayed account, potentially including a privileged
-    computer or Domain Controller (DC) account.
+    Weaknesses in AD CS configuration can create privilege-escalation paths
+    commonly classified as ESC attack vectors. These include template
+    misconfigurations and enrolment services that accept relayed authentication.
 
     The operator authenticated as `{operator}` (standard user) and used
     Certipy's `find` command
     ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
     to enumerate certification authorities and their enrolment configuration.
-    Certipy reported the authorities listed below as affected by ESC8.
+    Certipy classified {affected_objects} as affected by ESC8.
+
+    ESC8 describes the relay risk when enrolment services lack effective
+    protections against relayed authentication, including Extended Protection
+    for Authentication (EPA). An attacker who obtains suitable inbound NTLM
+    authentication could relay it to an enrolment endpoint and request a
+    certificate for that identity. If issuance and authentication succeed,
+    this could provide access as the relayed account, potentially including
+    a privileged computer or Domain Controller (DC) account.
 
   commentary_note: |
     This finding records Certipy's configuration assessment, not a demonstrated
@@ -127,21 +138,27 @@ ADCS-ESC15:
 
   commentary: |
     Active Directory Certificate Services (AD CS) supports legacy version-one
-    certificate templates. ESC15 concerns arbitrary application policy
-    injection through affected templates, as described in CVE-2024-49019.
-    On an unpatched certification authority, an enrollee may be able to obtain
-    a certificate with authentication capabilities the template was not intended to grant.
+    certificate templates. Template settings and certification-authority
+    behaviour determine who can obtain certificates and how they can be used.
 
-    If the resulting certificate can be mapped to another account, it could
-    support impersonation and further access without that account's password.
-    The impact depends on enrolment rights, the issued certificate, and the
-    authentication and mapping rules applied by the target service.
+    Weaknesses in these controls can create privilege-escalation paths commonly
+    classified as ESC attack vectors. A template's configuration and the
+    issuing authority's behaviour both influence whether a path is exploitable.
 
     The operator authenticated as `{operator}` (standard user) and used
     Certipy's `find` command
     ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
     to enumerate certification authorities and certificate templates.
-    Certipy classified {count} certificate {subject} as potentially affected by ESC15.
+    Certipy classified {affected_objects} as potentially affected by ESC15.
+
+    ESC15 concerns arbitrary application policy injection through affected
+    templates, as described in CVE-2024-49019. On an unpatched certification
+    authority, an enrollee may be able to obtain a certificate with
+    authentication capabilities the template was not intended to grant.
+    If the certificate can be mapped to another account, it could support
+    impersonation without that account's password. The impact depends on
+    enrolment rights, the issued certificate, and the target service's
+    authentication and mapping rules.
 
   commentary_note: |
     Template configuration alone does not establish that the certification

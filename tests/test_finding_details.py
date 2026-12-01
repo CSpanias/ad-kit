@@ -678,7 +678,7 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
     assert all(row[4] == "dc.example.test" for row in validations)
     assert "LDAP Validation" in text and "Unknown" in text
     assert "PC1$: TGT successfully obtained." in text
-    assert "1. Finding pre-created accounts and requesting TGTs" in text
+    assert "1. Enumerating pre-created accounts and requesting TGTs" in text
     assert "2. Validating TGTs against LDAP" in text
     assert "\x1b[48;2;255;255;204m" not in text
     assert text.count("2. Validating TGTs against LDAP") == 1
@@ -703,7 +703,7 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
     preview = html.split('<details class="screenshot-preview">')[1]
     preview = preview.split("</details>")[0]
     assert preview.count('class="screenshot-card screenshot-card--probe"') == 1
-    assert "1. Finding pre-created accounts and requesting TGTs" in preview
+    assert "1. Enumerating pre-created accounts and requesting TGTs" in preview
     step = recorded[0].screenshot_steps[0]
     assert step.table is None
     assert "Account: PC1$\nTGT request: Successful" in step.output
@@ -1480,6 +1480,8 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, host_count, 
     assert "password" not in text
     if host_count:
         assert len(recorded[0].screenshot_steps) == 1
+        assert recorded[0].screenshot_steps[0].wide
+        assert not recorded[0].screenshot_steps[0].wrap
         assert len(screenshot_card_image_pages(recorded[0])) == 1
         preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
         preview = preview.split("</details>")[0]
@@ -1530,7 +1532,7 @@ def test_coercion_methods_are_shown_for_each_host(monkeypatch):
     assert "<li>DC1: PetitPotam, PrinterBug</li>" in html
     assert "<li>DC2: DFSCoerce</li>" in html
     assert not finding.technical_details
-    assert "No coercion request was sent" in finding.commentary_note
+    assert "without\nsending coercion requests" in finding.commentary_note
     assert "Technical details" not in integration_finding(finding)["description"]
     assert "**Note**:" in markdown
     assert '<h4>Technical details</h4>' not in html

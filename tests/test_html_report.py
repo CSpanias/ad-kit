@@ -464,6 +464,8 @@ def test_remaining_findings_have_operator_method_notes_and_action_bullets(catego
     finding.commentary = finding.commentary.format(
         operator="`tester`" if category == "tombstone" else "tester",
         count="one", subject="template",
+        affected_objects="the certificate template `TestTemplate`",
+        dc_summary="The `DC1` DC returned one deleted object.",
     )
     paragraphs = finding.commentary.strip().split("\n\n")
     assert "The operator" not in paragraphs[0]
