@@ -10,7 +10,8 @@ Neither introduction is included in the JSON integration export.
 
 Each finding has a collapsed **Screenshot evidence** view. Where available, it
 shows captured probe output, with sensitive Lightweight Directory Access Protocol (LDAP) attribute values redacted.
-Writable logon scripts appear as separate steps within the finding's card. If
+Writable logon script evidence shows a representative assignment, with
+additional writable scripts counted. If
 screenshot-ready output is unavailable, the view says so rather than presenting
 report prose as probe output. These views contain assessment data and should be
 handled like the rest of the report. Other report sections and saved evidence
@@ -30,8 +31,8 @@ Captured cards can optionally be exported as PNG images with
 | NOPAC | NoPAC vulnerability (NOPAC-001) |
 | DNS | Domain Name System (DNS) record creation (DNS-001) |
 | SCRIPT | Script path write access (SCRIPT-001) |
-| PRIV | Privileged groups/accounts (PRIV-001 to PRIV-005) |
-| DELEG | Delegation (DELEG-001 to DELEG-003) |
+| PRIV | Privileged groups/accounts (PRIV-001, PRIV-003, PRIV-004, PRIV-005) |
+| DELEG | Delegation (DELEG-001 to DELEG-004) |
 | PASS | Password policy and password-not-required accounts (PASS-001 to PASS-002) |
 | LDAPINFO | LDAP info exposure (LDAPINFO-001) |
 | COERCE | Authentication coercion (COERCE-001) |
