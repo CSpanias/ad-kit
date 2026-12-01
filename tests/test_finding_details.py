@@ -62,6 +62,8 @@ def test_roasting_report_text_distinguishes_capture_and_discovery(category, find
     else:
         assert "without authentication" in commentary
         assert "password recovery was not" in finding.commentary_note
+        assert finding.commentary_note.startswith("Offline password cracking")
+        assert "Screenshot evidence" not in finding.commentary_note
     assert "Offline" in finding.commentary_note
     assert "the following actions are recommended" not in finding.remediation
     assert all(" - " in parse_reference_link(ref)[0] for ref in finding.references)

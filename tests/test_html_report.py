@@ -363,8 +363,11 @@ def test_privileged_roasting_commentary_links_the_script_and_reads_independently
     format_counted_commentary(finding, 2, "account", "accounts", operator="tester")
     commentary = " ".join(finding.commentary.split())
     report = html.render_html([finding])
+    url = f"https://github.com/fortra/impacket/blob/master/examples/{script}"
+    assert f"`{script}` ([{url}]({url}))" in commentary
     assert (
-        f'<a href="https://github.com/fortra/impacket/blob/master/examples/{script}"'
+        f'`{script}` (<a href="{url}" target="_blank" '
+        f'rel="noopener noreferrer">{url}</a>)'
     ) in report
     assert "also identified" not in commentary
     assert not finding.remediation.startswith("In addition")

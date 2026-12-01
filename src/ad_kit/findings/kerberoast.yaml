@@ -77,7 +77,8 @@ KERB-002:
 
   commentary: |
     The operator authenticated as `{operator}` (standard user) and used
-    Impacket's [GetUserSPNs.py](https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py)
+    Impacket's `GetUserSPNs.py`
+    ([https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py](https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py))
     to enumerate Service Principal Names (SPNs) in Active Directory (AD) over
     the Lightweight Directory Access Protocol (LDAP). Correlation of the
     returned accounts with monitored privileged group memberships identified

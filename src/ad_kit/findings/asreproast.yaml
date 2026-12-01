@@ -47,9 +47,7 @@ ASREP-001:
     recovery.
 
   commentary_note: |
-    Screenshot evidence retains the hash format and the first three hash
-    characters; the remaining response material is redacted. Offline
-    password cracking was not performed, so password recovery was not
+    Offline password cracking was not performed, so password recovery was not
     demonstrated.
 
   remediation: |
@@ -90,8 +88,8 @@ ASREP-002:
     pre-authentication and belonging to monitored privileged Active Directory
     groups.
 
-    The operator used Impacket's
-    [GetNPUsers.py](https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py)
+    The operator used Impacket's `GetNPUsers.py`
+    ([https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py](https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py))
     to request Authentication Service Responses (AS-REPs) for the affected
     accounts without authentication. Their privileged group memberships were
     established separately through Lightweight Directory Access Protocol (LDAP)
@@ -105,9 +103,7 @@ ASREP-002:
     administrative rights; the effective permissions should be reviewed.
 
   commentary_note: |
-    Screenshot evidence retains the hash format and the first three hash
-    characters; the remaining response material is redacted. Offline
-    password cracking was not performed, so password recovery was not
+    Offline password cracking was not performed, so password recovery was not
     demonstrated.
 
   remediation: |
