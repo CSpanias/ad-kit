@@ -39,7 +39,19 @@ The console lists affected settings, accounts and attributes in one table with
 a masked value preview: the first four characters followed by `[REDACTED]`, or
 just `[REDACTED]` for values of four characters or fewer. If a password
 attribute result cannot be parsed, the table directs the user to the saved
-evidence. Finding evidence and saved LDAP output retain the full values.
+evidence. The finding's affected-attribute table also uses masked previews;
+saved LDAP output retains the returned values.
+
+Screenshot evidence combines captured query context with up to five affected
+attribute previews in a compact output card, rather than a table. Additional
+affected attributes are counted, while the finding retains its full masked
+table. Account names and attribute names are highlighted; the existing value
+redaction is preserved.
+
+The finding explains directory attribute access and its risks before describing
+the operator's authenticated search. The operator's username and linked
+Impacket class appear in the commentary, with limitations after the evidence
+as a closing note instead of a separate Technical details section.
 
 ## How it works
 

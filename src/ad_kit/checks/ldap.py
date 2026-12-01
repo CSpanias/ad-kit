@@ -33,8 +33,6 @@ from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
 from ad_kit.core.util import (
-    count_form,
-    count_text,
     escape_evidence_value,
     parallel_items,
     require_session,
@@ -473,37 +471,6 @@ def _channel_binding(
     return _UNKNOWN, evidence
 
 
-def _anonymous_user_summary(results: list[LDAPResult]) -> str:
-    confirmed = sum(
-        1 for result in results
-        if (users := result["anonymous_users"]) is not None and users > 0
-    )
-    empty = sum(result["anonymous_users"] == 0 for result in results)
-    unknown = sum(result["anonymous_users"] is None for result in results)
-
-    def controllers(count: int) -> str:
-        return f"{count_text(count)} {count_form(count, 'domain controller', 'domain controllers')}"
-
-    if confirmed and confirmed == len(results):
-        scope = count_form(
-            confirmed, "the affected domain controller", "all affected domain controllers"
-        )
-        return f"Anonymous user account enumeration was confirmed on {scope}."
-
-    sentences = []
-    if confirmed:
-        sentences.append(
-            f"Anonymous user account enumeration was confirmed on {controllers(confirmed)}."
-        )
-    if empty:
-        sentences.append(f"No user accounts were returned on {controllers(empty)}.")
-    if unknown:
-        sentences.append(
-            f"Anonymous user enumeration could not be confirmed on {controllers(unknown)}."
-        )
-    return " ".join(sentences)
-
-
 def _check_controller(
     dc_hostname: str, domain: str, dns_server: str,
 ) -> tuple[LDAPResult, list[tuple[str, str]], list[CheckEvidence]]:
@@ -662,16 +629,6 @@ def ldap_check() -> tuple[list[LDAPResult], list[Finding]]:
                 finding, len(affected), "Domain Controller (DC)", "Domain Controllers (DCs)"
             )
             finding.show_assets_introduction = False
-            if finding_id == "LDAP-003":
-                affected_results = [
-                    result for result in results
-                    if result["anonymous_bind"] == "[red]✗ Permitted[/red]"
-                ]
-                head, marker, tail = finding.commentary.rpartition("During the assessment")
-                finding.commentary = (
-                    head.rstrip() + " " + _anonymous_user_summary(affected_results)
-                    + "\n\n" + marker + tail
-                )
             finding.affected_assets.extend(affected)
             findings.append(finding)
 

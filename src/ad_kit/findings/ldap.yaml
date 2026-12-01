@@ -27,10 +27,17 @@ LDAP-001:
     traffic or relay another user's authentication to the directory service.
     Depending on the account's privileges and other security controls,
     successful exploitation could lead to unauthorised access or changes to
-    directory information. The setting does not establish that all LDAP
-    traffic is unsigned or that an attack has occurred.
+    directory information.
 
-    During the assessment, the following {assets} did not require LDAP signing:
+    The operator used Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    to attempt unsigned NTLM/SASL LDAP binds with an empty username and
+    password. During the assessment, {count} {subject} accepted these unsigned
+    binds and did not require LDAP signing:
+
+  commentary_note: |
+    Acceptance of an unsigned bind does not establish that all LDAP traffic
+    was unsigned. An authentication relay attack was not attempted.
 
   remediation: |
     Require Lightweight Directory Access Protocol (LDAP) signing on affected
@@ -47,9 +54,9 @@ LDAP-001:
       incompatible clients.
 
   references:
-    - https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/ldap-signing
-    - https://learn.microsoft.com/en-us/troubleshoot/windows-server/identity/enable-ldap-signing-in-windows-server
-    - https://techcommunity.microsoft.com/blog/coreinfrastructureandsecurityblog/active-directory-hardening-series---part-3-–-enforcing-ldap-signing/4066233
+    - "[Microsoft - LDAP signing overview for Active Directory Domain Services](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/ldap-signing)"
+    - "[Microsoft - How to enable LDAP signing in Windows Server](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/enable-ldap-signing-in-windows-server)"
+    - "[Microsoft - Active Directory Hardening Series - Part 3 – Enforcing LDAP Signing](https://techcommunity.microsoft.com/blog/coreinfrastructureandsecurityblog/active-directory-hardening-series---part-3-–-enforcing-ldap-signing/4066233)"
 
 
 LDAP-002:
@@ -67,11 +74,21 @@ LDAP-002:
     intercept suitable authentication may be able to relay it to an LDAP
     service over TLS. Depending on the account's privileges and other security
     controls, successful relay could lead to unauthorised access or changes
-    to directory information. The setting alone does not establish that relay
-    has occurred or that a particular attack will succeed.
+    to directory information.
 
-    During the assessment, LDAP channel binding was not enforced on the following
-    {assets}:
+    The operator used Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    to compare responses to LDAPS NTLM binds with missing and invalid channel
+    binding tokens, using a randomly generated test identity and password.
+    During the assessment, {count} {subject} returned responses consistent
+    with LDAP channel binding not being enforced:
+
+  commentary_note: |
+    Channel binding enforcement was inferred from server responses rather
+    than a review of the configured policy. The generated test identity was
+    not a validated domain account, and the responses do not demonstrate
+    successful authentication or relay. These probes may have generated
+    failed-logon events. An authentication relay attack was not attempted.
 
   remediation: |
     Enforce Lightweight Directory Access Protocol (LDAP) channel binding on
@@ -89,9 +106,9 @@ LDAP-002:
       for incompatible clients after changes.
 
   references:
-    - https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/ldap-signing#how-ldap-channel-binding-works
-    - https://techcommunity.microsoft.com/blog/coreinfrastructureandsecurityblog/active-directory-hardening-series---part-5-–-enforcing-ldap-channel-binding/4235497
-    - https://support.microsoft.com/en-us/topic/kb4034879-use-the-ldapenforcechannelbinding-registry-entry-to-make-ldap-authentication-over-ssl-tls-more-secure-e9ecfa27-5e57-8519-6ba3-d2c06b21812e
+    - "[Microsoft - LDAP signing overview for Active Directory Domain Services](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/ldap-signing)"
+    - "[Microsoft - Active Directory Hardening Series - Part 5 – Enforcing LDAP Channel Binding](https://techcommunity.microsoft.com/blog/coreinfrastructureandsecurityblog/active-directory-hardening-series---part-5-–-enforcing-ldap-channel-binding/4235497)"
+    - "[Microsoft - KB4034879: Use the LdapEnforceChannelBinding registry entry to make LDAP authentication over SSL/TLS more secure](https://support.microsoft.com/en-us/topic/kb4034879-use-the-ldapenforcechannelbinding-registry-entry-to-make-ldap-authentication-over-ssl-tls-more-secure-e9ecfa27-5e57-8519-6ba3-d2c06b21812e)"
 
 
 LDAP-003:
@@ -107,11 +124,20 @@ LDAP-003:
     Where anonymous directory searches are permitted, an unauthenticated user
     may be able to enumerate accounts, groups, or other objects. This
     information could reveal naming conventions and potential targets for
-    further attacks. A successful anonymous bind alone does not establish that
-    directory searches or user enumeration are permitted; these require
-    separate verification.
+    password guessing or social engineering.
 
-    During the assessment, the following {assets} permitted anonymous LDAP binds:
+    The operator used Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    to establish NTLM/SASL LDAP sessions with an empty username and password
+    and perform paged searches for user accounts. During the assessment,
+    {count} {subject} permitted anonymous LDAP binds and returned user
+    accounts:
+
+  commentary_note: |
+    Anonymous user account enumeration was confirmed by returned user entries,
+    not bind acceptance alone. Access to other directory object types and
+    directory modification were not assessed. No directory objects or
+    attribute values were modified.
 
   remediation: |
     Restrict anonymous Lightweight Directory Access Protocol (LDAP) access to
@@ -127,4 +153,4 @@ LDAP-003:
       confirm that access is appropriately restricted.
 
   references:
-    - https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/anonymous-ldap-operations-active-directory-disabled
+    - "[Microsoft - Anonymous LDAP operations to Active Directory are disabled on domain controllers](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/anonymous-ldap-operations-active-directory-disabled)"

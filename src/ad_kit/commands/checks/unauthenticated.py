@@ -66,36 +66,6 @@ def _inline_code(value: str) -> str:
     return f"{fence}{padding}{value}{padding}{fence}"
 
 
-def _set_ldap_technical_details(
-    finding: Finding, details: list[tuple[str, str]], accounts: list[str] | None = None,
-) -> None:
-    lines = []
-    for label, value in details:
-        if not value:
-            continue
-        if label == "Returned accounts" and accounts is not None:
-            limit = (
-                _SCREENSHOT_LIMIT if len(accounts) <= _SCREENSHOT_LIMIT else _SCREENSHOT_LIMIT - 1
-            )
-            text = ", ".join(_inline_code(account) for account in accounts[:limit])
-            if len(accounts) > limit:
-                text += f" (+{len(accounts) - limit} more accounts)"
-        elif label == "Search response" and value.startswith("success; "):
-            text = f"{_inline_code('success;')} ({value[len('success; '):]})"
-        elif label == "Channel binding test":
-            text = re.sub(
-                r"(?<=test identity )\S+",
-                lambda match: _inline_code(match.group()),
-                value,
-            )
-        elif label in {"Bind", "LDAP signing", "Method"}:
-            text = value
-        else:
-            text = _inline_code(value)
-        lines.append(f"- {label}: {text}")
-    finding.technical_details = "\n".join(lines)
-
-
 def _lines_with_prefixes(output: str, prefixes: tuple[str, ...]) -> list[tuple[str, str]]:
     details = []
     for line in output.splitlines():
@@ -104,33 +74,6 @@ def _lines_with_prefixes(output: str, prefixes: tuple[str, ...]) -> list[tuple[s
                 details.append((prefix.rstrip(": "), line[len(prefix):].strip()))
                 break
     return details
-
-
-def _screenshot_table(
-    title: str,
-    columns: tuple[str, ...],
-    rows: Sequence[tuple[str, ...]],
-    *,
-    output: str = "",
-    highlighted_rows: tuple[int, ...] = (),
-    omission_note: str = "",
-) -> ScreenshotStep:
-    note = omission_note
-    if len(rows) > _SCREENSHOT_LIMIT:
-        row_note = f"+{len(rows) - _SCREENSHOT_LIMIT} more rows not shown."
-        note = " ".join(part for part in (row_note, omission_note) if part)
-    return ScreenshotStep(
-        title,
-        output,
-        highlighted_rows=highlighted_rows,
-        table=EvidenceTable(
-            "",
-            columns,
-            [tuple(row) for row in rows],
-            display_limit=_SCREENSHOT_LIMIT,
-            omission_note=note,
-        ),
-    )
 
 
 def _unquote_evidence(value: str) -> str:
@@ -155,14 +98,6 @@ def _ldap_objects(output: str) -> tuple[list[str], list[dict[str, str]]]:
         else:
             context.append(line)
     return context, objects
-
-
-def _shown_values(values: list[str], noun: str) -> str:
-    shown = values[:_SCREENSHOT_LIMIT]
-    if len(values) > _SCREENSHOT_LIMIT:
-        shown = values[:_SCREENSHOT_LIMIT - 1]
-        shown.append(f"(+{len(values) - len(shown)} more {noun})")
-    return "\n".join(shown) if shown else "None returned"
 
 
 def _show_anonymous_evidence(
@@ -290,130 +225,54 @@ def run_ldap_checks() -> None:
     _show_anonymous_evidence(evidence, ldap_results, "ldap")
 
     for finding in ldap_findings:
+        finding.commentary_note_after_evidence = True
         prefix = "ldap-anonymous-users-" if finding.id == "LDAP-003" else "ldap-"
         names = {f"{prefix}{host}" for host in finding.affected_assets}
         matching = [record for record in evidence if record.name in names]
         if matching:
             record = matching[0]
-            target = next(
-                (line for line in record.stdout.splitlines() if line.startswith("Target: ")),
-                "",
-            )
+            lines = record.stdout.splitlines()
             extra_dcs = len(finding.affected_assets) - 1
-            screenshot_context = target
-            if extra_dcs > 0:
-                screenshot_context += f"\n(+{extra_dcs} more DCs)"
             if finding.id == "LDAP-003":
-                lines = record.stdout.splitlines()
-                users_index = next(
-                    (index for index, line in enumerate(lines) if line == "Users:"), None
-                )
-                users = []
-                if users_index is not None:
-                    users = [
-                        line.strip() for line in lines[users_index + 1:]
-                        if line.startswith("  ")
-                    ]
-                row_values = _lines_with_prefixes(
-                    record.stdout,
-                    ("Target: ", "Bind: ", "Bind response: ", "Filter: ",
-                     "Search response: ", "Response: "),
-                )
-                result_rows = [
-                    pair for pair in row_values if pair[0] in {"Bind response", "Search response"}
-                ]
-                screenshot_rows = [(label, value) for label, value in result_rows]
-                user_row = len(screenshot_rows)
-                screenshot_rows.append(("Returned accounts", _shown_values(users, "accounts")))
-                finding.screenshot_steps.append(_screenshot_table(
-                    finding.title,
-                    ("Evidence", "Observed value"),
-                    screenshot_rows,
-                    output="\n".join(filter(None, (
-                        screenshot_context,
-                        *(
-                            line for line in lines
-                        if line.startswith(("Bind: ", "Filter: "))
-                        ),
-                    ))),
-                    highlighted_rows=tuple(
-                        index for index, (label, _) in enumerate(screenshot_rows)
-                        if label in {"Bind response", "Search response"}
-                    ) + (user_row,),
-                ))
-                details = row_values
-                if users:
-                    details.append(("Returned accounts", _shown_values(users, "accounts")))
-                details.extend(
-                    ("Error", line[len("Error: "):])
-                    for line in lines if line.startswith("Error: ")
+                excerpt = cap_listing(record.stdout, limit=_SCREENSHOT_LIMIT)
+                highlights = (
+                    r"^Bind response: (?P<hl>success)$",
+                    r"^Search response: (?P<hl>success; \d+ user entries returned)$",
+                    r"^  (?P<hl>(?!\(\+\d+ more\)$).+)$",
                 )
             else:
-                if finding.id == "LDAP-001":
-                    record_lines = record.stdout.splitlines()
-                    signing_index = next(
-                        (
-                            index for index, line in enumerate(record_lines)
-                            if line.startswith("LDAP signing: ")
-                        ),
-                        None,
-                    )
-                    screenshot_rows = []
-                    if signing_index is not None:
-                        screenshot_rows.append((
-                            "LDAP signing",
-                            record_lines[signing_index][len("LDAP signing: "):],
-                        ))
-                        if (
-                            signing_index + 1 < len(record_lines)
-                            and record_lines[signing_index + 1].startswith("Response: ")
-                        ):
-                            screenshot_rows.append((
-                                "Response",
-                                record_lines[signing_index + 1][len("Response: "):],
-                            ))
-                else:
-                    lines = record.stdout.splitlines()
-                    screenshot_rows = []
-                    for index, line in enumerate(lines):
-                        if line.startswith("Channel binding: "):
-                            screenshot_rows.append((
-                                "Channel binding test", line[len("Channel binding: "):]
-                            ))
-                            if index + 1 < len(lines) and lines[index + 1].startswith("Response: "):
-                                screenshot_rows.append((
-                                    "Response",
-                                    lines[index + 1][len("Response: "):],
-                                ))
-                    screenshot_rows.extend(_lines_with_prefixes(
-                        record.stdout,
-                        ("Channel binding result: ",
-                         "Channel binding responses were inconclusive: "),
-                    ))
-                finding.screenshot_steps.append(_screenshot_table(
-                    finding.title,
-                    ("Evidence", "Observed value"),
-                    screenshot_rows,
-                    output=screenshot_context,
-                    highlighted_rows=tuple(
-                        index for index, (label, value) in enumerate(screenshot_rows)
-                        if (
-                            (finding.id == "LDAP-001" and label == "Response")
-                            or (
-                                finding.id == "LDAP-002"
-                                and label == "Channel binding result"
-                                and value.casefold() in {"never", "not enforced"}
-                            )
-                        ) and (
-                            "succeeded" in value.casefold()
-                            or value.casefold() in {"never", "not enforced"}
-                        )
+                channel_start = next(
+                    (
+                        index for index, line in enumerate(lines)
+                        if line.startswith("Channel binding")
                     ),
-                ))
-                details = [("Target", target[len("Target: "):])] + screenshot_rows
-            _set_ldap_technical_details(
-                finding, details, users if finding.id == "LDAP-003" else None
+                    len(lines),
+                )
+                if finding.id == "LDAP-001":
+                    excerpt = "\n".join(lines[:channel_start])
+                    highlights = (r"^Response: (?P<hl>bind succeeded)$",)
+                else:
+                    excerpt = "\n".join([
+                        *(line for line in lines[:channel_start] if line.startswith("Target: ")),
+                        *lines[channel_start:],
+                    ])
+                    highlights = (
+                        r"^Channel binding result: (?P<hl>Never|Not Enforced)$",
+                        r"test identity (?P<hl>\S+) and no CBT$",
+                    )
+            output = format_check_evidence(record, excerpt)
+            if extra_dcs > 0:
+                output += (
+                    f"\n(+{extra_dcs} more affected {count_form(extra_dcs, 'DC', 'DCs')})"
+                )
+            finding.screenshot_steps.append(
+                ScreenshotStep(finding.title, output, highlights=highlights)
             )
+            if record.stderr.strip():
+                finding.commentary_note = (
+                    finding.commentary_note.rstrip()
+                    + f"\n\nCaptured probe error: {_inline_code(record.stderr.strip())}"
+                )
     record_findings(ldap_findings)
 
 def run_tombstone_checks(

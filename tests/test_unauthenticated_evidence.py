@@ -10,7 +10,7 @@ from ad_kit.reporting.html import render_html
 from ad_kit.reporting.markdown import format_finding_sections
 
 
-def test_ldap_findings_render_table_evidence_and_query_details(monkeypatch):
+def test_ldap_findings_render_captured_excerpts_without_technical_details(monkeypatch):
     findings = [
         Finding(id, id, "commentary", "remediation", affected_assets=["dc1", "dc2"])
         for id in ("LDAP-001", "LDAP-002", "LDAP-003")
@@ -39,7 +39,7 @@ def test_ldap_findings_render_table_evidence_and_query_details(monkeypatch):
                 "Response: invalid credentials",
                 "Channel binding result: Not Enforced",
             )),
-            "",
+            "partial probe diagnostic",
         ),
         CheckEvidence(
             "ldap-anonymous-users-dc1",
@@ -67,40 +67,29 @@ def test_ldap_findings_render_table_evidence_and_query_details(monkeypatch):
 
     assert captured == findings
     for finding in findings:
-        assert finding.screenshot_steps[0].table is not None
-        assert finding.technical_details.startswith("- Target: `dc1`")
-        assert "**" not in finding.technical_details
-        assert "Additional affected DCs" not in finding.technical_details
-        assert "Additional affected DCs" not in repr(finding.screenshot_steps[0].table.rows)
-    assert findings[0].technical_details == (
-        "- Target: `dc1`\n"
-        "- LDAP signing: unsigned NTLM/SASL bind with empty username and password\n"
-        "- Response: `bind succeeded`"
-    )
-    assert findings[1].technical_details == (
-        "- Target: `dc1`\n"
-        "- Channel binding test: LDAPS NTLM bind with test identity `test-user` and no CBT\n"
-        "- Response: `accepted`\n"
-        "- Channel binding test: repeat with an invalid CBT\n"
-        "- Response: `invalid credentials`\n"
-        "- Channel binding result: `Not Enforced`"
-    )
-    assert findings[2].screenshot_steps[0].table.rows[-1] == (
-        "Returned accounts", "alice\nbob"
-    )
-    expected = (
-        "- Target: `dc1`\n"
-        "- Bind: NTLM/SASL with empty username and password\n"
-        "- Filter: `(objectCategory=person)`\n"
-        "- Bind response: `success`\n"
-        "- Search response: `success;` (2 user entries returned)\n"
-        "- Returned accounts: `alice`, `bob`"
-    )
-    assert findings[2].technical_details == expected
-    assert expected in format_finding_sections(findings[2])["Commentary"]
+        step = finding.screenshot_steps[0]
+        assert step.table is None
+        assert step.output.startswith("Target: dc1\n")
+        assert "(+1 more affected DC)" in step.output
+        assert not finding.technical_details
+        assert finding.commentary_note_after_evidence
+        assert "Technical details" not in format_finding_sections(finding)["Commentary"]
+    signing, channel, anonymous = [finding.screenshot_steps[0].output for finding in findings]
+    assert "Response: bind succeeded" in signing and "Channel binding" not in signing
+    assert "test identity test-user and no CBT" in channel
+    assert "Response: accepted" in channel
+    assert "Response: invalid credentials" in channel
+    assert "LDAP signing" not in channel
+    for finding in findings[:2]:
+        assert "[stderr]\npartial probe diagnostic" in finding.screenshot_steps[0].output
+        assert "Captured probe error: `partial probe diagnostic`" in finding.commentary_note
+    assert "Search base: DC=example,DC=test" in anonymous
+    assert "Filter: (objectCategory=person)" in anonymous
+    assert "Users:\n  alice\n  bob" in anonymous
     report = render_html(findings)
-    assert "<li>Search response: <code>success;</code> (2 user entries returned)</li>" in report
-    assert "<li>Returned accounts: <code>alice</code>, <code>bob</code></li>" in report
+    assert '<mark class="screenshot-proof">alice</mark>' in report
+    assert '<mark class="screenshot-proof">Not Enforced</mark>' in report
+    assert 'class="screenshot-table"' not in report
 
 
 def _evidence_context(records):
@@ -111,22 +100,29 @@ def _evidence_context(records):
     return captured()
 
 
-def test_ldap_account_details_escape_individual_accounts_and_show_omission_count():
+def test_ldap_captured_accounts_are_escaped_and_omissions_are_not_highlighted(monkeypatch):
     finding = Finding("LDAP-003", "LDAP", "", "")
+    finding.affected_assets = ["dc1"]
     accounts = ["alice", "svc_ops", "user`one", "<user>", "fifth", "sixth"]
-
-    unauthenticated._set_ldap_technical_details(
-        finding, [("Returned accounts", "present")], accounts
+    record = CheckEvidence(
+        "ldap-anonymous-users-dc1", [],
+        "Target: dc1\nUsers:\n" + "\n".join(f"  {account}" for account in accounts)
+        + "\nError: partial search result",
+        "",
     )
-
-    assert finding.technical_details == (
-        "- Returned accounts: `alice`, `svc_ops`, ``user`one``, `<user>` (+2 more accounts)"
+    monkeypatch.setattr(unauthenticated, "ldap_check", lambda: ([], [finding]))
+    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(unauthenticated, "record_findings", lambda *_args: None)
+    monkeypatch.setattr(
+        unauthenticated, "capture_check_evidence", lambda: _evidence_context([record])
     )
+    unauthenticated.run_ldap_checks()
     report = render_html([finding])
-    assert (
-        "<li>Returned accounts: <code>alice</code>, <code>svc_ops</code>, "
-        "<code>user`one</code>, <code>&lt;user&gt;</code> (+2 more accounts)</li>"
-    ) in report
+    assert '<mark class="screenshot-proof">user`one</mark>' in report
+    assert '<mark class="screenshot-proof">&lt;user&gt;</mark>' in report
+    assert "  (+2 more)" in report
+    assert '<mark class="screenshot-proof">(+2 more)</mark>' not in report
+    assert "Error: partial search result" in report
 
 
 def test_anonymous_smb_excerpt_keeps_partial_errors_and_omission_count():
@@ -309,19 +305,6 @@ def test_tombstone_screenshot_uses_redacted_ldap_object_table(monkeypatch):
     assert "CN=Deleted Objects,DC=example,DC=test" in finding.technical_details
     assert "Attributes" not in finding.technical_details
     assert "Search scope" not in finding.technical_details
-
-
-def test_screenshot_table_keeps_both_row_and_host_omission_counts():
-    step = unauthenticated._screenshot_table(
-        "SMB evidence",
-        ("Probe", "Result"),
-        [(f"Probe {index}", "observed") for index in range(7)],
-        omission_note="+2 more hosts.",
-    )
-
-    assert step.table is not None
-    assert step.table.display_limit == 5
-    assert step.table.omission_note == "+2 more rows not shown. +2 more hosts."
 
 
 def test_technical_details_inline_code_handles_backticks_and_line_breaks():

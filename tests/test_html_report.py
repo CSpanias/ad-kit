@@ -376,11 +376,21 @@ def test_privileged_roasting_commentary_links_the_script_and_reads_independently
         assert "impact of AS-REP roasting:" in commentary
 
 
-@pytest.mark.parametrize("finding_id", ["SMB-001", "SMB-002", "SMB-003", "SMB-004"])
-def test_smb_method_context_and_references_render_as_links(finding_id):
-    finding = load_finding("smb", finding_id)
+@pytest.mark.parametrize(("category", "finding_id", "tool"), [
+    ("smb", "SMB-001", "SMBConnection"),
+    ("smb", "SMB-002", "SMBConnection"),
+    ("smb", "SMB-003", "SMBConnection"),
+    ("smb", "SMB-004", "SMBConnection"),
+    ("ldap", "LDAP-001", "LDAPConnection"),
+    ("ldap", "LDAP-002", "LDAPConnection"),
+    ("ldap", "LDAP-003", "LDAPConnection"),
+    ("ldap_info", "LDAPINFO-001", "LDAPConnection"),
+])
+def test_probe_method_context_and_references_render_as_links(category, finding_id, tool):
+    finding = load_finding(category, finding_id)
     finding.commentary = finding.commentary.format(
-        count="one", subject="system", dc_summary="", operator="tester",
+        count="one", subject="system", dc_summary="",
+        operator="`tester`" if category == "ldap_info" else "tester",
         share_description="one share",
     )
     paragraphs = finding.commentary.strip().split("\n\n")
@@ -391,9 +401,10 @@ def test_smb_method_context_and_references_render_as_links(finding_id):
     if finding_id == "SMB-001":
         assert paragraphs[0].index("is widely used") < paragraphs[0].index("signing")
     report = html.render_html([finding])
-    url = "https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py"
+    path = "smbconnection.py" if category == "smb" else "ldap/ldap.py"
+    url = f"https://github.com/fortra/impacket/blob/master/impacket/{path}"
     assert (
-        f'`SMBConnection` (<a href="{url}" target="_blank" '
+        f'`{tool}` (<a href="{url}" target="_blank" '
         f'rel="noopener noreferrer">{url}</a>)'
     ) in report
     parser = ReportParser()
@@ -405,7 +416,7 @@ def test_smb_method_context_and_references_render_as_links(finding_id):
         assert " - " in label
         assert any(link.get("href") == target for link in parser.links)
     assert "Technical details" not in finding.commentary
-    if finding_id == "SMB-004":
+    if finding_id in {"SMB-004", "LDAPINFO-001"}:
         assert "authenticated as `tester` (standard user)" in finding.commentary
     else:
         assert "standard user" not in finding.commentary.casefold()

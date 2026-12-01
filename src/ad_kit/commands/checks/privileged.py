@@ -1216,7 +1216,9 @@ def run_ldap_info_checks(
             commentary.append("- " + content["commentary"])
             remediation.append("- " + content["remediation"])
             references.extend(content["references"])
-        finding.commentary = finding.commentary.strip() + "\n\n" + "\n".join(commentary)
+        finding.commentary = finding.commentary.format(
+            operator=_inline_code(session_data["standard_user"]),
+        ).strip() + "\n\n" + "\n".join(commentary)
         finding.remediation = finding.remediation.strip() + "\n\n" + "\n".join(remediation)
         finding.references = list(dict.fromkeys(references))
         finding.evidence_table = EvidenceTable(
@@ -1233,37 +1235,55 @@ def run_ldap_info_checks(
             ],
         )
         finding.evidence_in_commentary = True
+        finding.commentary_note_after_evidence = True
         for record in evidence:
             if record.name != "ldap-info":
                 continue
-            table = _bounded_screenshot_table(finding.evidence_table)
-            table.introduction = ""
+            lines = [
+                line for line in ldap_header(record.stdout).splitlines()
+                if line.startswith((
+                    "Target:", "Bind:", "Bind response:", "Filter:", "Search response:", "Error:",
+                ))
+            ]
+            rows = sorted(finding.evidence_table.rows)
+            previous_user: str | None = None
+            for user, attribute, preview in rows[:_SCREENSHOT_TABLE_LIMIT]:
+                if user != previous_user:
+                    lines.extend(("", f"Account: {escape_evidence_value(user)}"))
+                lines.append(f"  {attribute}: {escape_evidence_value(preview)}")
+                previous_user = user
+            if len(rows) > _SCREENSHOT_TABLE_LIMIT:
+                lines.append(
+                    f"(+{len(rows) - _SCREENSHOT_TABLE_LIMIT} more affected attributes)"
+                )
+            output = format_check_evidence(record, "\n".join(lines))
             if std_pass:
-                table.rows = [
-                    tuple(value.replace(std_pass, "[REDACTED]") for value in row)
-                    for row in table.rows
-                ]
+                output = output.replace(std_pass, "[REDACTED]")
             finding.screenshot_steps.append(
                 ScreenshotStep(
                     "LDAP information exposure",
-                    f"Target: {session_data['dc_ip']}\nSource: authenticated LDAP search",
-                    table=table,
+                    output,
+                    highlights=(
+                        r"^Account: (?P<hl>.+)$",
+                        r"^  (?P<hl>description|info|userPassword|unixUserPassword):",
+                    ),
                 )
             )
-            details = [
-                f"- {line.split(':', 1)[0]}: {_inline_code(line.split(':', 1)[1].strip())}"
+            errors = [
+                line
                 for line in _ldap_detail_lines(record.stdout)
-                if line.startswith(("Filter:", "Error:"))
+                if line.startswith("Error:")
             ]
             if record.stderr.strip():
-                details.append(f"- Query error: {_inline_code(record.stderr.strip())}")
-            finding.technical_details = "\n".join([
-                "- Attributes were queried with Impacket's `LDAPConnection` "
-                "([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py]"
-                "(https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)).",
-                *details,
-                "- Sensitive attribute values are redacted in the report.",
-            ])
+                errors.append(record.stderr.strip())
+            if errors:
+                error = "\n".join(errors)
+                if std_pass:
+                    error = error.replace(std_pass, "[REDACTED]")
+                finding.commentary_note = (
+                    finding.commentary_note.rstrip()
+                    + f"\n\nCaptured query error: {_inline_code(error)}"
+                )
         findings.append(finding)
 
     record_findings(findings)

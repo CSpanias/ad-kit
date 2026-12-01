@@ -28,12 +28,19 @@ DC hostnames are resolved using the selected DC as the DNS server. Failed
 lookups are reported as incomplete for the affected controller without
 preventing checks of other controllers.
 
-LDAP screenshot evidence shows one affected controller and the count of
-additional affected controllers. For LDAP-003, the user listing shows up to
-five rows; if there are more, it shows four users and a count of the remainder.
-The findings and saved evidence retain the full results.
-LDAP technical details show returned account samples as individually formatted
-names and omit the redundant count of additional affected controllers.
+LDAP screenshot evidence uses compact captured-output excerpts on soft-grey
+cards, rather than tables. Each card shows one affected controller and counts
+additional affected controllers. Signing evidence retains the unsigned bind
+and its response; channel-binding evidence retains both token tests and the
+inferred result. Proof highlights distinguish successful unsigned binds,
+channel-binding results, and returned accounts.
+
+For LDAP-003, the user listing shows up to five rows; if there are more, it
+shows four users and a count of the remainder. The findings and saved evidence
+retain the full results. Method context and the linked Impacket class appear
+in the commentary instead of a separate Technical details section. Narratives
+explain context and risk before the operator's method and observed results.
+Limitations follow the affected-controller list as a closing note.
 
 Anonymous enumeration is marked as permitted only when the search returns
 user entries. A successful zero-result search or an explicit search rejection

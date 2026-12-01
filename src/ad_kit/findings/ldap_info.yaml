@@ -7,39 +7,57 @@ LDAPINFO-001:
   title: Sensitive Information Stored in LDAP Attributes
 
   commentary: |
-    The assessment identified potentially sensitive information or
-    password-related values in Lightweight Directory Access Protocol (LDAP)
-    attributes accessible to the account used for the check. Such information
-    may assist with credential discovery,
-    further enumeration or compromise.
+    Lightweight Directory Access Protocol (LDAP) provides access to attributes
+    used to describe directory objects and support applications in Active
+    Directory environments. The visibility of these values depends on
+    directory permissions, which may allow standard users to read information
+    about other accounts.
 
-    The following attributes require review:
+    Storing credentials or other sensitive information in broadly readable
+    attributes can expose it to anyone with sufficient directory access.
+    Depending on the information disclosed, an attacker with an initial
+    foothold may be able to identify further targets, recover credentials,
+    or gain access to additional accounts and services.
+
+    The operator authenticated as {operator} (standard user) over LDAP and
+    used Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    to perform a paged directory search for descriptive and password-related
+    attributes. The returned values were reviewed for credential-related
+    keywords or the presence of password-attribute data. The following
+    attribute types required review:
+
+  commentary_note: |
+    No directory objects or attribute values were modified. Keyword matches
+    and returned password-attribute values do not establish that usable
+    credentials were exposed. Credential usability was not tested as part of
+    this check.
 
   remediation: |
     Review the identified attribute values and their operational purpose before
     making changes. Establish guidance on appropriate attribute use and review
-    attributes periodically. The following actions are also recommended:
+    attributes periodically.
 
   settings:
     description:
       commentary: "The `description` attribute contained values matching sensitive keywords. These matches require review and do not necessarily contain secrets."
       remediation: "Review the flagged `description` values and remove credentials and other sensitive information that should not be stored there."
       references:
-        - https://attack.mitre.org/techniques/T1087/
+        - "[MITRE - Account Discovery](https://attack.mitre.org/techniques/T1087/)"
     info:
       commentary: "The `info` attribute contained values matching sensitive keywords. These matches require review and do not necessarily contain secrets."
       remediation: "Review the flagged `info` values and remove credentials and other sensitive information that should not be stored there."
       references:
-        - https://attack.mitre.org/techniques/T1087/
+        - "[MITRE - Account Discovery](https://attack.mitre.org/techniques/T1087/)"
     userPassword:
       commentary: "Values were returned from the `userPassword` attribute. They may contain password material or hashes, but their presence does not establish that they are usable credentials."
       remediation: "Investigate the returned `userPassword` values, their access permissions, and any application dependencies. Remove unnecessary data and rotate exposed credentials where appropriate."
       references:
-        - https://attack.mitre.org/techniques/T1552/001/
-        - https://learn.microsoft.com/en-us/windows/win32/adsi/security-descriptors-on-directory-objects
+        - "[MITRE - Unsecured Credentials: Credentials In Files](https://attack.mitre.org/techniques/T1552/001/)"
+        - "[Microsoft - Controlling Access to Objects and Their Properties](https://learn.microsoft.com/en-us/windows/win32/ad/controlling-access-to-objects-and-their-properties)"
     unixUserPassword:
       commentary: "Values were returned from the `unixUserPassword` attribute. They may contain password material or hashes, but their presence does not establish that they are usable credentials."
       remediation: "Investigate the returned `unixUserPassword` values, their access permissions, and any application dependencies. Remove unnecessary data and rotate exposed credentials where appropriate."
       references:
-        - https://attack.mitre.org/techniques/T1552/001/
-        - https://learn.microsoft.com/en-us/windows/win32/adsi/security-descriptors-on-directory-objects
+        - "[MITRE - Unsecured Credentials: Credentials In Files](https://attack.mitre.org/techniques/T1552/001/)"
+        - "[Microsoft - Controlling Access to Objects and Their Properties](https://learn.microsoft.com/en-us/windows/win32/ad/controlling-access-to-objects-and-their-properties)"
