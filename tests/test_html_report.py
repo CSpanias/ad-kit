@@ -383,6 +383,13 @@ def test_smb_method_context_and_references_render_as_links(finding_id):
         count="one", subject="system", dc_summary="", operator="tester",
         share_description="one share",
     )
+    paragraphs = finding.commentary.strip().split("\n\n")
+    assert len(paragraphs) >= 3
+    assert all("The operator" not in paragraph for paragraph in paragraphs[:-1])
+    assert "The operator" in paragraphs[-1]
+    assert "The check" not in finding.commentary + finding.commentary_note
+    if finding_id == "SMB-001":
+        assert paragraphs[0].index("is widely used") < paragraphs[0].index("signing")
     report = html.render_html([finding])
     url = "https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py"
     assert (
@@ -682,6 +689,15 @@ def test_smb_remediation_introduction_covers_only_observed_findings():
     assert "restrict unnecessary anonymous and Guest access" in intro
     assert "review and restrict share permissions" in intro
     assert "test compatibility" in intro
+    paragraphs = intro.split("\n\n")
+    assert len(paragraphs) == 2
+    assert "review and restrict share permissions." in paragraphs[0]
+    assert paragraphs[1].startswith("Prioritise changes")
+    report = html.render_html(findings)
+    assert f'<div class="text">{intro}</div>' in report
+    parser = ReportParser()
+    parser.feed(report)
+    assert parser.copy_texts[1] == intro
 
 
 def test_remediation_introduction_deduplicates_actions_and_handles_unknown_findings():

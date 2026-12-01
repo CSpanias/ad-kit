@@ -15,17 +15,11 @@ SMB-001:
   title: SMB Signing Not Enforced
 
   commentary: |
-    The operator used Impacket's `SMBConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
-    to inspect whether the servers required Server Message Block (SMB) signing
-    during protocol negotiation, without authenticating.
-
-    SMB signing protects the integrity of SMB messages
-    by adding a cryptographic signature derived from the session key. The
-    receiving system can use it to detect message tampering and verify that
-    the sender holds the session key. SMB is widely used in Active Directory
-    environments for file sharing, Group Policy distribution, and
-    administration.
+    Server Message Block (SMB) is widely used in Active Directory environments
+    for file sharing, Group Policy distribution, and administration. SMB signing
+    helps protect these communications by adding a cryptographic signature
+    derived from the session key to each message, allowing the receiving system
+    to detect tampering and verify that the sender holds the session key.
 
     When a server does not require SMB signing, an attacker able to obtain
     another user's NTLM authentication may be able to relay it to that server
@@ -34,12 +28,16 @@ SMB-001:
     account's privileges and other security controls, successful exploitation
     could lead to unauthorised access, lateral movement, or privilege escalation.
 
-    During the assessment, {count} {subject}{dc_summary} did not require SMB
+    The operator used Impacket's `SMBConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    to inspect the servers' advertised SMB signing requirements during protocol
+    negotiation, without authenticating. During the assessment,
+    {count} {subject}{dc_summary} did not require SMB
     signing:
 
   commentary_note: |
-    The probe checked the signing requirement advertised by the server.
-    An NTLM relay attack was not attempted.
+    The advertised SMB signing requirement was assessed; an NTLM relay attack
+    was not attempted.
 
   remediation: |
     Require Server Message Block (SMB) signing on affected systems and, where
@@ -67,27 +65,26 @@ SMB-002:
   title: SMBv1 Enabled
 
   commentary: |
-    The operator used Impacket's `SMBConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
-    to attempt Server Message Block (SMB) version one (SMBv1) negotiation
-    without authenticating.
-
-    SMBv1 is a legacy file-sharing protocol that Microsoft has deprecated in
-    favour of newer versions. It lacks security protections available in SMB
-    version two (SMBv2) and version three (SMBv3), and implementations have been
-    affected by vulnerabilities that
-    can permit information disclosure, denial of service, or remote code
+    Server Message Block (SMB) version one (SMBv1) is a legacy file-sharing
+    protocol that Microsoft has deprecated in favour of newer versions. It
+    lacks security protections available in SMB version two (SMBv2) and version
+    three (SMBv3), and implementations have been affected by vulnerabilities
+    that can permit information disclosure, denial of service, or remote code
     execution.
 
     Continued availability of SMBv1 increases the attack surface, particularly
     on unpatched or unsupported systems. Its presence may also indicate a
     dependency on legacy systems or applications that should be reviewed.
 
-    During the assessment, {count} {subject}{dc_summary} had SMBv1 enabled:
+    The operator used Impacket's `SMBConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    to attempt SMBv1 negotiation without authenticating. During the assessment,
+    {count} {subject}{dc_summary} had SMBv1 enabled:
 
   commentary_note: |
     Successful SMBv1 negotiation does not establish that a specific
-    vulnerability is exploitable. Exploitation was not attempted.
+    vulnerability is exploitable. Exploitation was not attempted due to time
+    limitations.
 
   remediation: |
     Disable Server Message Block (SMB) version one (SMBv1) on affected systems and
@@ -113,15 +110,7 @@ SMB-003:
   title: Anonymous SMB Enumeration Permitted
 
   commentary: |
-    The operator used Impacket's `SMBConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
-    to establish Server Message Block (SMB) sessions with an empty username and
-    password. Share names
-    were queried through the Server Service (SRVS) Remote Procedure Call (RPC)
-    interface and, on domain controllers, account names were queried separately
-    through the Security Account Manager Remote (SAMR) interface.
-
-    An SMB null session is a connection established without an
+    A Server Message Block (SMB) null session is a connection established without an
     authenticated user identity. Historically, anonymous SMB connections have been
     used to access certain services and information without supplying credentials.
     Depending on server configuration, a connection using empty credentials may
@@ -134,6 +123,13 @@ SMB-003:
     These details can help an attacker build a picture of the environment and
     plan further attacks, although their usefulness depends on the information
     exposed and other security controls in place.
+
+    The operator used Impacket's `SMBConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    to establish SMB sessions with an empty username and password. Share names
+    were queried through the Server Service (SRVS) Remote Procedure Call (RPC)
+    interface and, on domain controllers, account names were queried separately
+    through the Security Account Manager Remote (SAMR) interface.
 
   remediation: |
     Restrict anonymous Server Message Block (SMB) access and enumeration to the minimum required by
@@ -155,14 +151,10 @@ SMB-004:
   title: SMB Shares Writable by Standard User
 
   commentary: |
-    The operator authenticated as `{operator}` (standard user) over Server
-    Message Block (SMB) and used
-    Impacket's `SMBConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
-    with the Server Service (SRVS) Remote Procedure Call (RPC) interface to
-    enumerate shares and inspect access to their existing roots. This access
-    control list (ACL)-based check identified {share_description} with
-    write-related permissions for the account.
+    Server Message Block (SMB) shares provide network access to files and
+    directories. Share and filesystem access control lists (ACLs) determine
+    which users can read, create, or modify content, while write-related rights
+    can also allow changes to permissions or ownership.
 
     Where effective file-write access is available, an attacker could place or
     modify files to trigger NTLM authentication from other users. Depending on
@@ -170,16 +162,24 @@ SMB-004:
     relayed, or captured challenge-response material could be used for offline
     password cracking.
 
+    The operator authenticated as `{operator}` (standard user) over SMB and used
+    Impacket's `SMBConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    with the Server Service (SRVS) Remote Procedure Call (RPC) interface to
+    enumerate shares and assess access to their existing roots. Permission
+    requests against those roots identified {share_description} with
+    write-related rights for the account.
+
   commentary_note: |
-    The check does not create or modify files. Write-related permissions do not
+    No files were created or modified for this check. Write-related permissions do not
     necessarily grant direct file-write access, and effective access may also
     depend on filesystem permissions and server-side controls.
-    WRITE indicates that a generic write or add-file access request was
+    `WRITE` indicates that a generic write or add-file access request was
     accepted on the share root, suggesting files may be created there.
-    WRITE (ACL) indicates that a request to change the discretionary ACL or
+    `WRITE (ACL)` indicates that a request to change the discretionary ACL or
     ownership was accepted; this may allow the user to grant themselves write
     access, but direct file-write access was not confirmed.
-    WRITE (SUBDIR) indicates that a request to add a subdirectory was accepted.
+    `WRITE (SUBDIR)` indicates that a request to add a subdirectory was accepted.
 
   remediation: |
     Review access to the affected shares and apply the principle of least

@@ -183,7 +183,7 @@ def group_remediation_introduction(topic: str, findings: list[Finding]) -> str:
     ))
     topic_name = _TOPICS.get(topic, (topic, "security"))[1]
     return (
-        f"To address the identified {topic_name} observations, {_join(actions)}. "
+        f"To address the identified {topic_name} observations, {_join(actions)}.\n\n"
         "Prioritise changes according to risk and operational needs, test compatibility "
         "where appropriate, and verify their effectiveness."
     )

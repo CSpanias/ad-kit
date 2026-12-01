@@ -793,7 +793,9 @@ def test_smb_signing_finding_summarises_affected_systems(
         assert finding.screenshot_steps[0].table is None
         assert not finding.technical_details
         assert finding.commentary_note_after_evidence
-        assert "NTLM relay attack was not attempted" in finding.commentary_note
+        assert "NTLM relay attack was not attempted" in markdown.format_paragraphs(
+            finding.commentary_note
+        )
         assert "one host could not be fully assessed" in finding.commentary_note
         if len(unsigned) > 1:
             assert f"(+{len(unsigned) - 1} more affected hosts)" in (
@@ -877,6 +879,9 @@ def test_smbv1_finding_summarises_affected_systems(
         commentary = markdown.format_paragraphs(finding.commentary)
         assert expected in commentary
         assert "does not establish" in markdown.format_paragraphs(finding.commentary_note)
+        assert (
+            "Exploitation was not attempted due to time limitations."
+        ) in markdown.format_paragraphs(finding.commentary_note)
         assert finding.commentary_note_after_evidence
         step = finding.screenshot_steps[0]
         assert step.table is None

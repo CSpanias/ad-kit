@@ -288,7 +288,7 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     finding = next(finding for finding in results._findings if finding.id == "SMB-004")
     assert "identified multiple shares" in finding.commentary
     assert "authenticated as `user` (standard user)" in finding.commentary
-    assert "access control list (ACL)" in markdown.format_paragraphs(finding.commentary)
+    assert "access control lists (ACLs)" in markdown.format_paragraphs(finding.commentary)
     assert finding.evidence_table is not None
     assert finding.evidence_table.columns == ("Hostname or IP address", "Share(s)", "Permissions")
     assert finding.evidence_table.rows == [
@@ -301,10 +301,10 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     assert finding.affected_assets == ["host-A", "host-B"]
     rendered = markdown.format_findings([finding])
     assert "Affected Assets" not in rendered
-    assert "**Note**: The check does not create or modify files." in rendered
+    assert "**Note**: No files were created or modified for this check." in rendered
     assert "suggesting files may be created there" in rendered
     assert "may allow the user to grant themselves write access" in rendered
-    assert "WRITE (SUBDIR) indicates" in rendered
+    assert "`WRITE (SUBDIR)` indicates" in rendered
     assert "| Hostname or IP address | Share(s) | Permissions |" in rendered
     assert "| --- | --- | --- |" in rendered
     assert "| host-A | Writable, Shared, Reversed | READ, WRITE |" in rendered
@@ -321,9 +321,13 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     json.reset()
     json.collect([finding])
     description = json.get_findings()[0]["description"]
-    assert "Note: The check does not create or modify files." in description
+    assert "Note: No files were created or modified for this check." in description
     assert "suggesting files may be created there" in description
     assert "may allow the user to grant themselves write access" in description
+    for export in (rendered, report, description):
+        assert "No files were created or modified for this check." in export
+        for permission in ("WRITE", "WRITE (ACL)", "WRITE (SUBDIR)"):
+            assert f"`{permission}` indicates" in export
     json.reset()
     results.reset()
 
