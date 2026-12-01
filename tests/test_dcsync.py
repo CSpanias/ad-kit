@@ -78,7 +78,7 @@ def test_dcsync_detects_domain_generic_all_and_ignores_scoped_or_inapplicable_ac
 
     finding = dcsync.dcsync_findings(trustees, operator="tester")[0]
     assert "core DCSync right set" in finding.commentary
-    assert "Review `GenericAll` permissions" in finding.remediation
+    assert "- Remove unnecessary `GenericAll` permissions" in finding.remediation
     assert "`GenericAll` on the domain naming context" in finding.evidence_table.introduction
     assert finding.evidence_introduction == ""
     assert finding.evidence_table.columns == ("Principal",)
@@ -381,7 +381,6 @@ def test_generic_all_is_not_suppressed_by_expected_dcsync_exclusions(monkeypatch
                                   "group_count": 0, "computer_count": 0, "other_count": 0,
                                   "review": False},
         },
-        "admin_count": {"member_count": 0, "percentage": 0.0, "members": []},
     }, []))
     monkeypatch.setattr(privileged, "builtin_accounts_check", lambda *_args: ({
         "administrator": {"enabled": False, "account_name": "administrator"},
@@ -424,6 +423,8 @@ def test_generic_all_is_not_suppressed_by_expected_dcsync_exclusions(monkeypatch
     assert all("(GenericAll)" in row[0] for row in finding.evidence_table.rows)
     assert len(finding.screenshot_steps) == 1
     assert finding.screenshot_steps[0].table is None
+    assert not finding.screenshot_steps[0].wrap
+    assert finding.screenshot_steps[0].wide
     assert "`dacledit.py`" in finding.commentary
     assert "authenticated as `user` (standard user)" in finding.commentary
     assert "not an effective-permissions calculation" in finding.commentary_note
@@ -517,7 +518,6 @@ def test_dcsync_output_and_findings(monkeypatch, unknown_count, cisco_complete, 
                                   "group_count": 0, "computer_count": 0, "other_count": 0,
                                   "review": False},
         },
-        "admin_count": {"member_count": 0, "percentage": 0.0, "members": []},
     }, []))
     monkeypatch.setattr(privileged, "builtin_accounts_check", lambda *_args: ({
         "administrator": {"enabled": False, "account_name": "administrator"},

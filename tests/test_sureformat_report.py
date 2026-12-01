@@ -50,7 +50,6 @@ def test_sureformat_export_assigns_findings_to_affected_hosts(monkeypatch, tmp_p
                 affected_assets=["192.0.2.2"]),
         Finding("OTHER-001", "Unmapped", "Other details.", ""),
         Finding("PRIV-001", "Privileged accounts", "Privilege details.", ""),
-        Finding("PRIV-002", "Protected accounts", "Protected details.", ""),
         Finding("LA-002", "Local admin", "DC access.", "", affected_assets=["dc01"]),
     ]
     monkeypatch.setattr(check, "get_artefacts_dir", lambda: tmp_path)
@@ -71,9 +70,8 @@ def test_sureformat_export_assigns_findings_to_affected_hosts(monkeypatch, tmp_p
     assert root.attrib == {"source": "SureFormat", "version": "1.0.0"}
     assert item.attrib == {"ipaddress": "", "hostname": "example.com"}
     assert service.attrib == {"name": "", "port": "", "protocol": "tcp"}
-    assert [v.attrib["id"] for v in vulnerabilities] == ["SC-10674", "SC-10700"]
-    protected = next(v for v in vulnerabilities if v.attrib["id"] == "SC-10700")
-    assert protected.findtext("information") == "Protected details."
+    assert [v.attrib["id"] for v in vulnerabilities] == ["SC-10674"]
+    assert vulnerabilities[0].findtext("information") == "Privilege details."
     assert (tmp_path / "ad-kit_findings_fake.html").exists()
     assert not (tmp_path / "ad-kit_findings_fake.json").exists()
     dc1, dc2, host = root.findall("item")[1:]

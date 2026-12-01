@@ -105,18 +105,16 @@ def builtin_accounts_check(
     findings: list[Finding] = []
     administrator = accounts["administrator"]
     guest = accounts["guest"]
+    definition = load_finding_definition("privileged_excessive", "PRIV-004")
 
     if administrator["enabled"] is True:
         finding = load_finding("privileged_excessive", "PRIV-004")
-        finding.commentary = finding.commentary.format(operator=username)
         finding.commentary_note_after_evidence = True
         name_is_administrator = administrator["account_name"].casefold() == "administrator"
-        guidance = load_finding_definition("privileged_excessive", "PRIV-004")[
-            "name_guidance"
-        ]["administrator" if name_is_administrator else "other"]
-        if not name_is_administrator:
-            finding.commentary = finding.commentary.strip() + "\n\n" + guidance["commentary"]
-        finding.remediation = finding.remediation.strip() + "\n\n" + guidance["remediation"]
+        guidance = definition["name_guidance"][
+            "administrator" if name_is_administrator else "other"
+        ]
+        finding.remediation = finding.remediation.strip() + "\n" + guidance["remediation"]
         rid_label = "relative identifier (RID)" if name_is_administrator else "RID"
         finding.evidence_table = EvidenceTable(
             f"The built-in Administrator account with {rid_label} 500 was enabled:",
@@ -128,7 +126,6 @@ def builtin_accounts_check(
 
     if guest["enabled"] is True:
         finding = load_finding("privileged_excessive", "PRIV-003")
-        finding.commentary = finding.commentary.format(operator=username)
         finding.commentary_note_after_evidence = True
         finding.evidence_table = EvidenceTable(
             "The built-in Guest account with relative identifier (RID) 501 was enabled:",
@@ -137,5 +134,24 @@ def builtin_accounts_check(
         )
         finding.evidence_in_commentary = True
         findings.append(finding)
+
+    if findings:
+        enabled = [
+            f"`{account['account_name']}` (RID {account['rid']})"
+            for account in (guest, administrator) if account["enabled"] is True
+        ]
+        account_status = (
+            f"the accounts {' and '.join(enabled)}, confirming that both were enabled"
+            if len(enabled) == 2 else
+            f"the account {enabled[0]}, confirming that it was enabled"
+        )
+        method = definition["account_method"].format(
+            operator=username, account_status=account_status,
+        )
+        for finding in findings:
+            finding.commentary = finding.commentary.format(
+                account_context=definition["account_context"], account_method=method,
+            )
+            finding.show_evidence = False
 
     return accounts, findings

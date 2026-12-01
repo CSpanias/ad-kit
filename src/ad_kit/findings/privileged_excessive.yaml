@@ -16,8 +16,7 @@ PRIV-001:
   commentary: |
     Active Directory uses privileged groups to assign administrative access
     to directory services and domain systems. Membership can be direct,
-    inherited through nested groups, or assigned through an account's primary
-    group, so reviewing only directly listed users can overlook access.
+    inherited through nested groups, or assigned through an account's primary group.
 
     Unnecessary membership increases the number of accounts whose compromise
     could affect critical systems. Concentrating administrative access in
@@ -30,12 +29,12 @@ PRIV-001:
     over Lightweight Directory Access Protocol (LDAP) to enumerate privileged
     group membership and enabled user accounts. Direct, nested, and
     primary-group memberships were included, and testing-account exclusions
-    were applied. The following groups met AD-Kit's review criteria:
+    were applied.
 
   commentary_note: |
-    The criteria are assessment heuristics, not official limits or proof that
-    access is excessive. Membership may be required, approved, or temporary;
-    confirm its operational purpose with the organisation.
+    Membership counts identify areas for review rather than establishing
+    that access is excessive. Standing and temporary assignments should be
+    assessed against approved responsibilities and documented business needs.
 
   remediation: |
     To review and reduce unnecessary privileged access:
@@ -66,44 +65,7 @@ PRIV-001:
   references:
     - "[NCSC - Identity and access management](https://www.ncsc.gov.uk/collection/10-steps/identity-and-access-management)"
     - "[Microsoft - Reducing the Active Directory Attack Surface](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/reducing-the-active-directory-attack-surface)"
-
-PRIV-002:
-  id: PRIV-002
-
-  title: Large Population of Accounts Marked as Protected
-
-  commentary: |
-    Active Directory uses the `adminCount` attribute to mark accounts
-    associated with protected administrative groups. A value of `1` indicates
-    that the account has been subject to these protections, but can remain
-    after the account leaves a protected group.
-
-    A large protected-account population can indicate that privileged access or account
-    protection has been assigned more broadly than intended, or that stale
-    attribute values have not been reviewed. Both warrant validation against
-    current group membership and the organisation's administrative model.
-
-    The operator authenticated as `{operator}` (standard user) and used
-    Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
-    over Lightweight Directory Access Protocol (LDAP) to read `adminCount`
-    for enabled normal user accounts. Testing-account exclusions were applied,
-    and the proportion with `adminCount=1` met AD-Kit's 25% review threshold:
-
-  commentary_note: |
-    The threshold is an assessment heuristic, not an official limit.
-    `adminCount=1` does not, by itself, establish current administrative access.
-    User-type service accounts are included in the enabled-user population.
-
-  remediation: |
-    Review each account with `adminCount=1` against current privileged group
-    membership and the organisation's administrative model. Remove unnecessary
-    privileged group membership and investigate stale attribute values through
-    the normal Active Directory administration process.
-
-  references:
-    - "[Microsoft - Admin-Count attribute](https://learn.microsoft.com/en-us/windows/win32/adschema/a-admincount)"
-    - "[TechTarget - Learn to adjust the AdminCount attribute in protected accounts](https://www.techtarget.com/news/Learn-to-adjust-the-AdminCount-attribute-in-protected-accounts/861519/)"
+    - "[NIST - Security and Privacy Controls for Information Systems and Organizations](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final)"
 
 PRIV-003:
   id: PRIV-003
@@ -111,21 +73,14 @@ PRIV-003:
   title: Built-in Guest Account Enabled
 
   commentary: |
-    Active Directory includes a built-in `Guest` account, identified by
-    relative identifier (RID) 501 even when its name changes. Although it has limited default
-    permissions, it is a shared, well-known identity with a well-known
-    security identifier (SID).
+    {account_context}
 
-    Depending on its password and the surrounding access-control settings,
-    enabling it can allow access without an individually authenticated account
-    and make activity harder to attribute.
+    {account_method}
 
-    The operator authenticated as `{operator}` (standard user) and used
-    Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
-    over Lightweight Directory Access Protocol (LDAP) to resolve the account
-    by SID and read its `userAccountControl` value. The `ACCOUNTDISABLE` flag
-    was not set, confirming that the following built-in account was enabled:
+    An enabled `Guest` account can permit access through a shared identity
+    where the surrounding authentication and access-control settings allow it.
+    This weakens individual accountability and may expose resources intended
+    only for identified users.
 
   commentary_note: |
     An enabled account does not establish that Guest logons were permitted
@@ -133,16 +88,19 @@ PRIV-003:
     was attempted.
 
   remediation: |
-    Set the `Accounts: Guest account status` policy to Disabled unless a
-    documented business need requires Guest access. Before changing the
-    setting, review the `Network access: Sharing and security model for local
-    accounts` policy: when it is set to Guest only, disabling Guest can cause
-    Server Message Block (SMB) and other network logons to fail.
+    Restrict Guest access to a documented operational need and remove it when
+    that need ends:
 
-    If Guest access is temporarily required, use a strong password, limit its
-    permissions and exposure, and monitor its activity. Avoid using it on
-    systems with external network access or access to other computers. Disable
-    the account and change or remove its password when the need ends.
+    - Set `Accounts: Guest account status` to Disabled unless Guest access
+      is explicitly required.
+    - Review `Network access: Sharing and security model for local accounts`
+      before changing the setting. Where Guest-only access is configured,
+      disabling the account can interrupt Server Message Block (SMB) and
+      other network logons.
+    - If temporary access is necessary, use a strong password, restrict the
+      account's permissions and network exposure, and monitor its activity.
+    - Disable the account and change or remove its password when temporary
+      access is no longer required.
 
   references:
     - "[Microsoft - Active Directory accounts](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-default-user-accounts#guest-account)"
@@ -155,22 +113,29 @@ PRIV-004:
   title: Built-in Administrator Account Enabled
 
   commentary: |
-    Active Directory includes a built-in `Administrator` account, identified
-    by relative identifier (RID) 500 even when its name changes. On a domain
-    controller (DC), it provides extensive
-    domain-level administrative access.
+    {account_context}
 
-    Compromise of this account could have significant impact because its
+    {account_method}
+
+    Compromise of the built-in `Administrator` account could have significant impact because its
     default privileges extend across the domain. Its credentials and use
     therefore require protection even where it is retained for administration
     or recovery.
 
+  account_context: >-
+    Active Directory includes built-in accounts for administration and Guest
+    access. The `Administrator` account provides extensive domain-level
+    privileges, while `Guest` is a shared identity with limited default
+    permissions. Their security identifiers (SIDs) distinguish these accounts,
+    using relative identifiers (RIDs) 500 and 501 respectively.
+
+  account_method: >-
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
-    over Lightweight Directory Access Protocol (LDAP) to resolve the account
-    by SID and read its `userAccountControl` value. The `ACCOUNTDISABLE` flag
-    was not set, confirming that the built-in account was enabled.
+    over Lightweight Directory Access Protocol (LDAP) to identify the built-in
+    accounts by SID and read their `userAccountControl` attributes. The
+    `ACCOUNTDISABLE` flag was not set for {account_status}.
 
   commentary_note: |
     An enabled status alone does not establish a security misconfiguration;
@@ -178,24 +143,47 @@ PRIV-004:
     informational observation, and no authentication as the account was attempted.
 
   remediation: |
-    Ensure the account has a long, unique password and protect its use with
-    appropriate administrative logon controls and monitoring. On Domain
-    Controllers, disabling the account does not remove every recovery-mode
-    access path, so it should not replace strong credential protection.
+    Protect the built-in Administrator account in line with its domain-wide
+    privileges and operational recovery requirements:
+
+    - Use a long, unique password and protect access to its credentials.
+    - Restrict administrative logons to approved systems and monitor use of
+      the account.
+    - Retain strong credential protection even if the account is disabled;
+      disabling it does not remove every recovery-mode access path on a
+      domain controller.
+
+  combined_note: >-
+    Enabled status does not establish that Guest logons were permitted or
+    resources were accessible, and the Administrator account may be required
+    for administration or recovery. No authentication as either account was attempted.
+
+  combined_remediation: |
+    Remove unnecessary Guest access while protecting the built-in Administrator
+    account and preserving approved administration and recovery processes:
+
+    - Disable `Accounts: Guest account status` unless Guest access has a
+      documented business need.
+    - Before disabling Guest, review `Network access: Sharing and security
+      model for local accounts` and test any Guest-only dependencies to avoid
+      interrupting Server Message Block (SMB) or other network logons.
+    - Where temporary Guest access is necessary, use a strong password,
+      restrict permissions and network exposure, and monitor activity.
+      Disable the account and change or remove its password when the need ends.
+    - Protect the Administrator account with a long, unique password,
+      restricted administrative logons, and monitoring of its use.
+    - Preserve strong credential protection even when Administrator is
+      disabled, because recovery-mode access paths may remain.
 
   name_guidance:
     administrator:
       remediation: >-
-        Consider renaming or disabling the account only when operational and
-        recovery requirements have been reviewed.
+        - Consider renaming or disabling the Administrator account only after
+        reviewing operational and recovery requirements.
     other:
-      commentary: >-
-        The account used a name other than the default `Administrator`.
-        This avoids using that well-known name, although the account can still
-        be identified by its well-known relative identifier (RID).
       remediation: >-
-        Consider disabling the account only when operational and recovery
-        requirements have been reviewed.
+        - Consider disabling the Administrator account only after reviewing
+        operational and recovery requirements.
 
   references:
     - "[Microsoft - Active Directory accounts](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-default-user-accounts#administrator-account)"
@@ -235,15 +223,21 @@ PRIV-005:
     data. No directory replication or credential extraction was attempted.
 
   remediation: |
-    Review each identified trustee and remove replication rights that are not
-    required for an approved directory replication service. Preserve the
-    permissions required by Domain Controllers and other documented default
-    administrative principals. Also review nested group membership and
-    inherited permissions when validating effective access.
+    Restrict directory replication to domain controllers and explicitly
+    approved services, validating effective access before changing permissions
+    so that legitimate replication is not disrupted:
+
+    - Confirm the business purpose and required access of each identified
+      principal, including privileges obtained through nested groups.
+    - Remove unnecessary replication rights while preserving the permissions
+      required by domain controllers and documented administrative or
+      replication-service accounts.
+    - Review inherited permissions and applicable deny entries, then verify
+      that the resulting effective access matches the approved replication role.
 
   generic_all_remediation: |
-    Review `GenericAll` permissions on the domain object and remove any that are
-    not required. `GenericAll` grants broader control than replication rights.
+    - Remove unnecessary `GenericAll` permissions on the domain object; these
+      grant broader control than replication rights alone.
 
   references:
     - "[Altered Security - A primer on DCSync attack and detection](https://www.alteredsecurity.com/post/a-primer-on-dcsync-attack-and-detection)"

@@ -115,12 +115,20 @@ def test_folding_keeps_only_privileged_screenshot():
 def test_builtin_account_findings_combine_only_in_html_and_screenshots(monkeypatch, tmp_path):
     import json
 
-    from ad_kit.core.findings import load_finding
+    from ad_kit.core.findings import load_finding, load_finding_definition
     from ad_kit.reporting import json as json_report
     from ad_kit.reporting.html import screenshot_card_image_pages
+    from ad_kit.reporting.markdown import format_finding_sections
 
     guest = load_finding("privileged_excessive", "PRIV-003")
     admin = load_finding("privileged_excessive", "PRIV-004")
+    definition = load_finding_definition("privileged_excessive", "PRIV-004")
+    method = definition["account_method"].format(
+        operator="tester", account_status=(
+            "the accounts `Guest` (RID 501) and `RenamedAdmin` (RID 500), "
+            "confirming that both were enabled"
+        ),
+    )
     for finding, label, name, rid in (
         (guest, "Guest", "Guest", "501"),
         (admin, "Administrator", "RenamedAdmin", "500"),
@@ -129,6 +137,10 @@ def test_builtin_account_findings_combine_only_in_html_and_screenshots(monkeypat
             "Enabled:", ("Account", "sAMAccountName"), [(label, name)],
         )
         finding.evidence_in_commentary = True
+        finding.show_evidence = False
+        finding.commentary = finding.commentary.format(
+            account_context=definition["account_context"], account_method=method,
+        )
         finding.technical_details = "- Filter: `(objectSid=...)`"
         finding.screenshot_steps = [ScreenshotStep(label, f"RID: {rid}\nStatus: Enabled")]
 
@@ -136,13 +148,15 @@ def test_builtin_account_findings_combine_only_in_html_and_screenshots(monkeypat
     assert len(folded) == 1
     combined = folded[0]
     assert combined.id == "PRIV-003-004"
-    assert combined.evidence_table.rows == [
-        ("Guest", "Guest", "501"), ("Administrator", "RenamedAdmin", "500"),
-    ]
-    assert "Guest account was enabled" in combined.commentary
-    assert "Administrator account was enabled" in combined.commentary
-    assert "For the Guest account:" in combined.remediation
-    assert "For the Administrator account:" in combined.remediation
+    assert combined.evidence_table is None
+    assert combined.commentary.count("The operator authenticated") == 1
+    assert combined.commentary.count("`Guest` (RID 501)") == 1
+    assert combined.commentary.count("`RenamedAdmin` (RID 500)") == 1
+    assert combined.remediation.count("\n\n") == 1
+    assert "\n- Disable" in combined.remediation
+    assert "For the Guest account:" not in combined.remediation
+    assert "For the Administrator account:" not in combined.remediation
+    assert "| Account |" not in format_finding_sections(combined)["Commentary"]
     assert combined.references == list(dict.fromkeys([*guest.references, *admin.references]))
     pages = screenshot_card_image_pages(combined)
     assert len(pages) == 1
@@ -561,7 +575,6 @@ def test_privileged_tables_are_separated(monkeypatch):
                                   "group_count": 0, "computer_count": 0, "other_count": 0,
                                   "review": False},
         },
-        "admin_count": {"member_count": 0, "percentage": 0},
     }, []))
     monkeypatch.setattr(privileged, "builtin_accounts_check", lambda *_args: ({
         "administrator": {"enabled": False, "account_name": "Administrator"},

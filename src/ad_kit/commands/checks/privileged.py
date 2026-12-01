@@ -16,10 +16,7 @@ from ad_kit.checks.dcsync import (
 from ad_kit.checks.delegations import delegation_check
 from ad_kit.checks.kerberoast import kerberoast_check
 from ad_kit.checks.ldap_info import is_sensitive_value, ldap_info_check
-from ad_kit.checks.privileged_excessive import (
-    ADMIN_COUNT_THRESHOLD,
-    privileged_excessive_check,
-)
+from ad_kit.checks.privileged_excessive import privileged_excessive_check
 from ad_kit.core.checks import (
     CheckEvidence,
     capture_check_evidence,
@@ -39,7 +36,6 @@ from ad_kit.core.evidence_view import (
     redact_roast_hashes,
     select_aces,
     select_certipy_blocks,
-    select_ldap_flag_objects,
     select_ldap_objects,
 )
 from ad_kit.core.exceptions import ADKitError
@@ -365,23 +361,6 @@ def run_privileged_group_checks(
                         if finding.evidence_table is not None else [],
                     )
                     proof = (r"^Group:",)
-                elif record.name == "privileged-enabled-users" and finding.id == "PRIV-002":
-                    title = "Protected account review"
-                    result = privileged_results["admin_count"]
-                    view = (
-                        f"Enabled domain users: {privileged_results['enabled_users']}\n"
-                        f"Accounts with adminCount=1: {result['member_count']}\n"
-                        f"Percentage of enabled users: {result['percentage']:.1f}%\n\n"
-                        + select_ldap_flag_objects(
-                            record.stdout, "adminCount", "1", noun="accounts"
-                        )
-                    )
-                    proof = (
-                        r"^Accounts with adminCount=1: \d+$",
-                        r"^Percentage of enabled users: .+$",
-                        r"^  sAMAccountName: (?P<hl>.+)$",
-                        r"^  adminCount: '1'$",
-                    )
                 else:
                     continue
                 output = format_check_evidence(record, view)
@@ -490,12 +469,13 @@ def run_privileged_group_checks(
                     r"Object type \(GUID\)\s*:\s*(?P<hl>.*DS-Replication.*)$",
                     r"Access mask\s*:\s*(?P<hl>.*(?:GenericAll|FullControl).*)$",
                 ),
+                wide=True, wrap=False,
             ))
     record_findings(replication_findings)
 
     table = Table()
 
-    table.add_column("Group / Indicator", style="cyan")
+    table.add_column("Group", style="cyan")
     table.add_column("Enabled Users", style="green")
     table.add_column("% Enabled Users", style="yellow")
     table.add_column("Groups", style="cyan")
@@ -520,19 +500,6 @@ def run_privileged_group_checks(
                 else "Below review trigger"
             ),
         )
-
-    admin_count = privileged_results["admin_count"]
-    table.add_row(
-        "adminCount=1 accounts",
-        str(admin_count["member_count"]),
-        f"{admin_count['percentage']:.1f}%",
-        "-", "-", "-",
-        (
-            "[yellow]Review[/yellow]"
-            if admin_count["percentage"] >= ADMIN_COUNT_THRESHOLD
-            else "[green]✓ Normal[/green]"
-        ),
-    )
 
     console.print(table)
 

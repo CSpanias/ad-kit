@@ -5,6 +5,7 @@ from pathlib import Path
 
 from ad_kit.core.console import console, print_success, print_warning
 from ad_kit.core.finding import EvidenceTable, Finding
+from ad_kit.core.findings import load_finding_definition
 from ad_kit.core.util import count_form
 from ad_kit.reporting import html, json, screenshots, sureformat
 
@@ -122,26 +123,29 @@ def _fold_builtin_accounts(findings: list[Finding]) -> list[Finding]:
         return findings
     if guest.evidence_table is None or administrator.evidence_table is None:
         raise ValueError("Built-in account findings are missing their evidence tables.")
+    if not administrator.evidence_table.rows:
+        raise ValueError("Built-in Administrator finding is missing its account name.")
+    definition = load_finding_definition("privileged_excessive", "PRIV-004")
+    admin_name = administrator.evidence_table.rows[0][1]
+    guidance = definition["name_guidance"][
+        "administrator" if admin_name.casefold() == "administrator" else "other"
+    ]
 
     combined = replace(
         guest,
         id="PRIV-003-004",
         title="Built-in Guest and Administrator Accounts Enabled",
-        commentary="\n\n".join((guest.commentary.strip(), administrator.commentary.strip())),
-        commentary_note="\n\n".join(dict.fromkeys(filter(
-            None, (guest.commentary_note.strip(), administrator.commentary_note.strip())
-        ))),
-        remediation="\n\n".join((
-            "For the Guest account:", guest.remediation.strip(),
-            "For the Administrator account:", administrator.remediation.strip(),
+        commentary="\n\n".join(dict.fromkeys(
+            paragraph.strip()
+            for finding in (guest, administrator)
+            for paragraph in finding.commentary.strip().split("\n\n")
+            if paragraph.strip()
         )),
+        commentary_note=definition["combined_note"],
+        remediation=definition["combined_remediation"].strip() + "\n" + guidance["remediation"],
         references=list(dict.fromkeys([*guest.references, *administrator.references])),
-        evidence_table=EvidenceTable(
-            "The following built-in accounts were enabled:",
-            ("Account", "sAMAccountName", "RID"),
-            [(*row, "501") for row in guest.evidence_table.rows]
-            + [(*row, "500") for row in administrator.evidence_table.rows],
-        ),
+        evidence_table=None,
+        show_evidence=False,
         technical_details="\n\n".join(dict.fromkeys(filter(
             None, (guest.technical_details, administrator.technical_details)
         ))),

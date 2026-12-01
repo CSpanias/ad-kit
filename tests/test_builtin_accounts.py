@@ -2,6 +2,7 @@ import pytest
 
 from ad_kit.checks import builtin_accounts
 from ad_kit.core.exceptions import CheckExecutionError
+from ad_kit.reporting.markdown import format_finding_sections
 
 DOMAIN_SID = "S-1-5-21-1-2-3"
 
@@ -34,13 +35,17 @@ def test_builtin_accounts_resolve_renamed_accounts_by_sid(monkeypatch, admin_nam
     assert accounts["administrator"]["user_account_control"] == 512
     assert accounts["guest"]["enabled"] is False
     assert [finding.id for finding in findings] == ["PRIV-004"]
-    assert "name other than the default `Administrator`" in findings[0].commentary
-    assert "well-known relative identifier (RID)" in findings[0].commentary
+    assert f"`{admin_name}` (RID 500)" in findings[0].commentary
+    assert "even when" not in findings[0].commentary
+    assert findings[0].commentary.index("The operator") < (
+        findings[0].commentary.index("Compromise of the built-in")
+    )
     table = findings[0].evidence_table
     assert findings[0].evidence_in_commentary
     assert "with RID 500" in table.introduction
     assert table.columns == ("Account", "sAMAccountName")
     assert table.rows == [("Administrator", admin_name)]
+    assert "| Account |" not in format_finding_sections(findings[0])["Commentary"]
     assert "Consider disabling" in findings[0].remediation
     assert "renaming" not in findings[0].remediation
     assert calls == [(

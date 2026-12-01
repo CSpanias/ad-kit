@@ -1807,8 +1807,8 @@ def test_local_admin_dc_finding_preserves_affected_hosts(monkeypatch):
     assert findings[0].affected_assets == ["DC1", "DC2"]
 
 
-@pytest.mark.parametrize(("protected_count", "group_count"), [(1, 2), (7, 7)])
-def test_privileged_summary_omits_member_list(monkeypatch, protected_count, group_count):
+@pytest.mark.parametrize("group_count", [2, 7])
+def test_privileged_summary_omits_member_list(monkeypatch, group_count):
     output = io.StringIO()
     findings = [
         Finding(
@@ -1820,10 +1820,6 @@ def test_privileged_summary_omits_member_list(monkeypatch, protected_count, grou
                 ("Enterprise Admins", "1", "10.0%", "0", "0", "0",
                  "Membership requires validation"),
             ]),
-        ),
-        Finding(
-            "PRIV-002", "Protected accounts", "", "",
-            evidence_table=EvidenceTable("", ("Indicator",), [("adminCount=1",)]),
         ),
     ]
     findings[0].evidence_table.rows.extend(
@@ -1843,13 +1839,7 @@ def test_privileged_summary_omits_member_list(monkeypatch, protected_count, grou
         append_captured_evidence([
             CheckEvidence(
                 "privileged-enabled-users", [],
-                "Search response: success; 10 entries returned\n"
-                + "\n".join(
-                    f"Object: 'CN=stale-{index},DC=example,DC=test'\n"
-                    f"  sAMAccountName: 'stale-{index}'\n  adminCount: '1'"
-                    for index in range(protected_count)
-                )
-                + "\nObject: 'CN=normal,DC=example,DC=test'\n  adminCount: '0'", "",
+                "Target: dc\nSearch response: success; 10 entries returned", "",
             ),
             CheckEvidence("privileged-groups", [], "Group: Domain Admins; members: 7", ""),
             CheckEvidence(
@@ -1875,10 +1865,6 @@ def test_privileged_summary_omits_member_list(monkeypatch, protected_count, grou
                                       "group_count": 0, "computer_count": 0, "other_count": 0,
                                       "review": True},
             },
-            "admin_count": {
-                "member_count": protected_count, "percentage": protected_count * 10.0,
-                "members": [f"stale-{index}" for index in range(protected_count)],
-            },
         }, findings
 
     monkeypatch.setattr(privileged, "privileged_excessive_check", check)
@@ -1890,9 +1876,8 @@ def test_privileged_summary_omits_member_list(monkeypatch, protected_count, grou
     monkeypatch.setattr(privileged, "dcsync_check", lambda *_args: [])
     privileged.run_privileged_group_checks("pw")
     text = output.getvalue()
-    assert "Domain Admins" in text and "adminCount=1 accounts" in text
+    assert "Domain Admins" in text and "adminCount" not in text
     assert "Review" in text and "Excessive" not in text
-    assert "Privileged membership or protected account population warrants review" not in text
     assert "Accounts Requiring Review" not in text
     assert all(member not in text for member in ("alice", "bob", "stale"))
     assert findings in recorded_findings
@@ -1906,15 +1891,6 @@ def test_privileged_summary_omits_member_list(monkeypatch, protected_count, grou
     assert ("(+2 more flagged groups)" in steps[0].output) == (group_count == 7)
     assert len(findings[0].evidence_table.rows) == group_count
     assert not findings[0].technical_details
-    assert len(findings[1].screenshot_steps) == 1
-    protected_step = findings[1].screenshot_steps[0]
-    assert protected_step.table is None
-    assert f"Accounts with adminCount=1: {protected_count}" in protected_step.output
-    assert "sAMAccountName: 'stale-0'" in protected_step.output
-    assert "adminCount: '0'" not in protected_step.output
-    assert "normal" not in protected_step.output
-    assert ("(+3 more accounts)" in protected_step.output) == (protected_count == 7)
-    assert not findings[1].technical_details
     page, = screenshot_card_image_pages(findings[0])
     assert '<mark class="screenshot-proof">Domain Admins</mark>' in page
     assert 'class="screenshot-card screenshot-card--probe"' in page
@@ -1943,7 +1919,6 @@ def test_builtin_account_screenshots_show_readable_verified_status(
                                   "group_count": 0, "computer_count": 0, "other_count": 0,
                                   "review": False},
         },
-        "admin_count": {"member_count": 0, "percentage": 0.0},
     }, []))
     monkeypatch.setattr(privileged, "load_dc_hostnames", lambda: [])
     monkeypatch.setattr(privileged, "dcsync_check", lambda *_args: [])
@@ -1993,15 +1968,23 @@ def test_builtin_account_screenshots_show_readable_verified_status(
         assert "Filter:" not in step.output and "password" not in step.output
         assert not finding.technical_details
         sections = format_finding_sections(finding)
-        assert sections["Commentary"].index("was enabled:") < (
+        assert sections["Commentary"].index("ACCOUNTDISABLE") < (
             sections["Commentary"].index("**Note**:")
         )
+        assert "| Account |" not in sections["Commentary"]
     if admin_enabled and guest_enabled:
         from ad_kit.reporting.results import _fold_builtin_accounts
 
         combined, = _fold_builtin_accounts(recorded)
         assert "Guest logons" in combined.commentary_note
-        assert "informational observation" in combined.commentary_note
+        assert "administration or recovery" in combined.commentary_note
+        assert combined.commentary.count("The operator authenticated") == 1
+        assert combined.commentary.count("Active Directory includes built-in") == 1
+        assert combined.commentary.count("`RenamedAdmin` (RID 500)") == 1
+        assert combined.commentary.index("The operator") < combined.commentary.index(
+            "An enabled `Guest` account"
+        ) < combined.commentary.index("Compromise of the built-in")
+        assert combined.evidence_table is None
         page, = screenshot_card_image_pages(combined)
         assert "Account: Guest (RID 501)" in page
         assert "Account: Administrator (RID 500)" in page

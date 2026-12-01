@@ -4,8 +4,8 @@ Privileged group assessment checks.
 This module implements checks relating to privileged Active Directory group 
 membership.
 
-Checks implemented within this module identify privileged memberships and
-account indicators that warrant review.
+Checks implemented within this module identify privileged memberships
+that warrant review.
 """
 
 import re
@@ -26,7 +26,6 @@ from ad_kit.core.util import count_form, count_text, require_session
 
 PRIVILEGED_GROUP_THRESHOLD = 10.0
 PRIVILEGED_ADMIN_USER_THRESHOLD = 10
-ADMIN_COUNT_THRESHOLD = 25.0
 _ADMIN_GROUPS = {"Domain Admins", "Administrators"}
 _TEMPORARY_GROUPS = {"Enterprise Admins", "Schema Admins"}
 _BUILTIN_ADMIN_SID = re.compile(r"S-1-5-21-(?:\d+-){3}500", re.IGNORECASE)
@@ -39,23 +38,21 @@ ENABLED_USER_FILTER = (
 
 def _enabled_user_accounts(
     entries: list[SearchResultEntry], excluded_users: set[str]
-) -> dict[str, bool]:
-    accounts: dict[str, bool] = {}
+) -> set[str]:
+    accounts: set[str] = set()
     seen_names: set[str] = set()
     try:
         for entry in entries:
             attributes = ldap_attributes(entry)
             names = attributes.get("samaccountname", [])
-            counts = attributes.get("admincount", [])
-            if len(names) != 1 or len(counts) > 1:
+            if len(names) != 1:
                 raise ValueError("LDAP returned invalid enabled-user attributes.")
             name = names[0].decode("utf-8").strip()
-            admin_count = counts[0].decode("utf-8").strip() if counts else "0"
-            if not name or admin_count not in {"0", "1"} or name.casefold() in seen_names:
+            if not name or name.casefold() in seen_names:
                 raise ValueError("LDAP returned an invalid or duplicate enabled user.")
             seen_names.add(name.casefold())
             if name.casefold() not in excluded_users:
-                accounts[name] = admin_count == "1"
+                accounts.add(name)
     except (ValueError, PyAsn1Error) as exc:
         raise CheckExecutionError("privileged-enabled-users", [], stderr=str(exc)) from None
 
@@ -103,11 +100,6 @@ def privileged_excessive_check(
     results = {
         "enabled_users": 0,
         "groups": {},
-        "admin_count": {
-            "member_count": 0,
-            "percentage": 0.0,
-            "members": [],
-        },
     }
 
     findings: list[Finding] = []
@@ -123,7 +115,7 @@ def privileged_excessive_check(
 
     user_entries, _ = authenticated_ldap_search(
         "privileged-enabled-users", dc_ip, session_data["domain"], username, password,
-        ENABLED_USER_FILTER, ["sAMAccountName", "adminCount"],
+        ENABLED_USER_FILTER, ["sAMAccountName"],
     )
     users = _enabled_user_accounts(user_entries, excluded_users)
     enabled_users = len(users)
@@ -200,10 +192,8 @@ def privileged_excessive_check(
         finding.commentary_note_after_evidence = True
         finding.evidence_table = EvidenceTable(
             f"The domain contained {count_text(enabled_users)} enabled user "
-            f"{count_form(enabled_users, 'account', 'accounts')} "
-            "following exclusion of testing accounts used during the assessment. "
-            "In the table, Other includes disabled or unmatched user accounts and "
-            "other object types. The following groups met AD-Kit's review criteria:",
+            f"{count_form(enabled_users, 'account', 'accounts')}. "
+            "The Other column includes disabled or unmatched users and other object types.",
             ("Group", "Enabled Users", "% Enabled Users", "Groups", "Computers", "Other", "Reason"),
             review_groups,
         )
@@ -219,39 +209,5 @@ def privileged_excessive_check(
             "Derived from privileged-groups and privileged-enabled-users LDAP evidence.\n" + summary,
             "",
         )])
-
-    admin_count_members = {
-        name for name, protected in users.items() if protected
-    }
-
-    admin_count = len(admin_count_members)
-    admin_count_percentage = (
-        round((admin_count / enabled_users) * 100, 1)
-        if enabled_users
-        else 0
-    )
-
-    results["admin_count"] = {
-        "member_count": admin_count,
-        "percentage": admin_count_percentage,
-        "members": sorted(admin_count_members),
-    }
-
-    if admin_count_percentage >= ADMIN_COUNT_THRESHOLD:
-
-        finding = load_finding("privileged_excessive", "PRIV-002")
-        finding.commentary = finding.commentary.format(operator=username)
-        finding.commentary_note_after_evidence = True
-        finding.evidence_table = EvidenceTable(
-            f"The domain contained {count_text(enabled_users)} enabled user "
-            f"{count_form(enabled_users, 'account', 'accounts')} "
-            "following exclusion of testing accounts used during the assessment. "
-            "The attribute was set on the following proportion "
-            "of the enabled user population:",
-            ("Indicator", "Accounts", "% Enabled Users"),
-            [("adminCount=1", str(admin_count), f"{admin_count_percentage:.1f}%")],
-        )
-        finding.evidence_in_commentary = True
-        findings.append(finding)
 
     return results, findings

@@ -9,7 +9,7 @@ from ad_kit.cli import app
 from ad_kit.commands import check
 from ad_kit.core.checks import ANSI_ESCAPE_PATTERN
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotEvidence, ScreenshotStep
-from ad_kit.core.findings import load_finding
+from ad_kit.core.findings import load_finding, load_finding_definition
 from ad_kit.reporting import html, introductions, markdown, results
 from ad_kit.reporting import json as json_report
 
@@ -389,22 +389,36 @@ def test_privileged_roasting_commentary_links_the_script_and_reads_independently
     ("dns_records", "DNS-001", "LDAPConnection"),
     ("nopac", "NOPAC-001", "getKerberosTGT"),
     ("privileged_excessive", "PRIV-001", "LDAPConnection"),
-    ("privileged_excessive", "PRIV-002", "LDAPConnection"),
     ("privileged_excessive", "PRIV-003", "LDAPConnection"),
     ("privileged_excessive", "PRIV-004", "LDAPConnection"),
     ("privileged_excessive", "PRIV-005", "dacledit.py"),
 ])
 def test_probe_method_context_and_references_render_as_links(category, finding_id, tool):
     finding = load_finding(category, finding_id)
+    presentation = {}
+    builtin = finding_id in {"PRIV-003", "PRIV-004"}
+    if builtin:
+        definition = load_finding_definition("privileged_excessive", "PRIV-004")
+        presentation = {
+            "account_context": definition["account_context"],
+            "account_method": definition["account_method"].format(
+                operator="tester", account_status="the account `Guest` (RID 501)",
+            ),
+        }
     finding.commentary = finding.commentary.format(
         count="one", subject="system", dc_summary="",
         operator="`tester`" if category == "ldap_info" else "tester",
         share_description="one share",
+        **presentation,
     )
     paragraphs = finding.commentary.strip().split("\n\n")
     assert len(paragraphs) >= 3
-    assert all("The operator" not in paragraph for paragraph in paragraphs[:-1])
-    assert "The operator" in paragraphs[-1]
+    method_index = 1 if builtin else len(paragraphs) - 1
+    assert "The operator" in paragraphs[method_index]
+    assert all(
+        "The operator" not in paragraph
+        for index, paragraph in enumerate(paragraphs) if index != method_index
+    )
     assert "The check" not in finding.commentary + finding.commentary_note
     if finding_id == "SMB-001":
         assert paragraphs[0].index("is widely used") < paragraphs[0].index("signing")
@@ -691,7 +705,7 @@ def test_group_headings_and_copyable_introductions_expand_abbreviations(category
     ("kerberoast", ["KERB-001", "KERB-002"]),
     ("delegations", ["DELEG-001", "DELEG-002", "DELEG-003", "DELEG-004"]),
     ("adcs", ["ADCS-ESC1", "ADCS-ESC8", "ADCS-ESC15"]),
-    ("privileged_excessive", ["PRIV-001", "PRIV-002", "PRIV-003", "PRIV-004", "PRIV-005"]),
+    ("privileged_excessive", ["PRIV-001", "PRIV-003", "PRIV-004", "PRIV-005"]),
     ("local_admin", ["LA-001", "LA-002"]),
 ])
 def test_supported_multi_finding_topics_have_specific_introductions(category, ids):

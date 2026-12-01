@@ -78,10 +78,6 @@ _DETAILS = {
     "ADCS-ESC8": ("certificate enrolment vulnerable to ESC8", "authentication relay"),
     "ADCS-ESC15": ("certificate templates vulnerable to ESC15", "certificate-based impersonation"),
     "PRIV-001": ("privileged group membership requiring review", "privileged account compromise"),
-    "PRIV-002": (
-        "a large population of accounts marked as protected",
-        "unreviewed account protections or stale account attributes",
-    ),
     "PRIV-003": ("an enabled built-in Guest account", "unattributed access where permitted"),
     "PRIV-004": ("an enabled built-in Administrator account", "high-impact account compromise"),
     "PRIV-003-004": (
@@ -122,7 +118,6 @@ _ACTIONS = {
     "ADCS-ESC8": "protect certificate enrolment against authentication relay",
     "ADCS-ESC15": "secure vulnerable certificate templates",
     "PRIV-001": "review privileged group membership",
-    "PRIV-002": "review protected account attributes and current privileges",
     "PRIV-003": "restrict unnecessary Guest access",
     "PRIV-004": "protect the built-in Administrator account",
     "PRIV-003-004": "restrict unnecessary Guest access and protect the built-in Administrator",
