@@ -1060,10 +1060,10 @@ def test_anonymous_finding_commentary_matches_observed_objects(
     )
     for row, (shares, users, complete) in zip(finding.evidence_table.rows, observations):
         if users and not uniform_users:
-            assert f"{util.count_text(users)} {'user' if users == 1 else 'users'}" in row[0]
+            assert f"{users} {'user' if users == 1 else 'users'}" in row[0]
             assert ("users (incomplete)" in row[0]) is (not complete)
         if shares:
-            assert f"{util.count_text(shares)} {'share' if shares == 1 else 'shares'}" in row[0]
+            assert f"{shares} {'share' if shares == 1 else 'shares'}" in row[0]
     assert not finding.evidence
     formatted = markdown.format_findings([finding])
     report = html.render_html([finding])
@@ -1097,10 +1097,15 @@ def test_smb_anonymous_list_counts_per_host_without_combining_accounts():
             "anonymous_users_complete": False, "anonymous_shares_complete": True,
         },
         {"host": "DC2", "anonymous_users": 3, "anonymous_shares": 0},
+        {"host": "DC3", "anonymous_users": 10, "anonymous_shares": 6},
     ]
     table = unauthenticated._anonymous_smb_list(varied)
     assert "counts are per asset" in table.introduction
-    assert table.rows == [("DC1 (one user (incomplete), two shares)",), ("DC2 (three users)",)]
+    assert table.rows == [
+        ("DC1 (1 user (incomplete), 2 shares)",),
+        ("DC2 (3 users)",),
+        ("DC3 (10 users, 6 shares)",),
+    ]
 
 
 def test_smb_anonymous_note_follows_uniform_account_list_in_all_exports(monkeypatch, tmp_path):

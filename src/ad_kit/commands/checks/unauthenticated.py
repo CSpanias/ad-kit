@@ -753,7 +753,7 @@ def _anonymous_smb_list(results: list[dict]) -> EvidenceTable:
             if count:
                 complete = result.get(f"{key}_complete", True)
                 counts.append(
-                    f"{count_text(count)} {count_form(count, singular, plural)}"
+                    f"{count} {count_form(count, singular, plural)}"
                     + (" (incomplete)" if not complete else "")
                 )
         rows.append((f"{result['host']} ({', '.join(counts)})",))
