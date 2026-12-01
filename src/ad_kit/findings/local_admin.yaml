@@ -57,7 +57,7 @@ LA-001:
 
   references:
     - "[Microsoft - Local Accounts](https://learn.microsoft.com/en-us/windows/security/identity-protection/access-control/local-accounts)"
-    - "[Microsoft - Securing privileged access Enterprise access model - Privileged access](https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model)"
+    - "[Microsoft - Enterprise access model](https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model)"
     - "[MITRE - Privilege Escalation](https://attack.mitre.org/tactics/TA0004/)"
 
 
@@ -108,6 +108,6 @@ LA-002:
       responsibilities.
 
   references:
-    - "[Microsoft - Securing privileged access Enterprise access model - Privileged access](https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model)"
+    - "[Microsoft - Enterprise access model](https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model)"
     - "[Microsoft - Securing Domain Controllers Against Attack](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/securing-domain-controllers-against-attack)"
     - "[MITRE - Privilege Escalation](https://attack.mitre.org/tactics/TA0004/)"
