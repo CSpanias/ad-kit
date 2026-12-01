@@ -190,12 +190,6 @@ def run_local_admin_checks(
                 (r"^Result: ADMIN\$ share connection succeeded",),
                 new_card=True,
             ))
-        if finding.screenshot_steps:
-            finding.technical_details = (
-                f"An SMB session authenticated as `{session_data['standard_user']}` "
-                "attempted to connect to the `ADMIN$` share. "
-                "No files were created."
-            )
     record_findings(findings)
 
 def run_password_policy_checks(

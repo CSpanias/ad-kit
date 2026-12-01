@@ -1554,6 +1554,10 @@ def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
     assert findings[1].evidence_in_commentary
     assert findings[1].evidence_table is not None
     assert findings[1].evidence_table.rows == [("DC01",)]
+    assert all(not finding.technical_details for finding in findings)
+    assert "authenticated as the Standard User over SMB" in findings[0].commentary
+    assert "Active Directory (AD)" not in findings[0].commentary
+    assert "Active Directory environments" in findings[0].commentary
     report = render_html(findings)
     assert "<summary>Evidence</summary>" not in report
     assert "<h3>Evidence</h3>" not in report
@@ -1593,12 +1597,18 @@ def test_local_admin_screenshot_shows_share_connection(monkeypatch):
     assert step.highlights == (r"^Result: ADMIN\$ share connection succeeded",)
     report = render_html(findings)
     screenshot = report.split('<details class="screenshot-preview">')[1].split("</details>")[0]
+    assert 'class="screenshot-card screenshot-card--local-admin"' in screenshot
     assert '<table class="screenshot-table">' not in screenshot
+    assert ".screenshot-card--local-admin {" in report
+    assert "background: #f6f7f9; color: #1f2937; border: 1px solid #cbd5e1;" in report
+    assert "background: #fff; border: 1px solid #e2e8f0; border-radius: 4px;" in report
+    assert ".screenshot-card--local-admin .screenshot-proof { background: #fce8b2; }" in report
     assert (
         '<mark class="screenshot-proof">Result: ADMIN$ share connection succeeded '
         "(indicates local administrator access)</mark>"
     ) in screenshot
-    assert "`ADMIN$`" in findings[0].technical_details
+    assert not findings[0].technical_details
+    assert "did not create files." in findings[0].commentary
 
 
 @pytest.mark.parametrize("kind", ["local_admin", "adcs", "pre2k", "tombstone"])
@@ -1657,7 +1667,7 @@ def test_other_checks_show_known_affected_objects(monkeypatch, tmp_path, kind):
         expected = "deleted-user"
     assert expected in output.getvalue()
     if kind == "local_admin":
-        assert "one\ndomain-joined system" in recorded_findings[0].commentary
+        assert "one domain-joined system" in recorded_findings[0].commentary
         assert recorded_findings[0].evidence == []
         assert recorded_findings[0].evidence_table is not None
         assert recorded_findings[0].evidence_table.introduction == (
