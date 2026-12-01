@@ -16,7 +16,6 @@ from ad_kit.checks import (
     asreproast,
     delegations,
     kerberoast,
-    password_never_expires,
     password_not_required,
     pre2k,
 )
@@ -268,21 +267,16 @@ def test_asrep_privileged_membership_uses_table_not_raw_screenshot(monkeypatch):
     )
 
 
-@pytest.mark.parametrize("module", [password_not_required, password_never_expires])
 @pytest.mark.parametrize(("count", "noun", "count_word"), [
     (1, "account", "one"), (2, "accounts", "two"),
 ])
 def test_password_account_commentary_uses_actual_count(
-    monkeypatch, module, count, noun, count_word
+    monkeypatch, count, noun, count_word
 ):
     accounts = [f"user{i}" for i in range(count)]
-    monkeypatch.setattr(module, "query_password_flag_accounts", lambda *_args: accounts)
-    check = (
-        module.password_not_required_check
-        if module is password_not_required else module.password_never_expires_check
-    )
-    _, findings = check("dc", "user", "password", "example.test")
-    assert f"identified {count_word} {noun} with the" in findings[0].commentary
+    monkeypatch.setattr(password_not_required, "query_password_flag_accounts", lambda *_args: accounts)
+    _, findings = password_not_required.password_not_required_check("dc", "user", "password", "example.test")
+    assert f"{count_word} enabled user {noun}" in findings[0].commentary
 
 
 def _raise(error):

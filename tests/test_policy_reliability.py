@@ -417,6 +417,9 @@ def test_mixed_policy_reports_only_known_weaknesses(monkeypatch):
     assert "Password history" not in findings[0].commentary
     assert "lockout duration" not in findings[0].commentary
     assert "minimum password length" in findings[0].remediation
+    assert "\n\n- " in findings[0].remediation
+    assert findings[0].commentary.count("The operator authenticated") == 1
+    assert findings[0].commentary_note_after_evidence
     assert "password history" not in findings[0].remediation
     assert len(findings[0].references) == 2
     assert any("minimum-password-length" in url for url in findings[0].references)
@@ -527,9 +530,8 @@ def test_nonzero_minimum_age_does_not_claim_immediate_changes(monkeypatch):
 
 @pytest.mark.parametrize("resultant_fails", [False, True])
 @pytest.mark.parametrize("assigned", [False, True])
-@pytest.mark.parametrize("resultant_target", ["dc", "dc2", None])
-def test_policy_commentary_contains_captured_technical_details(
-    monkeypatch, resultant_fails, assigned, resultant_target,
+def test_policy_method_and_closing_notes_replace_query_details(
+    monkeypatch, resultant_fails, assigned,
 ):
     values, _ = _assess_policy(minimum_age="0 minutes", password_history="4")
     groups = ["CN=Staff,DC=example,DC=test"] if assigned else None
@@ -567,7 +569,7 @@ def test_policy_commentary_contains_captured_technical_details(
 
     def resultant(*_args):
         captured("password-policy-resultant", "\n".join([
-            *([f"Target: {resultant_target}"] if resultant_target else []),
+            "Target: dc",
             "Filter: (sAMAccountName=user)",
             f"Bind response: authenticated as {admin_identity}",
             "Error: LDAP query failed" if resultant_fails else
@@ -590,47 +592,33 @@ def test_policy_commentary_contains_captured_technical_details(
     policy.run_password_policy_checks("password")
 
     commentary = findings[0].commentary
-    assert "#### Technical details" in commentary
-    assert "**Default domain policy**" in commentary
+    assert "Technical details" not in commentary
+    assert not findings[0].technical_details
     assert "authenticated as `user`" in commentary
-    assert commentary.count("authenticated as `admin`") == 2
-    if resultant_target == "dc":
-        assert "The following LDAP queries targeted domain controller `dc`." in commentary
-        assert "**Default domain policy** (authenticated as `user`):" in commentary
-        assert commentary.count("domain controller `dc`") == 1
-    else:
-        assert "The following LDAP queries targeted" not in commentary
-        assert commentary.count("domain controller `dc`") == 2
-        assert ("domain controller `dc2`" in commentary) == (resultant_target == "dc2")
+    assert commentary.count("Domain Administrator credentials for `admin`") == 1
     assert "u:EXAMPLE" not in commentary
-    assert "- Filter: `(objectClass=domainDNS)`" in commentary
+    assert "Filter:" not in commentary
     assert "Search base:" not in commentary
     assert "Search response:" not in commentary
     assert "DC=password" not in commentary
-    assert "- minPwdAge: `0`" in commentary
-    assert "- pwdHistoryLength: `4`" in commentary
+    assert "the policy remembered four previous passwords" in commentary
     assert "maxPwdAge" not in commentary
     assert "sAMAccountName: `'user'`" not in commentary
     assert "userPrincipalName:" not in commentary
     assert "- name:" not in commentary
-    assert "- Policy object: `CN=Staff,DC=example,DC=test`" in commentary
     if assigned:
-        assert "msDS-MinimumPasswordAge: `0`" in commentary
-        assert "msDS-PSOAppliesTo: `CN=Staff,DC=example,DC=test`" in commentary
+        assert "applying to `CN=Staff,DC=example,DC=test`" in commentary
     else:
-        assert "msDS-MinimumPasswordAge" not in commentary
-        assert "msDS-PasswordSettingsPrecedence" not in commentary
-        assert "msDS-PSOAppliesTo for `Staff`: no assignments reported." in commentary
-    assert ("msDS-ResultantPSO: not returned." in commentary) != resultant_fails
+        assert "No assigned users or groups were reported" in commentary
+    assert ("No `msDS-ResultantPSO` attribute was returned" in commentary) != resultant_fails
+    assert findings[0].commentary_note_after_evidence
     if resultant_fails:
-        assert "Query error: `LDAP query failed`" in commentary
-        assert "query attempted; authenticated as `admin`" in commentary
+        assert "LDAP query failed" in findings[0].commentary_note
+        assert "could not be determined" in findings[0].commentary_note
         assert incomplete
-    assert "#### Technical details" in format_finding_sections(findings[0])["Commentary"]
     report = render_html(findings)
-    assert "<h4>Technical details</h4>" in report
-    assert "<strong>Default domain policy</strong>" in report
-    assert "<li>Filter: <code>(objectClass=domainDNS)</code></li>" in report
+    assert "<h4>Technical details</h4>" not in report
+    assert 'href="https://github.com/fortra/impacket/' in report
 
 
 def test_password_policy_screenshots_show_readable_observations_per_policy(monkeypatch):
@@ -662,31 +650,27 @@ def test_password_policy_screenshots_show_readable_observations_per_policy(monke
     policy.run_password_policy_checks("password")
 
     default, unassigned, assigned = findings[0].screenshot_steps
-    assert ("Minimum Length", "8 characters") in default.table.rows
-    assert ("Minimum Age", "0 minutes") in default.table.rows
+    assert "Minimum Length: 8 characters" in default.output
+    assert "Minimum Age: 0 minutes" in default.output
+    assert all(step.table is None and not step.wrap and step.wide
+               for step in (default, unassigned, assigned))
     assert "Full evidence:" not in default.output
     assert "raw LDAP" not in default.output
-    assert "Highlighted settings may not align with common security practices." in default.output
     assert "ad-kit baseline" not in default.output
     assert unassigned.title == "Fine-grained password policy: Unassigned"
-    assert ("Lockout Threshold", "0 (lockout disabled)") in unassigned.table.rows
-    assert ("Lockout Duration", "30 minutes (not applicable while lockout is disabled)") in (
-        unassigned.table.rows
-    )
-    assert ("Precedence", "1") in unassigned.table.rows
-    assert ("Assignments", "None reported") in unassigned.table.rows
+    assert "Lockout Threshold: 0 (lockout disabled)" in unassigned.output
+    assert "Lockout Duration: 30 minutes (not applicable while lockout is disabled)" in unassigned.output
+    assert "Precedence: 1" in unassigned.output
+    assert "Assignments: None reported" in unassigned.output
     assert "Full evidence:" not in unassigned.output
-    assert not unassigned.highlighted_rows
-    assert ("Reported assignments", "CN=Staff,DC=example,DC=test") in assigned.table.rows
+    assert not unassigned.highlights
+    assert "Reported assignments: CN=Staff,DC=example,DC=test" in assigned.output
     assert "Assignments do not establish the effective policy" in assigned.output
-    assert assigned.table.rows.index(("Lockout Threshold", "0 (lockout disabled)")) in (
-        assigned.highlighted_rows
-    )
     preview = render_html(findings).split('<details class="screenshot-preview">')[1]
-    assert preview.count('class="screenshot-card"') == 3
-    assert preview.count('<table class="screenshot-table">') == 3
-    assert "<th>Setting</th><th>Observed value</th>" in preview
+    assert preview.count("screenshot-card--probe") == 3
+    assert 'class="screenshot-table"' not in preview
     assert '<mark class="screenshot-proof">8 characters</mark>' in preview
+    assert 'Lockout Threshold: <mark class="screenshot-proof">0 (lockout disabled)</mark>' in preview
     assert "Full evidence:" not in preview
 
 
@@ -714,9 +698,8 @@ def test_password_policy_screenshot_preserves_unknown_and_partial_assignments(mo
     assert "secret" not in step.title + step.output
     assert "[REDACTED]-policy" in step.title
     assert "Policy enumeration: Incomplete" in step.output
-    assert ("Complexity", "Unknown") in step.table.rows
-    assert any(label == "Reported assignments (incomplete)" and "CN=[REDACTED]-group" in value
-               for label, value in step.table.rows)
+    assert "Complexity: Unknown" in step.output
+    assert "Reported assignments (incomplete): CN=[REDACTED]-group" in step.output
     assert gaps
 
 
@@ -739,7 +722,7 @@ def test_screenshot_identifies_resultant_policy_only_for_testing_account(monkeyp
 
     step = findings[0].screenshot_steps[0]
     output = step.output
-    assert ("Assignments", "None reported") in step.table.rows
+    assert "Assignments: None reported" in output
     assert "Resultant policy for testing account: user" in output
     assert "Resultant evidence:" not in output
 

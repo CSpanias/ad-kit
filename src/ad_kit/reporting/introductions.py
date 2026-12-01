@@ -44,10 +44,6 @@ _DETAILS = {
         "accounts configured without a required password",
         "exposure of accounts without appropriate credentials",
     ),
-    "PASS-003": (
-        "accounts with non-expiring passwords",
-        "prolonged exposure of compromised credentials",
-    ),
     "ASREP-001": (
         "accounts without Kerberos pre-authentication",
         "offline password cracking",
@@ -105,7 +101,6 @@ _ACTIONS = {
     "LDAP-003": "review anonymous LDAP binds and directory access",
     "PASS-001": "strengthen password and account lockout settings",
     "PASS-002": "review accounts configured without a required password",
-    "PASS-003": "review accounts with non-expiring passwords",
     "ASREP-001": "enable Kerberos pre-authentication where feasible",
     "ASREP-002": "review affected accounts' privileged group memberships",
     "KERB-001": "strengthen service account credentials",

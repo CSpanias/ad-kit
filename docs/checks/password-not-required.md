@@ -36,6 +36,19 @@ and shows direct, nested, and primary-group memberships in an additional
 column and the finding evidence. Failed membership lookups are reported as
 incomplete without discarding the account finding.
 
+The finding introduces the account flag before describing the authenticated
+operator's LDAP search and observed accounts. Its closing note distinguishes
+configuration from demonstrated passwordless authentication and confirms that
+accounts were not modified. Remediation uses an introduction followed by
+direct actions, with a Microsoft reference explaining the flag.
+
+Screenshot evidence shows the target, query source, flag result, and up to
+five account names with available privileged-group context in a captured-output
+card rather than a table. Additional accounts are counted, long lines remain
+unwrapped, and proof values are highlighted. Routine bind/filter/search
+diagnostics are omitted; genuine errors appear in the closing note.
+The full account list and saved LDAP output remain available.
+
 ## How it works
 
 The

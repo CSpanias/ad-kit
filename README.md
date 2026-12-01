@@ -163,7 +163,6 @@ $ ad-kit check -h
 │ asreproast             Execute asreproast assessment checks.                 │
 │ pass-pol               Execute pass-pol assessment checks.                   │
 │ password-not-required  Execute password-not-required assessment checks.      │
-│ password-never-expires Execute password-never-expires assessment checks.     │
 │ maq                    Execute maq assessment checks.                        │
 │ dns                    Execute dns assessment checks.                        │
 │ pre2k                  Execute pre2k assessment checks.                      │

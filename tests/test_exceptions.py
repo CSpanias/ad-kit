@@ -11,16 +11,16 @@ def test_installation_error_includes_tool_and_reason():
 
 def test_check_execution_error_uses_stderr_detail():
     error = CheckExecutionError(
-        "password-never-expires",
-        ["nxc", "ldap", "dc", "--password-never-expires"],
+        "unsupported-check",
+        ["tool", "--unsupported"],
         returncode=2,
-        stderr="nxc: error: unrecognized arguments: --password-never-expires",
+        stderr="tool: error: unrecognized arguments: --unsupported",
     )
 
-    assert error.name == "password-never-expires"
+    assert error.name == "unsupported-check"
     assert error.returncode == 2
-    assert "password-never-expires" in str(error)
-    assert "unrecognized arguments: --password-never-expires" in str(error)
+    assert "unsupported-check" in str(error)
+    assert "unrecognized arguments: --unsupported" in str(error)
 
 
 def test_check_execution_error_without_stderr_uses_returncode():

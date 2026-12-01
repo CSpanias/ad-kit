@@ -1,4 +1,3 @@
-import ast
 import re
 
 import typer
@@ -9,7 +8,6 @@ from rich.text import Text
 from ad_kit.checks.dns import dns_record_creation_check
 from ad_kit.checks.local_admin import local_admin_check
 from ad_kit.checks.maq import delete_machine_account, maq_check
-from ad_kit.checks.password_never_expires import password_never_expires_check
 from ad_kit.checks.password_not_required import password_not_required_check
 from ad_kit.checks.passwords import (
     UNKNOWN,
@@ -487,7 +485,24 @@ def run_password_policy_checks(
             raise ValueError(f"Invalid commentary for password policy setting '{definition_key}'.")
         return "- " + template.format(**format_values)
 
-    commentary = [finding.commentary.strip()]
+    def inline_code(value: str) -> str:
+        for secret in (std_pass, da_pass):
+            if secret:
+                value = value.replace(secret, "[REDACTED]")
+        value = value.replace("\r", " ").replace("\n", " ")
+        fence = "`" * (max((len(match) for match in re.findall(r"`+", value)), default=0) + 1)
+        padding = " " if value.startswith("`") or value.endswith("`") else ""
+        return f"{fence}{padding}{value}{padding}{fence}"
+
+    commentary = [finding.commentary.format(
+        operator=inline_code(session_data["standard_user"]),
+    ).strip()]
+    if assess_fgpp:
+        commentary[0] += (
+            f" Domain Administrator credentials for {inline_code(da_user)} were also used "
+            "to query fine-grained password policies, their reported assignments, and "
+            "the testing account's resultant policy."
+        )
     if weak_settings:
         commentary.append(
             "The default domain policy contained the following "
@@ -587,7 +602,7 @@ def run_password_policy_checks(
             )
         commentary.append(details)
 
-    notes = []
+    notes = [finding.commentary_note.strip()]
     if fine_grained:
         notes.append(
             "Policy assignments do not establish the effective policy for every "
@@ -595,8 +610,9 @@ def run_password_policy_checks(
             "which policy applies; verify the resultant policy for affected accounts."
         )
         references.append(
-            "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/"
-            "get-started/adac/fine-grained-password-policies"
+            "[Microsoft - Configure fine grained password policies for Active Directory Domain Services]"
+            "(https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/"
+            "get-started/adac/fine-grained-password-policies)"
         )
     if fgpp_incomplete or fgpp_skipped:
         notes.append(
@@ -608,181 +624,20 @@ def run_password_policy_checks(
             "The resultant password policy for the testing account could not be determined."
         )
 
-    default_attributes = {
-        "minimum_length": "minPwdLength", "password_history": "pwdHistoryLength",
-        "minimum_age": "minPwdAge", "complexity": "pwdProperties",
-        "observation_window": "lockoutObservationWindow",
-        "lockout_duration": "lockoutDuration", "lockout_threshold": "lockoutThreshold",
-    }
-    pso_attributes = {
-        "minimum_length": "msDS-MinimumPasswordLength",
-        "password_history": "msDS-PasswordHistoryLength",
-        "minimum_age": "msDS-MinimumPasswordAge",
-        "complexity": "msDS-PasswordComplexityEnabled",
-        "reversible_encryption": "msDS-PasswordReversibleEncryptionEnabled",
-        "observation_window": "msDS-LockoutObservationWindow",
-        "lockout_duration": "msDS-LockoutDuration",
-        "lockout_threshold": "msDS-LockoutThreshold",
-    }
-    relevant_settings = set(weak_settings)
-    relevant_settings.update(
-        setting
-        for pso in fine_grained
-        if pso.applies_to or pso is resultant_pso
-        for setting, status in password_policy_assessment(pso.settings).items()
-        if status.startswith("[red]")
-    )
-    if "minimum_age" in relevant_settings:
-        relevant_settings.add("password_history")
-    attribute_sets = {
-        "password-policy": {
-            default_attributes[setting].casefold()
-            for setting in relevant_settings if setting in default_attributes
-        },
-        "password-policy-fine-grained": {
-            "name", "msds-passwordsettingsprecedence", "msds-psoappliesto",
-            *(pso_attributes[setting].casefold()
-              for setting in relevant_settings if setting in pso_attributes),
-        },
-        "password-policy-resultant": {"msds-resultantpso"},
-    }
-    subjects = {
-        "password-policy": "Default domain policy",
-        "password-policy-fine-grained": "Fine-grained password policies",
-        "password-policy-resultant": "Testing account's resultant policy",
-    }
-
-    def inline_code(value: str) -> str:
-        for secret in (std_pass, da_pass):
-            if secret:
-                value = value.replace(secret, "[REDACTED]")
-        fence = "`" * (max((len(match) for match in re.findall(r"`+", value)), default=0) + 1)
-        padding = " " if value.startswith("`") or value.endswith("`") else ""
-        return f"{fence}{padding}{value}{padding}{fence}"
-
-    def captured_text(value: str) -> str:
-        try:
-            decoded = ast.literal_eval(value)
-        except (SyntaxError, ValueError):
-            return value
-        return ascii(decoded)[1:-1] if isinstance(decoded, str) else value
-
-    queries: list[tuple[str | None, str, list[str], list[str]]] = []
     for record in policy_evidence:
-        if record.name not in subjects:
-            continue
-        captured_lines = record.stdout.splitlines()
-        fields = {}
-        lines: list[str] = []
-        unassigned_object = False
-        for index, line in enumerate(captured_lines):
-            name, separator, value = line.partition(": ")
-            if not separator:
-                continue
-            if name in {"Target", "Bind response", "Search response"}:
-                fields[name] = value
-            elif name == "Filter":
-                lines.append(f"- Filter: {inline_code(value)}")
-            elif name == "Object" and record.name == "password-policy-fine-grained":
-                object_lines = []
-                next_index = index + 1
-                while next_index < len(captured_lines):
-                    object_line = captured_lines[next_index]
-                    if object_line.startswith("Object: "):
-                        break
-                    object_lines.append(object_line)
-                    next_index += 1
-                name_values = [
-                    item.removeprefix("  name: ")
-                    for item in object_lines if item.startswith("  name: ")
-                ]
-                matches = []
-                if len(name_values) == 1:
-                    for pso in fine_grained:
-                        redacted_name = (
-                            pso.name.replace(da_pass, "[REDACTED]") if da_pass else pso.name
-                        )
-                        captured_name = ascii(redacted_name)
-                        if da_pass:
-                            captured_name = captured_name.replace(da_pass, "[REDACTED]")
-                        if captured_name == name_values[0]:
-                            matches.append(pso)
-                unassigned_object = (
-                    len(matches) == 1 and matches[0].assignments_seen
-                    and not matches[0].applies_to and matches[0] is not resultant_pso
-                )
-                lines.append(f"- Policy object: {inline_code(captured_text(value))}")
-            elif name == "Error":
-                lines.append(f"- Query error: {inline_code(value)}")
-            elif (
-                name.startswith("  ")
-                and name.strip().partition(";")[0].casefold() in attribute_sets[record.name]
-            ):
-                attribute = name.strip()
-                if record.name == "password-policy-fine-grained" and (
-                    attribute.casefold() == "name" or unassigned_object
-                ):
-                    continue
-                lines.append(f"- {attribute}: {inline_code(captured_text(value))}")
-        if record.name == "password-policy-fine-grained" and any(
-            line.startswith("Search response: success;") for line in captured_lines
-        ):
-            for pso in fine_grained:
-                if not pso.applies_to:
-                    status = (
-                        "no assignments reported" if pso.assignments_seen
-                        else "assignments could not be verified"
-                    )
-                    lines.append(
-                        f"- msDS-PSOAppliesTo for {inline_code(pso.name)}: {status}."
-                    )
-        if record.name == "password-policy-resultant" and resultant_checked and not resultant_dn:
-            lines.append("- msDS-ResultantPSO: not returned.")
-        if lines or fields:
-            intro = f"**{subjects[record.name]}**"
-            query_metadata = []
-            if not fields.get("Search response", "").startswith("success;"):
-                query_metadata.append("query attempted")
-            target = fields.get("Target")
-            identity = fields.get("Bind response", "")
-            if identity.startswith("authenticated as "):
-                captured_identity = identity.removeprefix("authenticated as ")
-                try:
-                    decoded_identity = ast.literal_eval(captured_identity)
-                except (SyntaxError, ValueError):
-                    query_metadata.append(
-                        f"authenticated as {inline_code(captured_identity)} (unparsed)"
-                    )
-                else:
-                    if isinstance(decoded_identity, str):
-                        if decoded_identity.startswith("u:"):
-                            decoded_identity = (
-                                decoded_identity[2:].rsplit("\\", 1)[-1].split("@", 1)[0]
-                            )
-                        captured_identity = ascii(decoded_identity)[1:-1]
-                    query_metadata.append(f"authenticated as {inline_code(captured_identity)}")
-            queries.append((target, intro, query_metadata, lines))
-    if queries:
-        targets = {target for target, _, _, _ in queries}
-        shared_target = next(iter(targets)) if len(targets) == 1 else None
-        technical_details = []
-        if shared_target:
-            technical_details.append(
-                "The following LDAP queries targeted domain controller "
-                f"{inline_code(shared_target)}."
+        diagnostics = [
+            line for line in record.stdout.splitlines() if line.startswith("Error:")
+        ]
+        if record.stderr.strip():
+            diagnostics.append(record.stderr.strip())
+        if diagnostics:
+            notes.append(
+                f"LDAP enumeration also reported: {inline_code(' '.join(diagnostics))}."
             )
-        for target, intro, query_metadata, lines in queries:
-            if target and not shared_target:
-                query_metadata.insert(0, f"domain controller {inline_code(target)}")
-            if query_metadata:
-                intro += " (" + "; ".join(query_metadata) + ")"
-            technical_details.append(
-                intro + ":" + ("\n\n" + "\n".join(lines) if lines else "")
-            )
-        commentary.append("#### Technical details\n\n" + "\n\n".join(technical_details))
 
     finding.commentary = "\n\n".join(commentary)
     finding.commentary_note = " ".join(notes)
+    finding.commentary_note_after_evidence = True
     remediation_intro = (
         "Review the affected default or fine-grained password policies against "
         "organisational requirements and the controls in place:"
@@ -796,7 +651,7 @@ def run_password_policy_checks(
     )
     finding.remediation = (
         remediation_intro + "\n\n" + "\n".join(dict.fromkeys(remediation))
-        + "\n\n" + validation
+        + "\n- " + validation
     )
     finding.references = list(dict.fromkeys(references))
     def screenshot_text(value: str) -> str:
@@ -818,11 +673,11 @@ def run_password_policy_checks(
         lines = [
             f"Target: {screenshot_text(session_data['dc_ip'])}",
             "Source: Authenticated LDAP query",
+            "",
         ]
         if pso and fgpp_incomplete:
             lines.append("Policy enumeration: Incomplete")
-        rows: list[tuple[str, ...]] = []
-        highlights = []
+        highlights: list[str] = []
         for label, key in policy_settings:
             value = screenshot_text(values[key])
             if key == "minimum_length" and values[key].isdecimal():
@@ -836,33 +691,30 @@ def run_password_policy_checks(
                 and int(values["lockout_threshold"]) == 0
             ):
                 value += " (not applicable while lockout is disabled)"
-            rows.append((label, value))
+            lines.append(f"{label}: {value}")
             if statuses[key].startswith("[red]") and (
                 pso is None or pso.applies_to or pso is resultant_pso
             ):
-                highlights.append(len(rows) - 1)
-        if highlights:
-            lines.extend(["", "Highlighted settings may not align with common security practices."])
+                highlights.append(r"^" + re.escape(label) + r": (?P<hl>.+)$")
         if pso:
-            rows.append(("Precedence", screenshot_text(pso.precedence)))
+            lines.append(f"Precedence: {screenshot_text(pso.precedence or 'Unknown')}")
             if pso.applies_to:
                 label = (
                     "Reported assignments" if pso.assignments_seen
                     else "Reported assignments (incomplete)"
                 )
-                rows.append((label, ", ".join(screenshot_text(entry) for entry in pso.applies_to)))
+                lines.append(f"{label}: " + ", ".join(screenshot_text(entry) for entry in pso.applies_to))
                 lines.append("Assignments do not establish the effective policy for every account.")
             else:
-                rows.append(("Assignments", "None reported" if pso.assignments_seen else "Unknown"))
+                lines.append("Assignments: " + ("None reported" if pso.assignments_seen else "Unknown"))
             if pso is resultant_pso:
                 lines.append(
                     "Resultant policy for testing account: "
                     + screenshot_text(session_data["standard_user"])
                 )
         return ScreenshotStep(
-            title, "\n".join(lines), new_card=True,
-            table=EvidenceTable("", ("Setting", "Observed value"), rows),
-            highlighted_rows=tuple(highlights),
+            title, "\n".join(lines), tuple(highlights),
+            new_card=True, wide=True, wrap=False,
         )
 
     if any(record.name == "password-policy" for record in policy_evidence):
@@ -883,7 +735,7 @@ def run_password_policy_checks(
                 "Fine-grained password policies",
                 f"Target: {screenshot_text(session_data['dc_ip'])}\n"
                 "Source: Authenticated LDAP query\n\n" + result,
-                new_card=True,
+                new_card=True, wide=True, wrap=False,
             ))
     record_findings([finding])
 
@@ -923,28 +775,20 @@ def _password_account_groups(
                 )
                 row += (membership,)
             rows.append(row)
-        display_limit = None
-        omission_note = ""
-        if finding.id == "PASS-003" and groups is not None:
-            rows.sort(key=lambda row: not bool(groups.get(row[0].casefold())))
-            privileged_count = sum(bool(groups.get(row[0].casefold())) for row in rows)
-            limit = max(10, privileged_count)
-            omitted = len(rows) - limit
-            if omitted > 0:
-                display_limit = limit
-                omission_note = (
-                    f"+{omitted} more {count_form(omitted, 'account', 'accounts')} not shown."
-                )
         finding.evidence_table = EvidenceTable(
             finding.evidence_table.introduction,
             columns,
             rows,
-            display_limit=display_limit,
-            omission_note=omission_note,
-            list_pairs=finding.id == "PASS-002",
+            list_pairs=True,
         )
         finding.evidence.clear()
         finding.evidence_in_commentary = True
+        if groups is None:
+            finding.commentary_note = (
+                finding.commentary_note.rstrip()
+                + " Privileged group membership could not be verified; "
+                "the affected accounts are still listed."
+            )
     return groups
 
 
@@ -969,50 +813,35 @@ def _password_account_screenshot(
         padding = " " if value.startswith("`") or value.endswith("`") else ""
         return f"{fence}{padding}{value}{padding}{fence}"
 
-    detail_lines = []
-    identity = ""
-    for line in record.stdout.splitlines():
-        if line.startswith(("Filter: ", "Search response: ", "Error: ")):
-            label, _, value = line.partition(": ")
-            detail_lines.append(f"- {label}: {code(value)}")
-        elif line.startswith("Bind response: authenticated as "):
-            captured = line.removeprefix("Bind response: authenticated as ")
-            try:
-                decoded = ast.literal_eval(captured)
-            except (SyntaxError, ValueError):
-                identity = captured
-            else:
-                if isinstance(decoded, str):
-                    if decoded.startswith("u:"):
-                        decoded = decoded[2:].rsplit("\\", 1)[-1].split("@", 1)[0]
-                    identity = ascii(decoded)[1:-1]
-                else:
-                    identity = captured
-    if detail_lines:
-        if finding.id == "PASS-002":
-            heading = (
-                f"The following LDAP query targeted domain controller {code(dc_ip)}"
-                + (f" authenticated as {code(identity)}" if identity else "")
-                + ":"
-            )
-        else:
-            heading = (
-                f"The following LDAP query targeted domain controller {code(dc_ip)}.\n\n"
-                + "**LDAP query**"
-                + (f" (authenticated as {code(identity)})" if identity else "")
-                + ":"
-            )
-        finding.technical_details = heading + "\n\n" + "\n".join(detail_lines)
-    output = f"Target: {safe(dc_ip)}\nSource: Authenticated LDAP query\nStatus: {status}"
+    lines = [
+        f"Target: {escape_evidence_value(safe(dc_ip))}",
+        "Source: authenticated LDAP account search",
+        f"Result: {status}",
+    ]
+    for row in rows:
+        lines.extend(("", f"Account: {escape_evidence_value(safe(row[0]))}"))
+        if len(row) > 1:
+            lines.append(f"  Privileged groups: {escape_evidence_value(safe(row[1]))}")
     if omitted:
-        output += f"\n+{omitted} more accounts not shown."
+        lines.append(f"(+{omitted} more {count_form(omitted, 'account', 'accounts')})")
+    diagnostics = [
+        line for line in record.stdout.splitlines() if line.startswith("Error:")
+    ]
     if record.stderr:
-        output += "\n\n" + safe(record.stderr)
+        diagnostics.append(record.stderr.strip())
+    if diagnostics:
+        finding.commentary_note = (
+            finding.commentary_note.rstrip()
+            + f"\n\nLDAP enumeration also reported: {code(' '.join(diagnostics))}."
+        )
+    finding.commentary_note_after_evidence = True
     finding.screenshot_steps.append(ScreenshotStep(
-        title, output, new_card=True,
-        table=EvidenceTable(
-            "", table.columns, [tuple(safe(value) for value in row) for row in rows]
+        title, "\n".join(lines),
+        highlights=(
+            r"^Result: (?P<hl>.+)$", r"^Account: (?P<hl>.+)$",
+            r"^  Privileged groups: (?P<hl>(?!(?:-|Unknown)$).+)$",
         ),
+        new_card=True, wide=True, wrap=False,
     ))
 
 
@@ -1054,46 +883,6 @@ def run_password_not_required_checks(
         _password_account_screenshot(
             finding, "password-not-required", "Accounts with PASSWD_NOTREQD",
             "PASSWD_NOTREQD set", evidence, session_data["dc_ip"], std_pass,
-        )
-    record_findings(findings)
-
-def run_password_never_expires_checks(
-    std_pass: str | None = None,
-) -> None:
-    """
-    Identify enabled accounts configured with non-expiring passwords.
-    """
-
-    session_data = require_session()
-
-    print_section("Password Never Expires Accounts")
-
-    if std_pass is None:
-        std_pass = authenticate_standard_user()
-
-    with capture_check_evidence() as evidence, progress(
-        "Checking accounts with non-expiring passwords..."
-    ):
-        results, findings = password_never_expires_check(
-            session_data["dc_ip"],
-            session_data["standard_user"],
-            std_pass,
-            session_data["domain"],
-        )
-
-    groups = _password_account_groups(
-        "Password never expires", session_data["dc_ip"], session_data["standard_user"],
-        std_pass, results["accounts"], findings,
-    )
-    console.print(account_group_table(
-        results["accounts"], groups,
-        account_heading="Enabled Account", status="Password never expires",
-    ))
-
-    for finding in findings:
-        _password_account_screenshot(
-            finding, "password-never-expires", "Accounts with non-expiring passwords",
-            "Password never expires", evidence, session_data["dc_ip"], std_pass,
         )
     record_findings(findings)
 

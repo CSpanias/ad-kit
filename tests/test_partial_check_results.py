@@ -460,7 +460,6 @@ def test_kerberoast_finding_survives_privileged_lookup_failure(monkeypatch, tmp_
 
 @pytest.mark.parametrize(("check_name", "run_name", "finding_id"), [
     ("password_not_required_check", "run_password_not_required_checks", "PASS-002"),
-    ("password_never_expires_check", "run_password_never_expires_checks", "PASS-003"),
 ])
 @pytest.mark.parametrize("lookup_result", [
     {}, {"admin": ["Domain Admins", "DNSAdmins"]}, None,
@@ -514,7 +513,6 @@ def test_password_checks_preserve_findings_and_show_memberships(
 
 @pytest.mark.parametrize(("check_name", "run_name"), [
     ("password_not_required_check", "run_password_not_required_checks"),
-    ("password_never_expires_check", "run_password_never_expires_checks"),
 ])
 def test_password_checks_skip_membership_lookup_without_accounts(monkeypatch, check_name, run_name):
     output = io.StringIO()

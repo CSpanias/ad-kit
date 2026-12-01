@@ -6,8 +6,8 @@ from ad_kit.checks.nopac import nopac_check
 from ad_kit.checks.scriptpath import scriptpath_check
 from ad_kit.core.checks import capture_check_evidence, format_check_evidence, get_evidence_dir
 from ad_kit.core.console import console, print_info, print_section
-from ad_kit.core.finding import EvidenceTable, ScreenshotStep
-from ad_kit.core.util import count_form, progress, require_session
+from ad_kit.core.finding import ScreenshotStep
+from ad_kit.core.util import count_form, escape_evidence_value, progress, require_session
 from ad_kit.reporting.results import record_findings, record_incomplete, record_observation
 
 from .credentials import authenticate_standard_user
@@ -212,17 +212,24 @@ def run_scriptpath_checks(
         ])
         if result["standard_user_writable"] == "Yes":
             def safe(value: str) -> str:
-                return value.replace(std_pass, "[REDACTED]") if std_pass else value
+                return escape_evidence_value(
+                    value.replace(std_pass, "[REDACTED]") if std_pass else value
+                ).replace("\\\\", "\\")
 
             screenshot_steps.append(ScreenshotStep(
                 "Writable logon script",
-                table=EvidenceTable("", ("Field", "Observed value"), [
-                    ("Assigned user", safe(result["username"])),
-                    ("Script path", safe(result["script_path"])),
-                    ("Resolved path", safe(result["resolved_path"])),
-                    ("Standard user write access", safe(result["standard_user_writable"])),
-                ]),
-                highlighted_rows=(3,),
+                "\n".join((
+                    "Source: authenticated SMB file-handle probe",
+                    f"Operator: {safe(standard_user)}",
+                    "",
+                    f"Assigned account: {safe(result['username'])}",
+                    f"Script: {safe(result['resolved_path'])}",
+                    "Granted access: " + safe(", ".join(result.get("access", [])) or "write or append"),
+                )),
+                highlights=(
+                    r"^Script: (?P<hl>.+)$", r"^Granted access: (?P<hl>.+)$",
+                ),
+                wide=True, wrap=False,
             ))
     if len(screenshot_steps) > 1:
         screenshot_steps[0].output += f"\n\n(+{len(screenshot_steps) - 1} more scripts)"
@@ -237,23 +244,18 @@ def run_scriptpath_checks(
 
     for finding in findings:
         finding.screenshot_steps.extend(screenshot_steps)
-        if screenshot_steps:
-            sample = next(result for result in results if result["standard_user_writable"] == "Yes")
-            acl = "; ".join(sample["acl_entries"])
-            error = sample["error"] or ""
-            if std_pass:
-                acl = acl.replace(std_pass, "[REDACTED]")
-                error = error.replace(std_pass, "[REDACTED]")
+        finding.commentary_note_after_evidence = True
+        for path, error in sorted(incomplete_paths):
             def code(value: str) -> str:
+                if std_pass:
+                    value = value.replace(std_pass, "[REDACTED]")
                 value = value.replace("\r", " ").replace("\n", " ")
                 fence = "`" * (max((len(m) for m in re.findall(r"`+", value)), default=0) + 1)
                 return f"{fence}{' ' if value.startswith('`') else ''}{value}" \
                     f"{' ' if value.endswith('`') else ''}{fence}"
 
-            finding.technical_details = (
-                "The LDAP filter `(scriptPath=*)` was used to enumerate script paths. "
-                "Write access and available ACL entries were checked over SMB."
-                + (f"\n\n- Sample ACL entries: {code(acl)}" if acl else "")
-                + (f"\n- Sample lookup note: {code(error)}" if error else "")
+            finding.commentary_note = (
+                finding.commentary_note.rstrip()
+                + f"\n\nSMB inspection of {code(path)} also reported: {code(error)}."
             )
     record_findings(findings)

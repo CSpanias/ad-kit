@@ -63,7 +63,6 @@ nav:
     - Delegation: checks/delegation.md
     - Password Policy: checks/pass-pol.md
     - Password Not Required: checks/password-not-required.md
-    - Password Never Expires: checks/password-never-expires.md
     - Machine Account Quota: checks/maq.md
     - Tombstone: checks/tombstone.md
     - Local Administrator: checks/local-admin.md

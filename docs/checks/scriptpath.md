@@ -31,6 +31,19 @@ Batch output counts assigned script paths by write-access result. An LDAP
 scriptPath attribute alone does not establish that the referenced file exists.
 A missing file on the queried share leaves its write access unknown.
 
+The finding explains logon scripts, the authenticated LDAP and SMB method,
+and the conditional execution impact. A closing note confirms that no files
+or permissions were changed and distinguishes granted access from demonstrated
+script execution or privilege escalation. Remediation uses a direct
+introduction followed by actions covering file, directory, and share permissions.
+
+Screenshot evidence presents one writable assignment as a captured-output
+card, with the assigned account, resolved script path, and granted write
+or append access. Paths and access results are highlighted, long lines remain
+unwrapped, and additional writable assignments are counted. Full ACL entries
+remain in saved permission evidence rather than cluttering the screenshot;
+inspection errors are retained in closing notes and incomplete-check results.
+
 ## What it checks
 
 ad-kit:

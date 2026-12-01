@@ -32,7 +32,7 @@ Captured cards can optionally be exported as PNG images with
 | SCRIPT | Script path write access (SCRIPT-001) |
 | PRIV | Privileged groups/accounts (PRIV-001 to PRIV-005) |
 | DELEG | Delegation (DELEG-001 to DELEG-003) |
-| PASS | Password policy (PASS-001 to PASS-003) |
+| PASS | Password policy and password-not-required accounts (PASS-001 to PASS-002) |
 | LDAPINFO | LDAP info exposure (LDAPINFO-001) |
 | COERCE | Authentication coercion (COERCE-001) |
 | LA | Local administrator access (LA-001 to LA-002) |

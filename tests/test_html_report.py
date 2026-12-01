@@ -458,11 +458,13 @@ def test_probe_method_context_and_references_render_as_links(category, finding_i
     ("adcs", "ADCS-ESC1"),
     ("adcs", "ADCS-ESC8"),
     ("adcs", "ADCS-ESC15"),
+    ("password_policy", "PASS-002"),
+    ("scriptpath", "SCRIPT-001"),
 ])
 def test_remaining_findings_have_operator_method_notes_and_action_bullets(category, finding_id):
     finding = load_finding(category, finding_id)
     finding.commentary = finding.commentary.format(
-        operator="`tester`" if category == "tombstone" else "tester",
+        operator="`tester`" if finding_id in {"TOMB-001", "PASS-001"} else "tester",
         count="one", subject="template",
         affected_objects="the certificate template `TestTemplate`",
         dc_summary="The `DC1` DC returned one deleted object.",
@@ -729,7 +731,7 @@ def test_group_headings_and_copyable_introductions_expand_abbreviations(category
 @pytest.mark.parametrize(("category", "ids"), [
     ("smb", ["SMB-001", "SMB-002", "SMB-003", "SMB-004"]),
     ("ldap", ["LDAP-001", "LDAP-002", "LDAP-003"]),
-    ("password_policy", ["PASS-001", "PASS-002", "PASS-003"]),
+    ("password_policy", ["PASS-001", "PASS-002"]),
     ("asreproast", ["ASREP-001", "ASREP-002"]),
     ("kerberoast", ["KERB-001", "KERB-002"]),
     ("delegations", ["DELEG-001", "DELEG-002", "DELEG-003", "DELEG-004"]),

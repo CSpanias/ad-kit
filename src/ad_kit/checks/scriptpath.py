@@ -484,6 +484,8 @@ def scriptpath_check(
 
     if writable_results:
         finding = load_finding("scriptpath", "SCRIPT-001")
+        finding.commentary = finding.commentary.format(operator=username)
+        finding.commentary_note_after_evidence = True
         for result in writable_results:
             finding.affected_assets.append(result["resolved_path"])
             finding.screenshot_evidence.append(ScreenshotEvidence(

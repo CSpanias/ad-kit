@@ -26,7 +26,6 @@ FINDING_MAP = {
     "COERCE-001": "SC-9018",
     "PASS-001": "SC-1932",
     "PASS-002": "SC-9249",
-    "PASS-003": "SC-10675",
     "ASREP-001": "SC-3550",
     "ASREP-002": "SC-3550",
     "KERB-001": "SC-3301",

@@ -12,13 +12,12 @@ from impacket.ldap.ldapasn1 import (
 )
 from pyasn1.codec.ber import encoder
 
-from ad_kit.checks import ldap, password_never_expires, password_not_required, passwords, tombstone
+from ad_kit.checks import ldap, password_not_required, passwords, tombstone
 from ad_kit.commands.checks import policy
 from ad_kit.core.checks import CheckEvidence, capture_check_evidence
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding
-from ad_kit.reporting import html, markdown
-from ad_kit.reporting import json as json_report
+from ad_kit.reporting import html
 
 
 def entry(name, flags):
@@ -86,12 +85,6 @@ class Connection:
 
 @pytest.mark.parametrize(("check", "flag", "name", "finding"), [
     (password_not_required.password_not_required_check, 32, "password-not-required", "PASS-002"),
-    (
-        password_never_expires.password_never_expires_check,
-        65536,
-        "password-never-expires",
-        "PASS-003",
-    ),
 ])
 def test_direct_password_queries_preserve_findings_and_evidence(
     monkeypatch, tmp_path, check, flag, name, finding
@@ -125,9 +118,7 @@ def test_direct_password_queries_preserve_findings_and_evidence(
     }
     search = connection.search_args
     assert f"1.2.840.113556.1.4.803:={flag}" in search["searchFilter"]
-    assert ("(!(userAccountControl:1.2.840.113556.1.4.803:=2))" in search["searchFilter"]) == (
-        flag == 65536
-    )
+    assert search["searchFilter"] == f"(userAccountControl:1.2.840.113556.1.4.803:={flag})"
     assert search["attributes"] == ["sAMAccountName", "userAccountControl"]
     page, scope = search["searchControls"]
     assert str(page["controlType"]) == "1.2.840.113556.1.4.319"
@@ -144,9 +135,9 @@ def test_direct_password_queries_preserve_findings_and_evidence(
 
 
 @pytest.mark.parametrize("count", [1, 5, 6, 12])
-def test_non_expiring_password_screenshot_limits_accounts_only(monkeypatch, tmp_path, count):
+def test_password_not_required_screenshot_limits_accounts_only(monkeypatch, tmp_path, count):
     accounts = [f"user{i:02}" for i in range(count)]
-    connection = Connection(rows=[entry(account, 65536 | 512) for account in accounts])
+    connection = Connection(rows=[entry(account, 32 | 512) for account in accounts])
     monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
     monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
     monkeypatch.setattr(policy, "require_session", lambda: {
@@ -157,30 +148,30 @@ def test_non_expiring_password_screenshot_limits_accounts_only(monkeypatch, tmp_
     findings = []
     monkeypatch.setattr(policy, "record_findings", findings.extend)
 
-    policy.run_password_never_expires_checks("secret")
+    policy.run_password_not_required_checks("secret")
 
     finding = findings[0]
-    assert finding.id == "PASS-003"
+    assert finding.id == "PASS-002"
     assert finding.evidence_table is not None
     assert finding.evidence_table.rows == [(account,) for account in accounts]
     step = finding.screenshot_steps[0]
-    assert step.table is not None
+    assert step.table is None and step.wide and not step.wrap
     assert not step.highlighted_rows
-    assert step.table.rows == [(account,) for account in accounts[:5]]
-    assert f"Search response: `success; {count} enabled user accounts returned`" in (
-        finding.technical_details
-    )
-    assert "domain controller `dc`" in finding.technical_details
-    assert "**LDAP query** (authenticated as `user`):" in finding.technical_details
-    assert (f"+{count - 5} more accounts not shown." in step.output) is (count > 5)
-    saved = (tmp_path / "password-never-expires.txt").read_text(encoding="utf-8")
+    assert step.output.count("Account: ") == min(5, count)
+    assert all(f"Account: {account}" in step.output for account in accounts[:5])
+    assert not finding.technical_details
+    assert "Filter:" not in step.output and "Search response:" not in step.output
+    assert (f"(+{count - 5} more " in step.output) is (count > 5)
+    saved = (tmp_path / "password-not-required.txt").read_text(encoding="utf-8")
     assert all(f"  '{account}'" in saved for account in accounts)
     assert "(+" not in saved
 
 
 def test_password_account_evidence_redacts_values_in_table_and_details():
     finding = Finding("PASS-002", "Title", "Commentary", "Fix")
-    finding.evidence_table = EvidenceTable("", ("Enabled account",), [("secret-user",)])
+    finding.evidence_table = EvidenceTable(
+        "", ("Enabled account", "Privileged Group"), [("secret-user", "Unknown")],
+    )
     evidence = [CheckEvidence(
         "password-not-required", [],
         "Bind response: authenticated as 'u:EXAMPLE\\\\secret-user'\n"
@@ -194,22 +185,19 @@ def test_password_account_evidence_redacts_values_in_table_and_details():
     )
 
     step = finding.screenshot_steps[0]
-    assert step.table is not None
-    assert step.table.rows == [("[REDACTED]-user",)]
-    assert "secret" not in step.output + finding.technical_details
-    assert "(name=[REDACTED]-user)" in finding.technical_details
+    assert step.table is None
+    assert "Account: [REDACTED]-user" in step.output
+    assert "secret" not in step.output + finding.commentary_note
+    assert "Error containing [REDACTED]" in finding.commentary_note
+    assert not finding.technical_details
+    assert '<mark class="screenshot-proof">Unknown</mark>' not in html.render_html([finding])
 
 
 @pytest.mark.parametrize(("check", "status"), [
     ("Password not required", "PASSWD_NOTREQD set"),
-    ("Password never expires", "Password never expires"),
 ])
 def test_password_account_table_matches_stdout_account_details(monkeypatch, check, status):
-    module = (
-        password_not_required
-        if check == "Password not required"
-        else password_never_expires
-    )
+    module = password_not_required
     monkeypatch.setattr(module, "query_password_flag_accounts", lambda *_args: ["alice", "bob"])
     checker = getattr(module, f"{check.lower().replace(' ', '_')}_check")
     _, findings = checker("dc", "user", "password", "example.test")
@@ -235,62 +223,12 @@ def test_password_account_table_matches_stdout_account_details(monkeypatch, chec
         assert "<li>alice (Domain Admins)</li>" in html._evidence_table(table)
 
 
-@pytest.mark.parametrize(("privileged", "ordinary", "shown_ordinary"), [
-    (5, 100, 5),
-    (11, 2, 0),
-    (0, 20, 10),
-    (10, 0, 0),
-    (0, 10, 10),
-])
-def test_non_expiring_password_commentary_prioritises_privileged_accounts(
-    monkeypatch, privileged, ordinary, shown_ordinary
-):
-    privileged_accounts = [f"priv{i:03}" for i in range(privileged)]
-    ordinary_accounts = [f"regular{i:03}" for i in range(ordinary)]
-    accounts = ordinary_accounts + privileged_accounts
-    monkeypatch.setattr(
-        password_never_expires, "query_password_flag_accounts", lambda *_args: accounts
-    )
-    _, findings = password_never_expires.password_never_expires_check(
-        "dc", "user", "password", "example.test"
-    )
-    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(policy, "get_account_privileged_groups", lambda *_args: {
-        account: ["Domain Admins"] for account in privileged_accounts
-    })
-
-    policy._password_account_groups("Password never expires", "dc", "user", "password", accounts, findings)
-
-    finding = findings[0]
-    table = finding.evidence_table
-    assert table is not None
-    assert [row[0] for row in table.rows] == privileged_accounts + ordinary_accounts
-    visible = privileged_accounts + ordinary_accounts[:shown_ordinary]
-    omitted = ordinary - shown_ordinary
-    for rendered in (
-        markdown.format_evidence(finding, ""),
-        html._evidence_table(table),
-        json_report.integration_finding(finding)["description"],
-    ):
-        for account in visible:
-            assert account in rendered
-        for account in ordinary_accounts[shown_ordinary:]:
-            assert account not in rendered
-        if omitted:
-            noun = "account" if omitted == 1 else "accounts"
-            assert f"+{omitted} more {noun} not shown." in rendered
-        else:
-            assert "more accounts not shown" not in rendered
-        if privileged_accounts and shown_ordinary:
-            assert rendered.index(privileged_accounts[-1]) < rendered.index(ordinary_accounts[0])
-
-
-def test_non_expiring_password_shows_all_accounts_when_membership_is_unknown(monkeypatch):
+def test_password_not_required_shows_all_accounts_when_membership_is_unknown(monkeypatch):
     accounts = [f"user{i:02}" for i in range(12)]
     monkeypatch.setattr(
-        password_never_expires, "query_password_flag_accounts", lambda *_args: accounts
+        password_not_required, "query_password_flag_accounts", lambda *_args: accounts
     )
-    _, findings = password_never_expires.password_never_expires_check(
+    _, findings = password_not_required.password_not_required_check(
         "dc", "user", "password", "example.test"
     )
     monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
@@ -301,7 +239,7 @@ def test_non_expiring_password_shows_all_accounts_when_membership_is_unknown(mon
     incomplete = []
     monkeypatch.setattr(policy, "record_incomplete", lambda *args: incomplete.append(args))
 
-    policy._password_account_groups("Password never expires", "dc", "user", "password", accounts, findings)
+    policy._password_account_groups("Password not required", "dc", "user", "password", accounts, findings)
 
     table = findings[0].evidence_table
     assert table is not None
@@ -310,7 +248,16 @@ def test_non_expiring_password_shows_all_accounts_when_membership_is_unknown(mon
     assert incomplete
 
 
-@pytest.mark.parametrize("flag", [32, 65536])
+def test_password_not_required_has_no_finding_for_an_empty_result(monkeypatch):
+    monkeypatch.setattr(password_not_required, "query_password_flag_accounts", lambda *_args: [])
+    result, findings = password_not_required.password_not_required_check(
+        "dc", "user", "password", "example.test",
+    )
+    assert result == {"accounts": [], "account_count": 0}
+    assert not findings
+
+
+@pytest.mark.parametrize("flag", [32])
 def test_empty_authenticated_search_is_a_valid_result(monkeypatch, tmp_path, flag):
     connection = Connection()
     monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)

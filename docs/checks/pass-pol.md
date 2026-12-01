@@ -67,6 +67,8 @@ AD-KIT reports **Until manually unlocked** for the documented Lightweight Direct
 manual-unlock value. An invalid or ambiguous duration is **Unknown** and the
 check is incomplete. Maximum password age is not assessed or displayed; its
 LDAP value remains in the evidence file.
+A password not expiring automatically is not treated as a standalone weakness;
+credential management must be assessed in context.
 
 The finding's commentary, recommendations, and references are selected for
 the settings below the ad-kit baseline; compliant or unknown settings do not
@@ -76,13 +78,14 @@ cycling in the context of that policy's reported password history. Review the
 baseline and each finding in the context of the organisation's requirements
 and other password controls.
 
-The finding's technical details use compact lists to show the LDAP target, the
-account name derived from the authenticated identity, the search filter, and
-relevant returned attributes for the default policy, fine-grained policies, and
-testing account where queried. The full policy object DN is included for each
-fine-grained policy.
-Intervals in the LDAP response are shown as returned; the readable policy
-settings are shown separately in the screenshot evidence.
+The commentary identifies the authenticated operator and Impacket LDAP method,
+including the additional Domain Administrator identity when fine-grained
+policies are requested. Routine filters and raw LDAP attribute lists remain in
+saved evidence rather than a separate Technical details section. A closing
+note explains the read-only scope, review thresholds, policy-coverage
+limitations, and any captured query errors. Remediation uses a direct
+introduction followed by setting-specific actions and a validation bullet.
+References use descriptive page headings.
 
 ## How it works
 
@@ -114,8 +117,10 @@ encryption.
 
 Screenshot evidence presents the observed default policy and each returned
 fine-grained policy as separate readable cards. The cards identify the target,
-show settings in tables, and display reported assignments and precedence
-without assuming effective coverage.
+show settings as captured-output summaries rather than tables, and display
+reported assignments and precedence without assuming effective coverage.
+Soft-grey cards and amber highlights identify the flagged values, with long
+lines left unwrapped.
 Unknown settings and incomplete assignments remain labelled. The full LDAP
 query output is retained in the evidence directory.
 

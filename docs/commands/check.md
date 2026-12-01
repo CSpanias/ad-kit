@@ -173,7 +173,6 @@ includes them.
 | Delegation | `ad-kit check delegation` | Unconstrained/constrained delegation |
 | Password Policy | `ad-kit check pass-pol` | Domain password policy assessment |
 | Password Not Required | `ad-kit check password-not-required` | PASSWD_NOTREQD accounts |
-| Password Never Expires | `ad-kit check password-never-expires` | Non-expiring password accounts |
 | Machine Account Quota | `ad-kit check maq` | Machine account creation quota |
 | Tombstone | `ad-kit check tombstone` | Deleted Active Directory (AD) object access |
 | Local Administrator | `ad-kit check local-admin` | Local admin access on domain hosts |

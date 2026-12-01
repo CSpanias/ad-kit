@@ -3,21 +3,45 @@ SCRIPT-001:
   title: Logon Script Writable by Standard User
 
   commentary: |
-    The Standard User was able to open a configured user logon script with
-    write or append access. A user who can modify a logon script may alter
-    commands that run when the associated account signs in.
+    Active Directory's `scriptPath` attribute assigns a logon script to a user
+    account. These scripts can automate tasks when the user signs in and
+    commonly reside on the NETLOGON share. Their commands run in the context
+    of the account executing them, making control over script contents important.
 
-    The check requested write-capable file handles and closed them without
-    writing data. No script contents or permissions were changed.
+    The operator authenticated as `{operator}` (standard user) and used
+    Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    to enumerate assigned script paths. Using `SMBConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    over Server Message Block (SMB), the operator then requested write and
+    append handles to the resolved files. At least one request was granted.
+
+    This access could allow script contents to be altered before an assigned
+    user signs in. Execution as a more privileged account could lead to
+    privilege escalation, although the outcome depends on whether the script
+    is executed and the permissions of that account.
+
+  commentary_note: |
+    No files were created or modified, and no permissions were changed.
+    Script execution and privilege escalation were not attempted.
+    The assessment covered paths within the discovered Domain Controller (DC)
+    scope; unsupported or out-of-scope paths were not queried.
 
   remediation: |
-    Restrict write and append access to logon scripts to authorized
-    administrators or deployment identities. Review both the file and
-    containing directory permissions, as well as the share permissions.
-    Validate that users who execute the script cannot modify it.
+    Protect logon scripts from unauthorised changes while preserving their
+    intended deployment and execution:
+
+    - Restrict write and append access to authorised administrators and
+      deployment identities.
+    - Review file, containing-directory, and share permissions together so
+      that users cannot modify or replace scripts they are only meant to execute.
+    - Remove obsolete script assignments and review scripts used by
+      privileged accounts as a priority.
+    - Monitor script and permission changes, then verify that legitimate users
+      can still execute the scripts without gaining modification rights.
 
   references:
-    - https://offsec.blog/hidden-menace-how-to-identify-misconfigured-and-dangerous-logon-scripts/
-    - https://www.semperis.com/blog/gpo-logon-script-security/
-    - https://learn.microsoft.com/en-us/windows/win32/adschema/a-scriptpath
-    - https://learn.microsoft.com/en-us/windows/win32/secauthz/access-control-lists
+    - "[OffSec Blog - Hidden Menace: How to Identify Misconfigured and Dangerous Logon Scripts](https://offsec.blog/hidden-menace-how-to-identify-misconfigured-and-dangerous-logon-scripts/)"
+    - "[Semperis - AD Security 101: GPO Logon Script Security](https://www.semperis.com/blog/gpo-logon-script-security/)"
+    - "[Microsoft - Script-Path attribute](https://learn.microsoft.com/en-us/windows/win32/adschema/a-scriptpath)"
+    - "[Microsoft - Access Control Lists](https://learn.microsoft.com/en-us/windows/win32/secauthz/access-control-lists)"

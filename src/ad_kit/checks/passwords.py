@@ -47,10 +47,6 @@ def query_password_flag_accounts(
     except ValueError as exc:
         raise CheckExecutionError(name, [], stderr=str(exc)) from None
     ldap_filter = f"(userAccountControl:1.2.840.113556.1.4.803:={flag})"
-    if flag == 65536:
-        ldap_filter = (
-            f"(&{ldap_filter}(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
-        )
     evidence = [
         f"Target: {dc_ip}",
         f"Search base: {base_dn}",

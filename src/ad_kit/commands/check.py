@@ -37,7 +37,6 @@ from .checks.policy import (
     run_dns_checks,
     run_local_admin_checks,
     run_maq_checks,
-    run_password_never_expires_checks,
     run_password_not_required_checks,
     run_password_policy_checks,
     run_pre2k_checks,
@@ -326,9 +325,6 @@ AVAILABLE_CHECKS: dict[str, CheckDefinition] = {
     "password-not-required": CheckDefinition(
         _with_password(lambda password: run_password_not_required_checks(password)), True
     ),
-    "password-never-expires": CheckDefinition(
-        _with_password(lambda password: run_password_never_expires_checks(password)), True
-    ),
     "maq": CheckDefinition(_with_password(lambda password: run_maq_checks(password)), True),
     "dns": CheckDefinition(_with_password(lambda password: run_dns_checks(password)), True),
     "pre2k": CheckDefinition(
@@ -469,7 +465,6 @@ def _run_all_checks(*, csacyber: bool, excluded: set[str], export_images: bool =
         ("local-admin", run_local_admin_checks),
         ("pass-pol", run_password_policy_checks),
         ("password-not-required", run_password_not_required_checks),
-        ("password-never-expires", run_password_never_expires_checks),
         ("maq", run_maq_checks),
         ("dns", run_dns_checks),
         ("pre2k", run_pre2k_checks),
