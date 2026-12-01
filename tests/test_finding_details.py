@@ -840,6 +840,17 @@ def test_delegation_parses_enabled_accounts_from_netexec_table(monkeypatch):
     assert [finding.id for finding in findings] == [
         "DELEG-001", "DELEG-002", "DELEG-004", "DELEG-003"
     ]
+    for finding in findings:
+        assert finding.commentary.count("The operator authenticated as `user`") == 1
+        assert "`LDAPConnection`" in finding.commentary
+        assert "{count}" not in finding.commentary
+        assert finding.commentary_note and finding.commentary_note_after_evidence
+        assert "\n\n- " in finding.remediation
+        assert all(reference.startswith("[") for reference in finding.references)
+    assert "identified three enabled accounts" in " ".join(findings[0].commentary.split())
+    assert "identified one enabled account" in " ".join(findings[1].commentary.split())
+    assert "three principal-to-resource relationships" in " ".join(findings[2].commentary.split())
+    assert "direct, nested, and primary-group membership" in " ".join(findings[3].commentary.split())
     for finding in findings[:2]:
         assert "<li>SQL Service</li>" in render_html([finding])
         assert "- SQL Service" in integration_finding(finding)["description"]
@@ -863,19 +874,24 @@ def test_delegation_parses_enabled_accounts_from_netexec_table(monkeypatch):
     ]
 
 
-def test_delegation_reports_ldap_method_and_returned_object_without_summary_screenshot(monkeypatch):
+@pytest.mark.parametrize("count", [1, 6])
+def test_delegation_output_cards_preserve_context_and_move_diagnostics_to_notes(monkeypatch, count):
+    names = ["alice", *[f"account{index}" for index in range(1, count)]]
     findings = [
         Finding("DELEG-001", "Unconstrained", "", "", evidence_table=EvidenceTable(
-            "", ("Account",), [("alice",)],
+            "", ("Account",), [(name,) for name in names],
         )),
         Finding("DELEG-002", "Transition", "", "", evidence_table=EvidenceTable(
-            "", ("Account",), [("alice",)],
+            "", ("Account",), [(name,) for name in names],
         )),
         Finding("DELEG-003", "Privileged", "", "", evidence_table=EvidenceTable(
-            "", ("Account", "Delegation Type", "Group"), [("alice", "Unconstrained", "Unknown")],
+            "", ("Account", "Delegation Type", "Group"),
+            [(name, "Unconstrained and Constrained with Protocol Transition",
+              "Unknown" if name == "alice" else "Domain Admins")
+             for name in names],
         )),
         Finding("DELEG-004", "RBCD", "", "", evidence_table=EvidenceTable(
-            "", ("Principal", "Resource"), [("source", "alice")],
+            "", ("Principal", "Resource"), [("source", name) for name in names],
         )),
     ]
     recorded = []
@@ -893,9 +909,14 @@ def test_delegation_reports_ldap_method_and_returned_object_without_summary_scre
                 "delegation-find", [],
                 "Target: dc\nBind response: authenticated as 'u:EXAMPLE\\\\user'\n"
                 "Filter: (userAccountControl=*)\n"
-                "Object: 'CN=Alice,DC=example,DC=test'\n"
-                "  sAMAccountName: 'alice'\n  userAccountControl: '524800'\n",
-                "",
+                + "".join(
+                    f"Object: 'CN={name},DC=example,DC=test'\n"
+                    f"  sAMAccountName: '{name}'\n  userAccountControl: '17302016'\n"
+                    "  msDS-AllowedToDelegateTo: 'cifs/server.example.test'\n"
+                    "  msDS-AllowedToActOnBehalfOfOtherIdentity: b'\\x01\\x00'\n"
+                    for name in names
+                ),
+                "LDAP diagnostic containing password",
             ),
             CheckEvidence(
                 "delegation-principals-1", [], "Error: LDAP lookup failed", "",
@@ -911,18 +932,34 @@ def test_delegation_reports_ldap_method_and_returned_object_without_summary_scre
     assert recorded == findings
     for finding in recorded:
         assert len(finding.screenshot_steps) == 1
-        assert finding.screenshot_steps[0].table is not None
-        assert finding.screenshot_steps[0].table.rows[0][-1] == "userAccountControl: '524800'"
-        assert "Filter:" not in finding.screenshot_steps[0].output
-        assert "- Filter: `(userAccountControl=*)`" in finding.technical_details
-        assert "`LDAPConnection`" in finding.technical_details
-        assert "- Returned object (sample): `CN=Alice,DC=example,DC=test`" in (
-            finding.technical_details
-        )
-        assert "- Principal lookup error: `LDAP lookup failed`" in finding.technical_details
-        assert "Bind response" not in finding.technical_details
-        assert len(screenshot_card_image_pages(finding)) == 1
-    assert "Privileged membership lookup was incomplete" in findings[2].technical_details
+        step = finding.screenshot_steps[0]
+        assert step.table is None and step.wide and not step.wrap
+        assert "Filter:" not in step.output and "Bind response" not in step.output
+        assert "\\x01" not in step.output
+        assert "password" not in step.output + finding.commentary_note
+        assert "LDAP diagnostic containing [REDACTED]" in finding.commentary_note
+        assert "Principal resolution also reported: `LDAP lookup failed`" in finding.commentary_note
+        assert not finding.technical_details
+        assert finding.commentary_note_after_evidence
+        assert finding.evidence_table is not None and len(finding.evidence_table.rows) == count
+        assert ("(+1 more " in step.output) == (count == 6)
+        if finding.id == "DELEG-004":
+            assert step.output.count("Resource: ") == min(count, 5)
+            assert "Referenced principal: source" in step.output
+            assert step.output.count("Descriptor: ") == 1
+            assert "userAccountControl" not in step.output
+        else:
+            assert step.output.count("Account: ") == min(count, 5)
+            assert "userAccountControl: '17302016'" in step.output
+            assert ("msDS-AllowedToDelegateTo: 'cifs/server.example.test'" in step.output) == (
+                finding.id in {"DELEG-002", "DELEG-003"}
+            )
+        page, = screenshot_card_image_pages(finding)
+        assert "screenshot-card--probe" in page
+        assert 'class="screenshot-table"' not in page
+        assert '<mark class="screenshot-proof">Unknown</mark>' not in page
+        assert '<mark class="screenshot-proof">alice</mark>' in page
+    assert "membership details could not be verified" in findings[2].commentary_note
 
 
 @pytest.mark.parametrize("output", [

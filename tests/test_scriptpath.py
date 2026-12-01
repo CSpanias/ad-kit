@@ -16,6 +16,7 @@ from impacket.smbconnection import SessionError
 from rich.console import Console
 
 from ad_kit.checks import scriptpath
+from ad_kit.commands import check
 from ad_kit.commands.checks import hosts
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import Finding
@@ -326,8 +327,6 @@ def test_scriptpath_acl_failure_is_recorded_as_incomplete(monkeypatch, tmp_path)
         "error": "ACL query failed (NTSTATUS 0xC000000D).",
     }], []))
     incomplete = []
-    observations = []
-    monkeypatch.setattr(hosts, "record_observation", observations.append)
     monkeypatch.setattr(
         hosts, "record_incomplete",
         lambda check, path, reason, *, notify: incomplete.append((check, path, reason)),
@@ -336,14 +335,15 @@ def test_scriptpath_acl_failure_is_recorded_as_incomplete(monkeypatch, tmp_path)
     assert incomplete == [
         ("scriptPath", r"\\dc\NETLOGON\test.ps1", "ACL query failed (NTSTATUS 0xC000000D).")
     ]
-    assert observations == ["1 script assignment: 1 writable, 0 not writable, 0 unknown"]
     assert "ACL query failed" in output.getvalue()
     assert "Notes" in output.getvalue()
     assert "WRITE_DATA" not in output.getvalue()
     assert "WRITE_DATA" in (tmp_path / "scriptpath-permissions.txt").read_text()
 
 
-def test_scriptpath_summary_distinguishes_denied_and_missing_files(monkeypatch, tmp_path):
+def test_scriptpath_console_distinguishes_denied_and_missing_files(monkeypatch, tmp_path):
+    output = io.StringIO()
+    monkeypatch.setattr(hosts, "console", Console(file=output, width=160))
     monkeypatch.setattr(hosts, "require_session", lambda: {
         "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
     })
@@ -355,20 +355,20 @@ def test_scriptpath_summary_distinguishes_denied_and_missing_files(monkeypatch, 
         {"username": "bob", "script_path": "two.bat", "resolved_path": "two",
          "acl_entries": [], "standard_user_writable": "Unknown", "error": "File not found"},
     ], []))
-    observations = []
     gaps = []
-    monkeypatch.setattr(hosts, "record_observation", observations.append)
     monkeypatch.setattr(hosts, "record_incomplete", lambda *args, **_kwargs: gaps.append(args))
     monkeypatch.setattr(hosts, "record_findings", lambda *_args: None)
 
     hosts.run_scriptpath_checks("password")
 
-    assert observations == ["2 script assignments: 0 writable, 1 not writable, 1 unknown"]
+    assert "No" in output.getvalue() and "Unknown" in output.getvalue()
     assert gaps == [("scriptPath", "two", "File not found")]
 
 
 @pytest.mark.parametrize("error", [None, "ACL query partly failed"])
 def test_scriptpath_screenshot_focuses_on_granted_access_and_preserves_diagnostics(monkeypatch, tmp_path, error):
+    output = io.StringIO()
+    monkeypatch.setattr(check, "ui", Console(file=output, force_terminal=False, width=160))
     finding = Finding("SCRIPT-001", "Title", "Commentary", "Fix")
     monkeypatch.setattr(hosts, "require_session", lambda: {
         "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
@@ -377,7 +377,12 @@ def test_scriptpath_screenshot_focuses_on_granted_access_and_preserves_diagnosti
     monkeypatch.setattr(hosts, "get_evidence_dir", lambda: tmp_path)
     monkeypatch.setattr(hosts, "record_incomplete", lambda *_args, **_kwargs: None)
     recorded = []
-    monkeypatch.setattr(hosts, "record_findings", recorded.extend)
+
+    def record(findings):
+        recorded.extend(findings)
+        check.results.record_findings(findings)
+
+    monkeypatch.setattr(hosts, "record_findings", record)
     monkeypatch.setattr(hosts, "scriptpath_check", lambda *_args: ([{
         "username": "alice", "script_path": "test.ps1",
         "resolved_path": r"\\dc\NETLOGON\test.ps1",
@@ -386,7 +391,14 @@ def test_scriptpath_screenshot_focuses_on_granted_access_and_preserves_diagnosti
         "access": ["append"],
     }], [finding]))
 
-    hosts.run_scriptpath_checks("password")
+    check.results.reset()
+    try:
+        check._run_step("scriptPath", lambda: hosts.run_scriptpath_checks("password"), None)
+        summary = output.getvalue()
+        assert "1 finding" in summary and "SCRIPT-001" in summary
+        assert "script assignment" not in summary and "not writable" not in summary
+    finally:
+        check.results.reset()
     step = recorded[0].screenshot_steps[0]
     assert step.table is None and step.wide and not step.wrap
     assert "Granted access: append" in step.output

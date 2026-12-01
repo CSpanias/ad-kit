@@ -135,7 +135,10 @@ def test_direct_password_queries_preserve_findings_and_evidence(
 
 
 @pytest.mark.parametrize("count", [1, 5, 6, 12])
-def test_password_not_required_screenshot_limits_accounts_only(monkeypatch, tmp_path, count):
+@pytest.mark.parametrize("privileged", [False, True])
+def test_password_not_required_screenshot_limits_accounts_only(
+    monkeypatch, tmp_path, count, privileged,
+):
     accounts = [f"user{i:02}" for i in range(count)]
     connection = Connection(rows=[entry(account, 32 | 512) for account in accounts])
     monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
@@ -144,7 +147,8 @@ def test_password_not_required_screenshot_limits_accounts_only(monkeypatch, tmp_
         "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
     })
     monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(policy, "get_account_privileged_groups", lambda *_args: {})
+    memberships = {accounts[-1]: ["Domain Admins"]} if privileged else {}
+    monkeypatch.setattr(policy, "get_account_privileged_groups", lambda *_args: memberships)
     findings = []
     monkeypatch.setattr(policy, "record_findings", findings.extend)
 
@@ -153,12 +157,21 @@ def test_password_not_required_screenshot_limits_accounts_only(monkeypatch, tmp_
     finding = findings[0]
     assert finding.id == "PASS-002"
     assert finding.evidence_table is not None
-    assert finding.evidence_table.rows == [(account,) for account in accounts]
+    ordered = [accounts[-1], *accounts[:-1]] if privileged else accounts
+    expected_rows = [
+        (account, "Domain Admins" if account == accounts[-1] else "-")
+        if privileged else (account,)
+        for account in ordered
+    ]
+    assert finding.evidence_table.rows == expected_rows
     step = finding.screenshot_steps[0]
     assert step.table is None and step.wide and not step.wrap
     assert not step.highlighted_rows
     assert step.output.count("Account: ") == min(5, count)
-    assert all(f"Account: {account}" in step.output for account in accounts[:5])
+    assert [
+        line.removeprefix("Account: ") for line in step.output.splitlines()
+        if line.startswith("Account: ")
+    ] == ordered[:5]
     assert not finding.technical_details
     assert "Filter:" not in step.output and "Search response:" not in step.output
     assert (f"(+{count - 5} more " in step.output) is (count > 5)

@@ -3,10 +3,10 @@ SCRIPT-001:
   title: Logon Script Writable by Standard User
 
   commentary: |
-    Active Directory's `scriptPath` attribute assigns a logon script to a user
-    account. These scripts can automate tasks when the user signs in and
-    commonly reside on the NETLOGON share. Their commands run in the context
-    of the account executing them, making control over script contents important.
+    Active Directory can use the `scriptPath` attribute to run an assigned
+    script when a user signs in, typically from the NETLOGON share. Because
+    these scripts execute in the user's security context, their contents
+    must be protected from changes by unauthorised accounts.
 
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
@@ -16,16 +16,14 @@ SCRIPT-001:
     over Server Message Block (SMB), the operator then requested write and
     append handles to the resolved files. At least one request was granted.
 
-    This access could allow script contents to be altered before an assigned
-    user signs in. Execution as a more privileged account could lead to
-    privilege escalation, although the outcome depends on whether the script
-    is executed and the permissions of that account.
+    An attacker with this access could alter a script so that its commands
+    run when an assigned user next signs in. Where that user has greater
+    privileges, this could provide a path to privilege escalation, subject
+    to the script being executed and the permissions available to that user.
 
   commentary_note: |
-    No files were created or modified, and no permissions were changed.
-    Script execution and privilege escalation were not attempted.
-    The assessment covered paths within the discovered Domain Controller (DC)
-    scope; unsupported or out-of-scope paths were not queried.
+    No files were created or modified, no permissions were changed, and
+    neither script execution nor privilege escalation was attempted.
 
   remediation: |
     Protect logon scripts from unauthorised changes while preserving their

@@ -27,8 +27,10 @@ failed lookups leave the affected path incomplete.
 The console shows access status and adds a Notes column when there are errors;
 detailed ACL entries are
 preserved in `ad-kit/evidence/scriptpath-permissions.txt`.
-Batch output counts assigned script paths by write-access result. An LDAP
-scriptPath attribute alone does not establish that the referenced file exists.
+Batch progress reports the finding count and identifier, consistent with other
+checks; per-path access results remain in the detailed console table and saved
+evidence. An LDAP scriptPath attribute alone does not establish that the
+referenced file exists.
 A missing file on the queried share leaves its write access unknown.
 
 The finding explains logon scripts, the authenticated LDAP and SMB method,

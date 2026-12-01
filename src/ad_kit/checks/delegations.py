@@ -24,7 +24,7 @@ from ad_kit.checks.ldap import (
 from ad_kit.core.checks import ANSI_ESCAPE_PATTERN, NXC_LDAP_LINE, load_dc_hostnames
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding
-from ad_kit.core.findings import load_finding
+from ad_kit.core.findings import format_counted_commentary, load_finding
 from ad_kit.core.privileged import get_account_privileged_groups, get_privileged_users
 from ad_kit.core.util import count_form, require_session
 from ad_kit.reporting.results import record_incomplete
@@ -341,8 +341,8 @@ def delegation_check(
         finding = load_finding("delegations", "DELEG-004")
         finding.evidence_table = EvidenceTable(
             "LDAP identified the following "
-            f"{count_form(len(resource_based), 'principal', 'principals')} in the "
-            "resource-based delegation configuration of the listed resources:",
+            f"{count_form(len(resource_based), 'relationship', 'relationships')} in "
+            "resource-based delegation security descriptors:",
             ("Principal", "Resource"),
             [(principal, resource) for principal, resource in sorted(resource_based)],
         )
@@ -385,5 +385,17 @@ def delegation_check(
         )
         finding.evidence_in_commentary = True
         findings.append(finding)
+
+    for finding in findings:
+        if finding.evidence_table is None:
+            raise RuntimeError(f"Missing delegation evidence table for {finding.id}")
+        singular, plural = (
+            ("relationship", "relationships") if finding.id == "DELEG-004"
+            else ("account", "accounts")
+        )
+        format_counted_commentary(
+            finding, len(finding.evidence_table.rows), singular, plural, operator=username,
+        )
+        finding.commentary_note_after_evidence = True
 
     return results, findings

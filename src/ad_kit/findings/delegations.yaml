@@ -14,55 +14,48 @@ DELEG-001:
   title: Unconstrained Delegation Enabled
 
   commentary: |
-    A review of Active Directory (AD) delegation configurations identified one 
-    or more accounts configured with Unconstrained Delegation.
+    Unconstrained delegation allows a Kerberos service to access other services
+    on behalf of users who authenticate to it. An eligible user's Ticket
+    Granting Ticket (TGT) may be forwarded to the service and cached on its
+    host, allowing further service tickets to be requested as that user.
 
-    Unconstrained Delegation is a legacy Kerberos delegation mechanism that 
-    allows a service to impersonate users who authenticate to it when accessing 
-    other services within the domain.
+    The operator authenticated as `{operator}` (standard user) and used
+    Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    over Lightweight Directory Access Protocol (LDAP) to review delegation
+    attributes. The returned account flags identified {count} enabled
+    {subject} configured for unconstrained delegation.
 
-    When a user authenticates to a service configured for Unconstrained 
-    Delegation, their Ticket Granting Ticket (TGT) may be forwarded and cached 
-    in memory on the host. This enables the service to request additional 
-    Kerberos service tickets on behalf of the user.
+    An attacker who compromises a delegated service or its host could obtain
+    and reuse cached TGTs. Where a privileged user authenticates to that
+    service and their ticket is forwarded, this could allow impersonation
+    with that user's access and provide a path to wider compromise.
 
-    If an attacker compromises a system hosting a delegated account or service, 
-    cached Kerberos credentials may be extracted and abused.
-
-    Where privileged users authenticate to the delegated system, compromise of 
-    cached credentials may facilitate impersonation of highly privileged 
-    accounts and provide a path to privilege escalation.
-
-    Abuse of Unconstrained Delegation has been demonstrated as an effective 
-    mechanism for obtaining privileged Kerberos credentials and may ultimately 
-    result in compromise of the wider AD environment.
+  commentary_note: |
+    No tickets were extracted or reused, and no delegation settings were
+    changed. The configuration alone does not establish that a privileged
+    user's TGT was present on an affected host.
 
   remediation: |
-    To reduce the risk of credential theft and delegated account abuse, the 
-    following actions are recommended:
+    Remove unnecessary unconstrained delegation and reduce credential exposure
+    where applications still require delegated authentication:
 
-    - Identify services and applications currently relying on accounts 
-    configured with Unconstrained Delegation and determine whether delegation 
-    remains operationally necessary.
-    - Where delegation functionality is required, migrate configurations to 
-    Kerberos Constrained Delegation or Resource-Based Constrained Delegation 
-    (RBCD) where appropriate.
-    - Remove the Unconstrained Delegation setting from affected accounts and 
-    systems wherever possible.
-    - Ensure delegated services execute using dedicated service accounts with 
-    only the minimum privileges required for operation.
-    - Consider migrating traditional service accounts to Group Managed Service 
-    Accounts (gMSAs) to improve credential management and reduce the risk 
-    associated with credential theft.
-    - Monitor Kerberos authentication activity for anomalous delegation 
-    behaviour and investigate privileged account authentication to systems 
-    configured for delegation.
+    - Confirm each affected service's owner, dependencies, and need for delegation
+      before removing the unconstrained delegation setting.
+    - Where delegation is required, assess constrained or Resource-Based
+      Constrained Delegation (RBCD), limiting access to the services needed.
+    - Use dedicated, minimally privileged service identities and consider Group
+      Managed Service Accounts (gMSAs) for managed credential rotation.
+    - Restrict privileged account authentication to delegated hosts and review
+      suitable account protections against delegation.
+    - Test application behaviour after changes and monitor for unexpected
+      delegated authentication or privileged logons to affected hosts.
 
   references:
-    - https://learn.microsoft.com/en-us/windows-server/security/kerberos/kerberos-constrained-delegation-overview
-    - https://learn.microsoft.com/en-us/windows-server/security/kerberos/kerberos-authentication-overview
-    - https://learn.microsoft.com/en-us/entra/architecture/service-accounts-govern-on-premises
-    - https://dirkjanm.io/krbrelayx-unconstrained-delegation-abuse-toolkit/
+    - "[Microsoft - Kerberos Constrained Delegation Overview](https://learn.microsoft.com/en-us/windows-server/security/kerberos/kerberos-constrained-delegation-overview)"
+    - "[Microsoft - Kerberos authentication overview in Windows Server](https://learn.microsoft.com/en-us/windows-server/security/kerberos/kerberos-authentication-overview)"
+    - "[Microsoft - Govern on-premises service accounts](https://learn.microsoft.com/en-us/entra/architecture/service-accounts-govern-on-premises)"
+    - '[Dirk-jan Mollema - "Relaying" Kerberos - Having fun with unconstrained delegation](https://dirkjanm.io/krbrelayx-unconstrained-delegation-abuse-toolkit/)'
 
 DELEG-002:
   id: DELEG-002
@@ -70,51 +63,48 @@ DELEG-002:
   title: Kerberos Constrained Delegation with Protocol Transition Enabled
 
   commentary: |
-    A review of Active Directory (AD) delegation configurations identified one 
-    or more accounts configured with Kerberos Constrained Delegation and 
-    Protocol Transition.
+    Kerberos constrained delegation allows a service account to act on behalf
+    of users to specified services. With protocol transition enabled,
+    Service-for-User (S4U) operations can obtain tickets for eligible users
+    without requiring those users to authenticate to the service first.
 
-    Protocol Transition allows delegated accounts to perform Service-for-User 
-    (S4U) operations, enabling the account to request Kerberos service tickets 
-    on behalf of domain users without requiring prior authentication from
-    those users. Whilst this functionality is legitimate and is commonly used 
-    to support application and service requirements, it significantly increases 
-    the impact of account compromise.
+    The operator authenticated as `{operator}` (standard user) and used
+    Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    over Lightweight Directory Access Protocol (LDAP) to inspect account flags
+    and the `msDS-AllowedToDelegateTo` attribute. This identified {count} enabled
+    {subject} configured with both protocol transition and delegation targets.
 
-    An attacker who obtains control of a delegated account may be able to abuse 
-    Kerberos delegation functionality to impersonate domain users to configured 
-    services. Depending on the delegated targets, account privileges, and 
-    availability of credential material, abuse of Protocol Transition may 
-    facilitate privilege escalation, access to sensitive systems, and lateral 
-    movement within the environment.
+    Although this configuration can support legitimate applications, compromise
+    of a delegated account could allow an attacker to impersonate eligible
+    users to its target services. The resulting access depends on those
+    services, the impersonated user's privileges, and applicable Kerberos
+    protections, but could support lateral movement or privilege escalation.
+
+  commentary_note: |
+    No S4U tickets were requested, impersonation was not attempted, and no
+    delegation settings were changed. The assessment identified configured
+    targets rather than demonstrating access to them.
 
   remediation: |
-    To reduce the likelihood of delegation abuse, the following actions are 
-    recommended:
+    Retain protocol transition only where it supports a documented application
+    requirement, with tightly scoped delegation targets:
 
-    - Review all accounts configured with Kerberos Constrained Delegation and 
-    determine whether Protocol Transition remains operationally necessary.
-    - Remove Protocol Transition from delegation configurations unless there is
-    a documented business requirement for its use.
-    - Restrict delegation targets to only those services required for 
-    application functionality and avoid delegating access to high-value systems 
-    wherever possible.
-    - Apply the setting 'Account is sensitive and cannot be delegated' to 
-    privileged and administrative accounts to prevent delegated authentication.
-    - Limit delegation privileges to dedicated service accounts with clearly 
-    defined operational requirements and ensure such accounts are appropriately 
-    protected.
-    - Consider migrating service accounts to Group Managed Service Accounts 
-    (gMSAs) where possible to improve credential hygiene and reduce the 
-    likelihood of credential exposure.
-    - Monitor Kerberos activity for Service-for-User (S4U) operations, delegated authentication
-    activity, and other anomalous ticket requests that may indicate delegation 
-    abuse.
+    - Confirm the requirement with each service owner and remove protocol
+      transition where it is unnecessary.
+    - Restrict `msDS-AllowedToDelegateTo` entries to required services and remove
+      obsolete targets, prioritising sensitive systems.
+    - Use dedicated, minimally privileged service identities and consider Group
+      Managed Service Accounts (gMSAs) for credential rotation where supported.
+    - Assess the `Account is sensitive and cannot be delegated` setting for
+      privileged users, validating compatibility before deployment.
+    - Test legitimate delegated authentication after changes and monitor for
+      unexpected S4U requests or access to sensitive services.
 
   references:
-    - https://www.tiraniddo.dev/2022/05/exploiting-rbcd-using-normal-user.html
-    - https://learn.microsoft.com/en-us/windows-server/security/kerberos/kerberos-constrained-delegation-overview
-    - https://learn.microsoft.com/en-us/windows-server/security/kerberos/kerberos-authentication-overview
+    - "[Microsoft - Kerberos Constrained Delegation Overview](https://learn.microsoft.com/en-us/windows-server/security/kerberos/kerberos-constrained-delegation-overview)"
+    - "[Microsoft - Kerberos authentication overview in Windows Server](https://learn.microsoft.com/en-us/windows-server/security/kerberos/kerberos-authentication-overview)"
+    - "[Microsoft - Govern on-premises service accounts](https://learn.microsoft.com/en-us/entra/architecture/service-accounts-govern-on-premises)"
 
 DELEG-003:
   id: DELEG-003
@@ -122,73 +112,88 @@ DELEG-003:
   title: Delegation Configured on Privileged Accounts
 
   commentary: |
-    A review of Active Directory (AD) delegation configurations identified one 
-    or more privileged accounts configured with Kerberos delegation 
-    functionality.
+    Kerberos delegation lets a service act on behalf of other users. Combining
+    this capability with privileged group membership concentrates administrative
+    access and delegated authentication in the same identity, increasing the
+    potential impact of its compromise.
 
-    Delegation mechanisms allow an account or service to authenticate on behalf 
-    of other users when accessing additional services within the domain. Whilst 
-    delegation may be required to support legitimate business and application 
-    requirements, assigning such functionality to privileged accounts increases 
-    the potential impact of account compromise.
+    The operator authenticated as `{operator}` (standard user) and used
+    Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    over Lightweight Directory Access Protocol (LDAP) to compare delegation
+    settings with direct, nested, and primary-group membership in monitored
+    privileged groups. This identified {count} delegated {subject} with
+    privileged-group membership.
 
-    Privileged accounts typically possess administrative access to critical 
-    systems, services, and AD resources. Where such accounts are also 
-    configured for delegation, an attacker may be able to abuse delegation 
-    functionality to impersonate users, access sensitive systems, or expand an 
-    existing foothold within the environment.
+    Control of an affected account could expose both its existing privileges
+    and its ability to impersonate other users. The consequences depend on the
+    delegation mechanism, target services, and Kerberos protections, but could
+    extend an attacker's access to additional sensitive systems.
 
-    Delegation assigned to privileged accounts should be considered carefully 
-    and justified by a clearly defined operational requirement. Unnecessary 
-    delegation permissions increase attack surface and may facilitate privilege 
-    escalation, lateral movement, and compromise of business-critical systems.
+  commentary_note: |
+    Group membership and delegation configuration do not demonstrate that
+    impersonation is possible for every user or service. No delegated
+    authentication or privilege escalation was attempted, and no account
+    settings were changed.
 
   remediation: |
-    To reduce the impact of privileged account compromise, the following 
-    actions are recommended:
-    
-    - Review all privileged accounts configured with Kerberos delegation and 
-    confirm that delegation remains necessary to support operational 
-    requirements.
-    - Remove delegation permissions from privileged accounts wherever possible 
-    and implement dedicated service accounts for services requiring delegated 
-    authentication.
-    - Restrict delegation functionality to the minimum number of accounts 
-    necessary and ensure delegated accounts operate with only the permissions 
-    required to perform their intended function.
-    - Apply the Principle of Least Privilege (PoLP) to administrative and 
-    service accounts and avoid combining elevated administrative privileges 
-    with delegation permissions wherever possible.
-    - Consider implementing Group Managed Service Accounts (gMSAs) for 
-    delegated services to improve credential management and reduce the impact 
-    of service account compromise.
-    - Periodically review delegation configurations and privileged group 
-    memberships to identify unnecessary privilege assignments and excessive 
-    delegation permissions.
+    Separate privileged administration from delegated service operation wherever
+    possible:
+
+    - Confirm the business requirement for each affected account's delegation
+      settings and privileged memberships, removing either where unnecessary.
+    - Move delegated workloads to dedicated service identities with only the
+      rights and target services required for operation.
+    - Consider Group Managed Service Accounts (gMSAs) for supported workloads to
+      manage credential rotation; managed credentials do not remove the need
+      to restrict privileges.
+    - Test application behaviour after changes and periodically review
+      privileged memberships alongside delegation assignments.
 
   references:
-    - https://learn.microsoft.com/en-us/windows-server/security/kerberos/kerberos-constrained-delegation-overview
-    - https://learn.microsoft.com/en-us/windows-server/security/kerberos/kerberos-authentication-overview
-    - https://learn.microsoft.com/en-us/entra/architecture/service-accounts-govern-on-premises
+    - "[Microsoft - Kerberos Constrained Delegation Overview](https://learn.microsoft.com/en-us/windows-server/security/kerberos/kerberos-constrained-delegation-overview)"
+    - "[Microsoft - Kerberos authentication overview in Windows Server](https://learn.microsoft.com/en-us/windows-server/security/kerberos/kerberos-authentication-overview)"
+    - "[Microsoft - Govern on-premises service accounts](https://learn.microsoft.com/en-us/entra/architecture/service-accounts-govern-on-premises)"
 
 DELEG-004:
   id: DELEG-004
   title: Resource-Based Constrained Delegation Configured
   commentary: |
-    A review of Active Directory (AD) identified resource-based constrained
-    delegation (RBCD) relationships in directory security descriptors. RBCD allows a resource
-    to specify principals that may request delegated access to its services.
-    These relationships can be legitimate and do not by themselves establish
-    effective access, exploitability, or unauthorised configuration.
+    Resource-Based Constrained Delegation (RBCD) places delegation control on
+    the resource account. Its `msDS-AllowedToActOnBehalfOfOtherIdentity`
+    security descriptor identifies principals to evaluate when deciding
+    whether delegated access to the resource is permitted.
 
-    An attacker who controls a permitted principal may be able to impersonate
-    eligible users to the resource, subject to Kerberos and access controls.
-    Review the reported relationships in their operational context.
+    The operator authenticated as `{operator}` (standard user) and used
+    Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    over Lightweight Directory Access Protocol (LDAP) to read these descriptors
+    and resolve referenced Security Identifiers (SIDs) to accounts. This
+    identified {count} principal-to-resource {subject} for review.
+
+    Such relationships can be legitimate. Where the descriptor grants the
+    necessary rights, an attacker who controls a permitted principal could
+    impersonate eligible users to the resource, subject to Kerberos and
+    access controls. The reported references therefore require operational
+    and permissions review rather than establishing an exploitable condition.
+
+  commentary_note: |
+    Descriptor references alone do not establish effective access; access
+    masks, deny entries, and Kerberos restrictions require review. No delegated
+    authentication was attempted and no permissions were changed.
+
   remediation: |
+    Validate each reported relationship against the resource's intended
+    delegation requirements:
+
     - Review the resource's delegation security descriptor and confirm that
-    each permitted principal and its access are required.
-    - Remove unnecessary permissions and restrict who can modify the descriptor.
-    - Protect delegated service accounts and monitor delegated authentication.
+      each entry's access and referenced principal are appropriate.
+    - Remove unnecessary delegation rights and restrict who can modify
+      `msDS-AllowedToActOnBehalfOfOtherIdentity`.
+    - Protect delegated service identities, limit their privileges, and
+      monitor changes to the descriptor and unexpected delegated authentication.
+    - Verify legitimate application access after changing delegation permissions.
+
   references:
-    - https://learn.microsoft.com/en-us/windows-server/security/kerberos/kerberos-constrained-delegation-overview
-    - https://www.tiraniddo.dev/2022/05/exploiting-rbcd-using-normal-user.html
+    - "[Microsoft - Kerberos Constrained Delegation Overview](https://learn.microsoft.com/en-us/windows-server/security/kerberos/kerberos-constrained-delegation-overview)"
+    - "[James Forshaw - Exploiting RBCD Using a Normal User Account*](https://www.tiraniddo.dev/2022/05/exploiting-rbcd-using-normal-user.html)"

@@ -44,8 +44,9 @@ direct actions, with a Microsoft reference explaining the flag.
 
 Screenshot evidence shows the target, query source, flag result, and up to
 five account names with available privileged-group context in a captured-output
-card rather than a table. Additional accounts are counted, long lines remain
-unwrapped, and proof values are highlighted. Routine bind/filter/search
+card rather than a table. Accounts with identified privileged-group membership
+appear first in both the report list and screenshot sample. Additional accounts
+are counted, long lines remain unwrapped, and proof values are highlighted. Routine bind/filter/search
 diagnostics are omitted; genuine errors appear in the closing note.
 The full account list and saved LDAP output remain available.
 

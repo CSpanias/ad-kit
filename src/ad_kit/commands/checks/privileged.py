@@ -1,4 +1,3 @@
-import ast
 import re
 import shlex
 
@@ -600,112 +599,97 @@ def run_delegation_checks(
 
     console.print(table)
 
-    for finding in findings:
-        names = sorted({
-            str(row[-1] if finding.id == "DELEG-004" else row[0]).rsplit("\\", 1)[-1]
-            for row in (finding.evidence_table.rows if finding.evidence_table else [])
-        })
-        title = {
-            "DELEG-001": "Unconstrained delegation configuration",
-            "DELEG-002": "Constrained delegation (protocol transition) configuration",
-            "DELEG-004": "Resource-based constrained delegation configuration",
-        }.get(finding.id, "Delegation configuration")
-        if finding.id == "DELEG-003":
-            rows = finding.evidence_table.rows if finding.evidence_table else []
-            types = [row[1] for row in rows]
-            has_unconstrained = any("Unconstrained" in value for value in types)
-            has_transition = any("Protocol Transition" in value for value in types)
-            labels = [
-                label for present, label in (
-                    (has_unconstrained, "Unconstrained"),
-                    (has_transition, "Constrained with Protocol Transition"),
-                )
-                if present
-            ]
-            if labels:
-                title = f"Delegation configuration ({', '.join(labels)})"
-        details = [
-            "- Delegation attributes were checked using authenticated LDAP searches with "
-            "Impacket's `LDAPConnection` "
-            "([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py]"
-            "(https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))."
+    def redact(value: str) -> str:
+        return value.replace(std_pass, "[REDACTED]") if std_pass else value
+
+    def safe(value: str) -> str:
+        return escape_evidence_value(redact(value)).replace("\\\\", "\\")
+
+    diagnostics = []
+    for record in evidence:
+        errors = [
+            line.removeprefix("Error: ") for line in record.stdout.splitlines()
+            if line.startswith("Error: ")
         ]
-        for record in evidence:
-            if record.name != "delegation-find":
-                continue
-            if finding.evidence_table is not None:
-                evidence_table = _bounded_screenshot_table(finding.evidence_table)
-                evidence_table.introduction = ""
-                observations = {}
-                for name in names:
-                    selected = select_ldap_objects(
-                        record.stdout, "sAMAccountName", [name], limit=1, keep_header=False,
-                    )
-                    attributes = []
-                    for line in selected.splitlines():
-                        key, separator, value = line.strip().partition(": ")
-                        if not separator:
-                            continue
-                        if key in {"userAccountControl", "msDS-AllowedToDelegateTo"}:
-                            attributes.append(f"{key}: {value}")
-                        elif key == "msDS-AllowedToActOnBehalfOfOtherIdentity":
-                            attributes.append(f"{key}: returned")
-                    observations[name.casefold()] = "; ".join(attributes) or "Not available"
-                evidence_table.columns += ("LDAP attributes",)
-                evidence_table.rows = [
-                    (*row, observations.get(
-                        str(row[-1] if finding.id == "DELEG-004" else row[0])
-                        .rsplit("\\", 1)[-1].casefold(), "Not available",
-                    ))
-                    for row in evidence_table.rows
-                ]
-                if std_pass:
-                    evidence_table.rows = [
-                        tuple(value.replace(std_pass, "[REDACTED]") for value in row)
-                        for row in evidence_table.rows
-                    ]
-                finding.screenshot_steps.append(ScreenshotStep(
-                    title, f"Target: {session_data['dc_ip']}\nSource: authenticated LDAP search",
-                    table=evidence_table,
+        if record.stderr.strip():
+            errors.append(record.stderr.strip())
+        label = (
+            "Principal resolution" if record.name.startswith("delegation-principals-")
+            else "LDAP enumeration"
+        )
+        diagnostics.extend(
+            f"{label} also reported: {_inline_code(redact(error))}." for error in errors
+        )
+    delegation_evidence = next(
+        (record for record in evidence if record.name == "delegation-find"), None,
+    )
+    for finding in findings:
+        notes = [finding.commentary_note.strip(), *diagnostics]
+        evidence_table = finding.evidence_table
+        if finding.id == "DELEG-003" and evidence_table is not None:
+            if any(row[-1] == "Unknown" for row in evidence_table.rows):
+                notes.append(
+                    "Privileged group membership details could not be verified "
+                    "for one or more identified privileged accounts."
+                )
+        finding.commentary_note = " ".join(dict.fromkeys(note for note in notes if note))
+        finding.commentary_note_after_evidence = True
+        if evidence_table is None or delegation_evidence is None:
+            continue
+        title = {
+            "DELEG-001": "Accounts with unconstrained delegation",
+            "DELEG-002": "Accounts with constrained delegation and protocol transition",
+            "DELEG-003": "Privileged accounts with Kerberos delegation",
+            "DELEG-004": "Principals referenced in resource-based delegation",
+        }[finding.id]
+        lines = [
+            f"Target: {safe(session_data['dc_ip'])}",
+            "Source: authenticated LDAP enumeration",
+        ]
+        if finding.id == "DELEG-004":
+            lines.append("Descriptor: msDS-AllowedToActOnBehalfOfOtherIdentity")
+        shown = _screenshot_table_limit(evidence_table)
+        for row in evidence_table.rows[:shown]:
+            if finding.id == "DELEG-004":
+                lines.extend((
+                    "", f"Resource: {safe(row[1])}",
+                    f"Referenced principal: {safe(row[0])}",
                 ))
-            for line in record.stdout.splitlines():
-                if line.startswith(("Filter: ", "Search response: ", "Error: ")):
-                    label, _, value = line.partition(": ")
-                    details.append(f"- {label}: {_inline_code(value)}")
-            if names:
-                sample = select_ldap_objects(
-                    record.stdout, "sAMAccountName", names, limit=1, keep_header=False,
-                )
-                object_line = next(
-                    (line for line in sample.splitlines() if line.startswith("Object: ")), None
-                )
-                if object_line:
-                    value = object_line.removeprefix("Object: ")
-                    try:
-                        decoded = ast.literal_eval(value)
-                    except (SyntaxError, ValueError):
-                        details.append(f"- Returned object (unparsed): {_inline_code(value)}")
-                    else:
-                        if isinstance(decoded, str):
-                            details.append(f"- Returned object (sample): {_inline_code(decoded)}")
-                        else:
-                            details.append(f"- Returned object (unparsed): {_inline_code(value)}")
-        for record in evidence:
-            if not record.name.startswith("delegation-principals-"):
                 continue
-            errors = [
-                line.removeprefix("Error: ") for line in _ldap_detail_lines(record.stdout)
-                if line.startswith("Error: ")
-            ]
-            if record.stderr.strip():
-                errors.append(record.stderr.strip())
-            details.extend(f"- Principal lookup error: {_inline_code(error)}" for error in errors)
-        if finding.id == "DELEG-003" and finding.evidence_table is not None:
-            if any(row[-1] == "Unknown" for row in finding.evidence_table.rows):
-                details.append(
-                    "- Privileged membership lookup was incomplete for one or more accounts."
-                )
-        finding.technical_details = "\n".join(dict.fromkeys(details))
+            delegation_type = (
+                row[1] if finding.id == "DELEG-003" else
+                "Unconstrained" if finding.id == "DELEG-001"
+                else "Constrained with Protocol Transition"
+            )
+            lines.extend(("", f"Account: {safe(row[0])}", f"Delegation: {safe(delegation_type)}"))
+            if finding.id == "DELEG-003":
+                lines.append(f"Privileged groups: {safe(row[2])}")
+            selected = select_ldap_objects(
+                delegation_evidence.stdout, "sAMAccountName",
+                [row[0].rsplit("\\", 1)[-1]], limit=1, keep_header=False,
+            )
+            attributes = {"userAccountControl"}
+            if "Protocol Transition" in delegation_type:
+                attributes.add("msDS-AllowedToDelegateTo")
+            for line in selected.splitlines():
+                key, separator, value = line.strip().partition(": ")
+                if separator and key in attributes:
+                    lines.append(f"  {key}: {safe(value)}")
+        omitted = len(evidence_table.rows) - shown
+        if omitted:
+            noun = count_form(omitted, "relationship", "relationships") if (
+                finding.id == "DELEG-004"
+            ) else count_form(omitted, "account", "accounts")
+            lines.append(f"\n(+{omitted} more {noun})")
+        finding.screenshot_steps.append(ScreenshotStep(
+            title, "\n".join(lines),
+            highlights=(
+                r"^(?:Account|Delegation|Resource|Referenced principal): (?P<hl>.+)$",
+                r"^Privileged groups: (?P<hl>(?!(?:Unknown|-)$).+)$",
+                r"^  (?:userAccountControl|msDS-AllowedToDelegateTo): (?P<hl>.+)$",
+            ),
+            new_card=True, wide=True, wrap=False,
+        ))
     record_findings(findings)
 
 def _table_names(finding) -> list[str]:

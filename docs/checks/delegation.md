@@ -28,8 +28,7 @@ accounts with constrained delegation and protocol transition. Disabled
 accounts are not included. It excludes Domain Controller machine accounts and
 the Azure AD Kerberos trust object, then flags delegated accounts that are
 also members of a monitored privileged group. AD-KIT uses Impacket to search
-direct and primary-group memberships together; it does not expand nested
-group membership.
+direct, nested, and primary-group memberships together.
 
 The results table lists affected accounts alongside each delegation count.
 For RBCD it lists each reported delegating principal and resource as
@@ -38,9 +37,23 @@ For RBCD it lists each reported delegating principal and resource as
 Reported relationships require security descriptor review; they do not by
 themselves prove effective permissions or an exploitable condition.
 Enumeration excludes disabled accounts; unresolved principals are reported as
-incomplete. Finding screenshots summarise affected relationships and captured
-LDAP attributes. Technical details identify the LDAP implementation, filter,
-and, where captured, a returned object as an example.
+incomplete.
+
+Each finding explains the delegation mechanism, identifies the authenticated
+operator and Impacket LDAP method, and describes the observed account or
+relationship count before discussing conditional impact. A closing note
+distinguishes configuration from demonstrated impersonation and retains
+captured enumeration errors. Remediation uses a direct introduction followed
+by action bullets, with descriptively labelled references.
+
+Screenshot evidence uses compact captured-output cards rather than tables,
+showing up to five accounts or principal-to-resource references. Relevant
+delegation types, privileged groups, and captured account flags or target
+services provide context, while RBCD cards identify descriptor references
+without claiming effective permissions. Proof values are highlighted, long
+lines remain unwrapped, and additional results are counted. The full structured
+evidence and raw LDAP output are preserved; routine filters, bind responses,
+binary descriptors, and query diagnostics do not clutter the screenshot.
 
 ## How it works
 
@@ -60,8 +73,11 @@ Kerberos delegation lets a service request tickets on behalf of a user:
 Compromising a delegated account or its host can allow impersonation of the
 users who authenticate to it. Where a privileged user, or the delegated
 account itself, is privileged, this provides a path to privilege escalation
-and wider compromise. The preferred alternative is Resource-Based Constrained
-Delegation, or migrating to Group Managed Service Accounts.
+and wider compromise. Where delegation is required, constrain it to necessary
+services and separate it from administrative privileges. RBCD can provide
+resource-side control but still requires careful permissions review; managed
+service accounts improve credential rotation rather than eliminating delegation
+risk.
 
 ## Findings
 

@@ -671,6 +671,10 @@ def test_password_policy_screenshots_show_readable_observations_per_policy(monke
     assert 'class="screenshot-table"' not in preview
     assert '<mark class="screenshot-proof">8 characters</mark>' in preview
     assert 'Lockout Threshold: <mark class="screenshot-proof">0 (lockout disabled)</mark>' in preview
+    assert (
+        'Reported assignments: <mark class="screenshot-proof">'
+        'CN=Staff,DC=example,DC=test</mark>'
+    ) in preview
     assert "Full evidence:" not in preview
 
 
@@ -700,13 +704,17 @@ def test_password_policy_screenshot_preserves_unknown_and_partial_assignments(mo
     assert "Policy enumeration: Incomplete" in step.output
     assert "Complexity: Unknown" in step.output
     assert "Reported assignments (incomplete): CN=[REDACTED]-group" in step.output
+    assert (
+        'Reported assignments (incomplete): <mark class="screenshot-proof">'
+        'CN=[REDACTED]-group,DC=example,DC=test</mark>'
+    ) in render_html(findings)
     assert gaps
 
 
 def test_screenshot_identifies_resultant_policy_only_for_testing_account(monkeypatch):
     values, _ = _assess_policy(minimum_length="8")
     dn = "CN=Strong policy,CN=Password Settings Container,CN=System,DC=example,DC=test"
-    _patch_ldap_search(monkeypatch, [_pso_entry()])
+    _patch_ldap_search(monkeypatch, [_pso_entry(minimum_length="7")])
     policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
 
     def fine_grained(*_args):
@@ -725,6 +733,13 @@ def test_screenshot_identifies_resultant_policy_only_for_testing_account(monkeyp
     assert "Assignments: None reported" in output
     assert "Resultant policy for testing account: user" in output
     assert "Resultant evidence:" not in output
+    commentary = findings[0].commentary
+    assert (
+        "Fine-grained password policy `Strong policy` was the resultant policy "
+        "for testing account `user`, although no assigned users or groups were reported."
+    ) in commentary
+    assert "\n\nThe policy contained the following " in commentary
+    assert "Minimum password length was 7 characters;" in commentary
 
 
 @pytest.mark.parametrize(("account", "attribute", "escaped"), [
@@ -811,7 +826,7 @@ def test_resultant_policy_is_reported_even_when_assignments_were_not_returned(mo
         output.getvalue().index("Fine-grained password policy 'Strong policy' is the effective")
     )
     assert "resultant policy for testing account `user`" in findings[0].commentary
-    assert "minimum age: at least one day" in findings[0].commentary
+    assert "minimum age (at least one day)" in findings[0].commentary
     assert "lockout threshold was 0" in findings[0].commentary
     assert "not identified as applying to standard users" not in findings[0].commentary
     assert "resultant policy for testing account" in render_html(findings)
@@ -1027,7 +1042,7 @@ def test_fine_grained_policy_context_and_weaknesses_are_reported(monkeypatch):
     finding = findings[0]
     assert "Minimum password age was zero days" in finding.commentary
     assert "CN=Domain Users,CN=Users,DC=example,DC=test" in finding.commentary
-    assert "minimum age: at least one day" in finding.commentary
+    assert "minimum age (at least one day)" in finding.commentary
     assert "these settings address the corresponding default-policy weaknesses" in finding.commentary
     assert "lockout threshold was 0, disabling account lockout" in finding.commentary
     assert "effective policy for every account" in finding.commentary_note
@@ -1036,6 +1051,9 @@ def test_fine_grained_policy_context_and_weaknesses_are_reported(monkeypatch):
     assert "minimum password age" in finding.remediation
     assert "enabling account lockout" in finding.remediation
     assert "verify the resultant policy for affected accounts" in finding.remediation
+    assert finding.remediation.startswith(
+        "Review the default domain and affected fine-grained password policies against "
+    )
     assert len(finding.references) == len(set(finding.references))
 
 
@@ -1077,10 +1095,10 @@ def test_unassigned_policy_is_not_reported_as_mitigating_default_weakness(monkey
     assert "confirmed" not in paragraph
     assert "precedence" not in commentary
     assert "Verify" not in commentary
-    assert "minimum age: at least one day" not in commentary
+    assert "minimum age (at least one day)" not in commentary
     assert "these settings address" not in commentary
     assert "The minimum password age was less than one day" not in commentary
-    assert "Minimum password length was eight" not in commentary
+    assert "Minimum password length was 8" not in commentary
     assert "The account lockout threshold was 0" not in commentary
     assert "enabling account lockout" not in findings[0].remediation
     assert "not identified as applying to standard users" in render_html(findings)
@@ -1121,8 +1139,8 @@ def test_assigned_policy_reports_only_mitigated_default_settings(monkeypatch, su
     assert not incomplete
     commentary = findings[0].commentary
     assert subject in commentary
-    assert "minimum age: at least one day" in commentary
-    assert "For accounts for which this is the effective policy" in commentary
+    assert "minimum age (at least one day)" in commentary
+    assert "for accounts governed by this policy" in commentary
     assert "The policy contained the following setting" in commentary
     assert "lockout threshold was 0, disabling account lockout" in commentary
     assert "lockout threshold: " not in commentary
@@ -1179,6 +1197,9 @@ def test_zero_pso_minimum_age_is_reported_as_exact_value(monkeypatch):
     findings, incomplete = _run_policy(monkeypatch, values)
     assert not incomplete
     assert "Minimum password age was 0 minutes" in findings[0].commentary
+    assert findings[0].remediation.startswith(
+        "Review the affected fine-grained password policies against "
+    )
 
 
 def test_skipped_fine_grained_check_is_reported_as_incomplete(monkeypatch):
@@ -1281,7 +1302,7 @@ def test_partial_fine_grained_output_reports_known_weaknesses(monkeypatch):
     values, _ = _assess_policy()
     findings, incomplete = _run_policy(monkeypatch, values)
 
-    assert "Minimum password length was eight characters" in findings[0].commentary
+    assert "Minimum password length was 8 characters" in findings[0].commentary
     assert "CN=Other Group,CN=Users,DC=example,DC=test" in findings[0].commentary
     assert "not fully assessed" in findings[0].commentary_note
     assert "could not be verified" in incomplete[0][2]
@@ -1330,13 +1351,15 @@ def test_password_history_report_uses_correct_form(monkeypatch, value, word):
     assert expected in render_html(findings)
 
 
-@pytest.mark.parametrize(("value", "word"), [("0", "characters"), ("1", "character")])
+@pytest.mark.parametrize(("value", "word"), [
+    ("0", "characters"), ("1", "character"), ("7", "characters"),
+])
 def test_minimum_length_report_uses_correct_form(monkeypatch, value, word):
     values, _ = _assess_policy(minimum_length=value)
     findings, incomplete = _run_policy(monkeypatch, values)
     assert not incomplete
-    count_word = {"0": "0", "1": "one"}[value]
-    assert f"Minimum password length was {count_word} {word};" in findings[0].commentary
+    assert f"Minimum password length was {value} {word};" in findings[0].commentary
+    assert findings[0].remediation.startswith("Review the default domain password policy against ")
 
 
 def test_multiple_weak_settings_get_only_relevant_guidance_and_deduplicated_references(monkeypatch):
@@ -1345,7 +1368,7 @@ def test_multiple_weak_settings_get_only_relevant_guidance_and_deduplicated_refe
     assert not incomplete
     assert len(findings) == 1
     finding = findings[0]
-    assert "Minimum password length was eight" in finding.commentary
+    assert "Minimum password length was 8" in finding.commentary
     assert "complexity requirement was Disabled" in finding.commentary
     assert "blocklists" in finding.remediation
     assert "lockout threshold" not in finding.remediation

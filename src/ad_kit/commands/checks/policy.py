@@ -435,6 +435,7 @@ def run_password_policy_checks(
         value = values[setting]
         format_values = {
             "value": "zero days" if setting == "minimum_age" and value.lower() == "none"
+            else value if setting == "minimum_length"
             else prose_value(value)
         }
         if setting == "minimum_length":
@@ -530,7 +531,6 @@ def run_password_policy_checks(
                 fine_grained[0] if fine_grained else None,
             )
         elif resultant_pso:
-            resultant_detail = f"It was the resultant policy for testing account `{user}`."
             resultant_context = resultant_pso
         else:
             dn = resultant_dn.replace("`", "\\`")
@@ -541,6 +541,7 @@ def run_password_policy_checks(
     if resultant_detail and resultant_context is None:
         commentary.append(resultant_detail)
 
+    weak_fine_grained = False
     for pso in fine_grained:
         pso_assessment = password_policy_assessment(pso.settings)
         pso_weak = [
@@ -548,10 +549,21 @@ def run_password_policy_checks(
             if status.startswith("[red]")
         ]
         name = pso.name.replace("`", "\\`")
-        if pso.applies_to:
-            assignment = ", ".join(
-                f"`{entry.replace('`', chr(92) + '`')}`" for entry in pso.applies_to
+        assignment = ", ".join(
+            f"`{entry.replace('`', chr(92) + '`')}`" for entry in pso.applies_to
+        )
+        if pso is resultant_pso:
+            details = (
+                f"Fine-grained password policy `{name}` was the resultant policy "
+                f"for testing account `{user}`"
             )
+            if pso.applies_to:
+                details += f", with reported assignments to {assignment}."
+            elif pso.assignments_seen:
+                details += ", although no assigned users or groups were reported."
+            else:
+                details += ", although its assignments could not be verified."
+        elif pso.applies_to:
             details = (
                 f"Fine-grained password policy `{name}` was reported as applying to {assignment}."
             )
@@ -572,27 +584,34 @@ def run_password_policy_checks(
                 )
             details += "."
         elif improvements:
-            values = ", ".join(
-                f"{setting.replace('_', ' ')}: "
+            improved_values = [
+                f"{setting.replace('_', ' ')} ("
                 + ("at least " if setting == "minimum_age" else "")
-                + prose_value(pso.settings[setting])
+                + (pso.settings[setting] if setting == "minimum_length"
+                   else prose_value(pso.settings[setting]))
+                + (" characters)" if setting == "minimum_length" else ")")
                 for setting in improvements
+            ]
+            summary = (
+                ", ".join(improved_values[:-1]) + " and " + improved_values[-1]
+                if len(improved_values) > 1 else improved_values[0]
             )
             details += (
-                f" Unlike the default policy, the following settings met the assessment "
-                f"baseline: {values}. For accounts for which this is the effective policy, "
-                "these settings address the corresponding default-policy weaknesses."
+                f" Compared with the default policy, it met the assessment baseline for {summary}, "
+                "so these settings address the corresponding default-policy weaknesses "
+                "for accounts governed by this policy."
             )
         elif weak_settings:
             details += (
-                " The assessed settings did not confirm that this policy addresses any of "
+                " However, the assessed settings did not confirm that this policy addresses any of "
                 "the identified default-policy weaknesses."
             )
-        if pso is resultant_context:
+        if pso is resultant_context and resultant_detail:
             details += " " + resultant_detail
         if (pso.applies_to or pso is resultant_pso) and pso_weak:
+            weak_fine_grained = True
             details += (
-                " The policy contained the following "
+                "\n\nThe policy contained the following "
                 + count_form(len(pso_weak), "setting", "settings")
                 + " that may not align with common security practices:\n\n"
                 + "\n".join(
@@ -605,9 +624,9 @@ def run_password_policy_checks(
     notes = [finding.commentary_note.strip()]
     if fine_grained:
         notes.append(
-            "Policy assignments do not establish the effective policy for every "
-            "account. Direct assignments, group membership, and policy precedence can affect "
-            "which policy applies; verify the resultant policy for affected accounts."
+            "Reported assignments alone do not establish the effective policy for every "
+            "account, as direct assignments, group membership, and policy precedence "
+            "can affect the resultant policy."
         )
         references.append(
             "[Microsoft - Configure fine grained password policies for Active Directory Domain Services]"
@@ -638,10 +657,15 @@ def run_password_policy_checks(
     finding.commentary = "\n\n".join(commentary)
     finding.commentary_note = " ".join(notes)
     finding.commentary_note_after_evidence = True
+    policy_scope = "default domain password policy"
+    if weak_fine_grained:
+        policy_scope = (
+            "default domain and affected fine-grained password policies"
+            if weak_settings else "affected fine-grained password policies"
+        )
     remediation_intro = (
-        "Review the affected default or fine-grained password policies against "
-        "organisational requirements and the controls in place:"
-        if fine_grained else finding.remediation.strip()
+        f"Review the {policy_scope} against organisational requirements "
+        "and the controls in place:"
     )
     validation = (
         "Test proposed changes, verify the resultant policy for affected accounts, "
@@ -704,6 +728,7 @@ def run_password_policy_checks(
                     else "Reported assignments (incomplete)"
                 )
                 lines.append(f"{label}: " + ", ".join(screenshot_text(entry) for entry in pso.applies_to))
+                highlights.append(r"^" + re.escape(label) + r": (?P<hl>.+)$")
                 lines.append("Assignments do not establish the effective policy for every account.")
             else:
                 lines.append("Assignments: " + ("None reported" if pso.assignments_seen else "Unknown"))
@@ -757,6 +782,9 @@ def _password_account_groups(
     except CheckExecutionError as exc:
         record_incomplete(f"{check} privileged membership", "", str(exc))
         groups = None
+
+    if groups:
+        accounts.sort(key=lambda account: not groups.get(account.casefold()))
 
     for finding in findings:
         if finding.evidence_table is None:
