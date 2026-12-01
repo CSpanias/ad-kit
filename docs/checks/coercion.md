@@ -35,9 +35,17 @@ authentication, so a result confirms reachability, not an observed callback.
 
 The finding lists affected DCs and the reachable coercion interfaces for each
 host. When matching output is available, a screenshot shows the redacted
-command and matching NetExec result lines for one DC, with a count of any
-additional affected hosts; full evidence remains available on disk. Technical
-details describe the module and the limits of the test.
+command and a derived RPC-bind summary for one DC, with a count of any
+additional affected hosts. Technique names and reachability results are
+highlighted. The screenshot does not repeat NetExec's `VULNERABLE` label,
+which could otherwise imply a demonstrated coercion callback.
+Full evidence remains available on disk.
+
+The finding explains coercion, the authenticated operator's method and
+observations, and the conditional relay impact. A closing note distinguishes
+reachable interfaces from a demonstrated callback or relay, without a separate
+Technical details section. Remediation retains its introduction and uses
+direct action bullets.
 
 ## How it works
 

@@ -51,6 +51,7 @@ from ad_kit.core.privileged import get_account_privileged_groups
 from ad_kit.core.util import (
     count_form,
     count_text,
+    escape_evidence_value,
     progress,
     require_collected_data,
     require_session,
@@ -63,7 +64,11 @@ from .credentials import (
     domain_admin_available,
 )
 
-_PRE2K_PROOF = (r"TGT successfully obtained", r"^Bind response: authenticated")
+_PRE2K_PROOF = (
+    r"^.*TGT successfully obtained.*$",
+    r"^Bind response: authenticated.*$",
+    r"^Account: (?P<hl>.+)$",
+)
 
 
 def run_local_admin_checks(
@@ -1548,6 +1553,7 @@ def run_pre2k_checks(
 
     for finding in findings:
         finding.evidence_in_commentary = True
+        finding.commentary_note_after_evidence = True
         finding.evidence_introduction = (
             "The following proof-of-concept evidence records TGT acquisition and LDAP "
             "authentication validation:"
@@ -1659,7 +1665,7 @@ def run_pre2k_checks(
                         account.casefold().removesuffix("$")
                     ) != "Successful",
                 )
-                rows: list[tuple[str, ...]] = []
+                account_lines = []
                 for account in accounts[:5]:
                     status = pre2k_results["account_tgts"].get(
                         account.casefold().removesuffix("$"), "Unknown"
@@ -1667,7 +1673,10 @@ def run_pre2k_checks(
                     display_account = (
                         account.replace(std_pass, "[REDACTED]") if std_pass else account
                     )
-                    rows.append((display_account, status))
+                    account_lines.extend((
+                        "", f"Account: {escape_evidence_value(display_account)}",
+                        f"TGT request: {status}",
+                    ))
                 notes = [
                     line for line in record.stdout.splitlines()
                     if any(
@@ -1680,17 +1689,17 @@ def run_pre2k_checks(
                 target = session_data["dc_ip"]
                 if std_pass:
                     target = target.replace(std_pass, "[REDACTED]")
-                summary = f"Target DC: {target}\nSource: LDAP search and Kerberos TGT requests"
-                if len(accounts) > len(rows):
-                    summary += f"\n+{len(accounts) - len(rows)} more accounts not shown."
+                summary = (
+                    f"Target DC: {target}\nSource: LDAP search and Kerberos TGT requests\n"
+                    + "\n".join(account_lines)
+                )
+                if len(accounts) > 5:
+                    summary += f"\n(+{len(accounts) - 5} more candidate accounts)"
                 if notes:
                     summary += "\n\n" + "\n".join(notes)
                 screenshot_steps.append(ScreenshotStep(
                     title, summary,
-                    table=EvidenceTable("", ("Computer account", "TGT request"), rows),
-                    highlighted_rows=tuple(
-                        index for index, row in enumerate(rows) if row[1] == "Successful"
-                    ),
+                    highlights=(r"^Account: (?P<hl>.+)$", r"^TGT request: Successful$"),
                 ))
         for index, record in enumerate(validation_evidence):
             console.print()
@@ -1706,12 +1715,5 @@ def run_pre2k_checks(
                 screenshot_steps[-1].output += f"\n\n{output}"
         for finding in findings:
             finding.screenshot_steps.extend(screenshot_steps)
-            if any(record.name == "pre2k-query" for record in evidence):
-                finding.technical_details = (
-                    "The LDAP filter "
-                    "`(&(objectClass=computer)(userAccountControl=4128))` "
-                    "identified candidate computer accounts. Kerberos TGTs were requested "
-                    "for those candidates."
-                )
 
     record_findings(findings)

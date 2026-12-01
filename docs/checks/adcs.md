@@ -31,6 +31,19 @@ detects ESC classes. It detects the common ESC classes (ESC1, ESC2, ESC3, ESC4,
 ESC6, ESC8, ESC9, ESC10, ESC13, ESC15, ESC16, ESC17) and reports findings for
 the supported set of ESC1, ESC8, and ESC15.
 
+Each finding explains the configuration and conditional impact before the
+authenticated operator's Certipy enumeration and observed classification.
+Closing notes distinguish configuration indicators from exploitation:
+no certificate requests, impersonation, or relay are performed. In
+particular, the ESC15 classification does not independently establish the
+certification authority's patch status.
+
+Screenshot evidence retains the redacted command and ESC-specific captured
+fields, with affected-object sampling and explicit omission counts. Soft-grey
+cards and amber proof highlights match the other report findings. Long
+configuration lines remain unwrapped, and captured errors remain visible.
+Remediation uses a direct introduction followed by action bullets.
+
 ## How it works
 
 AD CS issues digital certificates that are trusted across the domain. A
@@ -66,7 +79,7 @@ and a path to domain compromise.
 
 ## References
 
-- [SpectorOps: Certified Pre-Owned](https://specterops.io/blog/2021/06/17/certified-pre-owned/)
+- [SpecterOps - Certified Pre-Owned](https://specterops.io/blog/2021/06/17/certified-pre-owned/)
 - [Certipy: ESC attack paths](https://github.com/ly4k/Certipy/wiki)
 - [MSRC: CVE-2024-49019](https://msrc.microsoft.com/update-guide/en-US/advisory/CVE-2024-49019)
 - [Pentest Journeys: AD CS](https://x7331.gitbook.io/boxes/tl-dr/active-directory/general/authentication/ad-cs)

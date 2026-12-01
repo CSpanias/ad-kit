@@ -146,8 +146,9 @@ def test_ldap_info_screenshot_redacts_and_bounds_attribute_previews(
     step = finding.screenshot_steps[0]
     assert len(finding.screenshot_steps) == 1
     assert step.table is None
-    assert "Bind response: authenticated as 'u:EXAMPLE\\\\user'" in step.output
-    assert "Filter: (description=*)" in step.output
+    assert "Source: authenticated LDAP attribute search" in step.output
+    assert "Bind response:" not in step.output
+    assert "Filter:" not in step.output and "Search response:" not in step.output
     assert step.output.count("Account: ") == min(account_count, 5)
     assert "Account: alice0\n  description: pass[REDACTED]" in step.output
     if account_count > 5:

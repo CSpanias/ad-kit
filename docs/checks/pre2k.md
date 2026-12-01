@@ -36,7 +36,10 @@ validation failures are recorded as incomplete; they do not erase a successful
 TGT result.
 
 The console labels the probe and LDAP validation evidence; full output is
-saved in the evidence directory.
+saved in the evidence directory. Report screenshots use compact captured-output
+cards rather than account tables, with a bounded candidate sample, explicit
+omission counts, and highlighted account names and successful results.
+LDAP validation output and failures remain visible separately.
 
 Ticket caches are also saved to the existing NetExec-compatible
 `~/.nxc/modules/pre2k/ccache` location, or under `NXC_PATH` when configured.
@@ -53,7 +56,7 @@ predictably: the
 is taken, the trailing `$` is removed, and
 the first 14 characters are lowercased to form the password.
 
-This sizeable, predictable password can be used to request a Kerberos TGT, so
+This predictable password can be used to request a Kerberos TGT, so
 an attacker can authenticate as the computer account without any prior access.
 
 ## Why it matters
@@ -66,6 +69,14 @@ domain authentication through predictable machine-account credentials.
 | Finding ID | Title |
 |------------|-------|
 | PRE2K-001 | Pre-Windows 2000 Computer Account Credentials Permit Authentication |
+
+The finding explains the legacy credential convention, the authenticated
+operator's discovery and ticket requests, and the demonstrated impact.
+Candidate counts include accounts whose requests failed; only confirmed
+TGT acquisition raises the finding. The report does not infer recent logon
+activity or password changes from candidate configuration.
+Limitations follow the evidence as a closing note, and remediation uses a
+direct introduction followed by action bullets.
 
 ## Tooling
 

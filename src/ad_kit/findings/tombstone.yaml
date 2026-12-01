@@ -7,14 +7,39 @@ TOMB-001:
   title: Deleted AD Objects Readable by Standard User
 
   commentary: |
-    The Standard User was able to enumerate objects in the Active Directory (AD)
-    Deleted Objects container on {count} {subject}. Deleted objects may retain
-    directory attributes that disclose information about the environment.
+    Active Directory retains deleted objects for a period determined by its
+    deletion and recovery settings. Attributes remaining on these objects
+    can disclose former account names, directory locations, or operational
+    information that is no longer visible through ordinary directory searches.
 
-    This finding is based on a read-only query. No objects were restored or
-    modified.
+    The operator authenticated as {operator} (standard user) and used
+    Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    over Lightweight Directory Access Protocol (LDAP) to query the Deleted
+    Objects container on the assessed Domain Controllers (DCs). Deleted
+    objects were returned from the DCs listed below.
+
+    Access beyond an account's approved role can expose historical directory
+    information useful for reconnaissance. The significance depends on the
+    returned attributes and whether this access has an authorised business purpose.
+
+  commentary_note: |
+    The query was read-only. No objects were restored, modified, or deleted,
+    and read access does not establish permission to restore them. Some
+    returned objects do not retain a `sAMAccountName` value.
 
   remediation: |
     Review the permissions on the Deleted Objects container and restrict
-    read access to authorized administrative roles. Confirm that delegated
-    permissions do not grant unnecessary access to deleted directory data.
+    access to approved operational requirements:
+
+    - Confirm whether the assessment account's access is intentional and
+      identify the groups or delegated permissions that grant it.
+    - Remove unnecessary read access while preserving authorised recovery,
+      administration, and application dependencies.
+    - Review the returned attributes for sensitive information and address
+      inappropriate storage of such data on active directory objects.
+    - Re-test with a standard user after permission changes and include the
+      Deleted Objects container in periodic access reviews.
+
+  references:
+    - "[Microsoft - Retrieving Deleted Objects](https://learn.microsoft.com/en-us/windows/win32/ad/retrieving-deleted-objects)"

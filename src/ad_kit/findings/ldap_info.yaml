@@ -34,9 +34,12 @@ LDAPINFO-001:
     this check.
 
   remediation: |
-    Review the identified attribute values and their operational purpose before
-    making changes. Establish guidance on appropriate attribute use and review
-    attributes periodically.
+    Remove unnecessary sensitive data while preserving legitimate directory
+    and application functions:
+
+    - Validate the flagged values and their operational purpose before making changes.
+    - Establish guidance on appropriate attribute use and include readable
+      descriptive and password-related attributes in periodic reviews.
 
   settings:
     description:

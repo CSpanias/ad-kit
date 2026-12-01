@@ -325,7 +325,9 @@ def test_pre2k_commentary_counts_identified_accounts(
     _setup_pre2k(monkeypatch, tmp_path, [f"PC{i}$" for i in range(count)])
     results, findings = pre2k.pre2k_check("dc", "user", "password", "example.test")
     assert results["accounts_found"] == count
-    assert f"{count_word} pre-created computer\n{noun}" in findings[0].commentary
+    assert f"{count_word}\ncandidate computer {noun}" in findings[0].commentary
+    assert "authenticated as `user` (standard user)" in findings[0].commentary
+    assert "recent password change" not in findings[0].commentary
     assert "Ticket Granting Ticket (TGT)" in findings[0].commentary
     assert "A Kerberos TGT was successfully" in findings[0].evidence[-1]
 
@@ -643,8 +645,11 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
             "PC1$: TGT successfully obtained.\nPC2$: TGT successfully obtained.\n", "",
         )])
         return {
-            "accounts": ["PC1$", "PC2$", "PC3$"],
-            "account_tgts": {"pc1": "Successful", "pc2": "Successful", "pc3": "Failed"},
+            "accounts": [f"PC{index}$" for index in range(1, 8)],
+            "account_tgts": {
+                f"pc{index}": "Successful" if index < 3 else "Failed"
+                for index in range(1, 8)
+            },
             "tickets": {"pc1$": "ticket-1", "pc2$": "ticket-2"},
         }, [finding]
 
@@ -697,11 +702,15 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
     assert "<h3>Evidence</h3>" not in html
     preview = html.split('<details class="screenshot-preview">')[1]
     preview = preview.split("</details>")[0]
-    assert preview.count('class="screenshot-card"') == 1
+    assert preview.count('class="screenshot-card screenshot-card--probe"') == 1
     assert "1. Finding pre-created accounts and requesting TGTs" in preview
     step = recorded[0].screenshot_steps[0]
-    assert step.table is not None
-    assert ("PC1$", "Successful") in step.table.rows
+    assert step.table is None
+    assert "Account: PC1$\nTGT request: Successful" in step.output
+    assert "Account: PC3$\nTGT request: Failed" in step.output
+    assert "(+2 more candidate accounts)" in step.output
+    assert "PC6$" not in step.output
+    assert not finding.technical_details
     assert "2. Validating TGTs against LDAP" in preview
     assert "Bind response: authenticated as PC1$" in preview
     assert "LDAP failed" in preview
@@ -1474,7 +1483,9 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, host_count, 
         assert len(screenshot_card_image_pages(recorded[0])) == 1
         preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
         preview = preview.split("</details>")[0]
-        assert "VULNERABLE, DFSCoerce" in preview
+        assert '<mark class="screenshot-proof">DFSCoerce</mark>' in preview
+        assert "RPC interface reachable and bindable" in preview
+        assert "VULNERABLE" not in preview
         if omission:
             assert omission in preview
             assert omission not in text
@@ -1508,9 +1519,9 @@ def test_coercion_methods_are_shown_for_each_host(monkeypatch):
     assert table.columns == ("Domain Controller and methods",)
     finding = recorded_findings[0]
     assert finding.affected_assets == ["dc1", "dc2"]
-    assert "identified two\nsystems exposing" in finding.commentary
+    assert "identified two\nsystems on which interfaces" in finding.commentary
     markdown = format_finding_sections(finding)["Commentary"]
-    assert "Domain Controller (DC)" in finding.commentary
+    assert "Domain\nControllers (DCs)" in finding.commentary
     assert "The following DCs had" in markdown
     assert "- DC1: PetitPotam, PrinterBug" in markdown
     assert "- DC2: DFSCoerce" in markdown
@@ -1518,16 +1529,11 @@ def test_coercion_methods_are_shown_for_each_host(monkeypatch):
     html = render_html([finding])
     assert "<li>DC1: PetitPotam, PrinterBug</li>" in html
     assert "<li>DC2: DFSCoerce</li>" in html
-    assert (
-        "- NetExec's `coerce_plus` "
-        "([https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py]"
-        "(https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py)) "
-        "module checked RPC interface reachability using authenticated connections.\n"
-        "- No coercion request was sent; outbound authentication was not verified."
-    ) == finding.technical_details
-    assert finding.technical_details in markdown
-    assert finding.technical_details in integration_finding(finding)["description"]
-    assert '<h4>Technical details</h4>' in html
+    assert not finding.technical_details
+    assert "No coercion request was sent" in finding.commentary_note
+    assert "Technical details" not in integration_finding(finding)["description"]
+    assert "**Note**:" in markdown
+    assert '<h4>Technical details</h4>' not in html
     assert 'href="https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py"' in html
 
 
@@ -1723,10 +1729,10 @@ def test_other_checks_show_known_affected_objects(monkeypatch, tmp_path, kind):
         assert recorded_findings[0].evidence_table.rows == [("WS01",)]
         assert "<li>WS01</li>" in render_html(recorded_findings)
     if kind == "tombstone":
-        assert "enumerated one deleted object" in recorded_findings[0].commentary
-        assert "on `DC1`" in recorded_findings[0].commentary
+        assert "authenticated as `user` (standard user)" in recorded_findings[0].commentary
         assert recorded_findings[0].evidence == []
-        assert recorded_findings[0].evidence_table is None
+        assert recorded_findings[0].evidence_table.rows == [("DC1", "1")]
+        assert recorded_findings[0].commentary_note_after_evidence
 
 
 @pytest.mark.parametrize(("count", "names", "show_note"), [

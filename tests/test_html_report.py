@@ -451,6 +451,33 @@ def test_probe_method_context_and_references_render_as_links(category, finding_i
         assert "standard user" not in finding.commentary.casefold()
 
 
+@pytest.mark.parametrize(("category", "finding_id"), [
+    ("pre2k", "PRE2K-001"),
+    ("coercion", "COERCE-001"),
+    ("tombstone", "TOMB-001"),
+    ("adcs", "ADCS-ESC1"),
+    ("adcs", "ADCS-ESC8"),
+    ("adcs", "ADCS-ESC15"),
+])
+def test_remaining_findings_have_operator_method_notes_and_action_bullets(category, finding_id):
+    finding = load_finding(category, finding_id)
+    finding.commentary = finding.commentary.format(
+        operator="`tester`" if category == "tombstone" else "tester",
+        count="one", subject="template",
+    )
+    paragraphs = finding.commentary.strip().split("\n\n")
+    assert "The operator" not in paragraphs[0]
+    assert finding.commentary.count("The operator authenticated") == 1
+    assert "authenticated as `tester` (standard user)" in finding.commentary
+    assert finding.commentary_note
+    assert "\n\n- " in finding.remediation
+    assert "the following actions are recommended" not in finding.remediation
+    assert all(markdown.parse_reference_link(reference) for reference in finding.references)
+    report = html.render_html([finding])
+    assert 'href="https://github.com/' in report
+    assert "{operator}" not in report
+
+
 def test_html_evidence_copy_retains_table_and_list_without_heading():
     finding = Finding(
         "TEST-002", "Evidence", "", "",

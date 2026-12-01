@@ -209,7 +209,8 @@ def _screenshot_cards(finding: Finding, *, for_image: bool = False) -> list[str]
                 "LA-001", "ASREP-001", "ASREP-002", "KERB-001", "KERB-002",
                 "SMB-001", "SMB-002", "SMB-003", "SMB-004",
                 "LDAP-001", "LDAP-002", "LDAP-003", "LDAPINFO-001",
-                "MAQ-001", "DNS-001", "NOPAC-001",
+                "MAQ-001", "DNS-001", "NOPAC-001", "PRE2K-001", "COERCE-001", "TOMB-001",
+                "ADCS-ESC1", "ADCS-ESC8", "ADCS-ESC15",
                 "PRIV-001", "PRIV-003", "PRIV-004", "PRIV-003-004", "PRIV-005",
             }:
                 css_class += " screenshot-card--probe"

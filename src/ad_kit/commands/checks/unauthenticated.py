@@ -44,6 +44,7 @@ from ad_kit.core.findings import load_finding
 from ad_kit.core.util import (
     count_form,
     count_text,
+    escape_evidence_value,
     get_artefacts_dir,
     parallel_items,
     progress,
@@ -360,29 +361,17 @@ def run_tombstone_checks(
 
     if accessible_objects:
         finding = load_finding("tombstone", "TOMB-001")
-        sentences = []
-        for result in accessible_objects:
-            dc_hostname = result["dc_hostname"]
-            deleted_objects = result["deleted_objects"]
-            if deleted_objects is None:
-                raise RuntimeError("Accessible deleted-object result has no object count.")
-            sentences.append(
-                f"The standard user {_inline_code(standard_user)} enumerated "
-                f"{count_text(deleted_objects)} deleted "
-                f"{count_form(deleted_objects, 'object', 'objects')} in the Active Directory "
-                f"Deleted Objects container on {_inline_code(dc_hostname)}."
-            )
-            finding.affected_assets.append(dc_hostname)
-        finding.commentary = (
-            " ".join(sentences)
-            + "\n\nDeleted objects may retain directory attributes that disclose information "
-            "about the environment.\n\nThis finding is based on a read-only query. "
-            "No objects were restored or modified."
+        finding.commentary = finding.commentary.format(operator=_inline_code(standard_user))
+        finding.evidence_table = EvidenceTable(
+            "The following DCs returned deleted objects:",
+            ("Domain Controller", "Deleted Objects"),
+            [(result["dc_hostname"], str(result["deleted_objects"]))
+             for result in accessible_objects],
         )
+        finding.evidence_in_commentary = True
+        finding.commentary_note_after_evidence = True
         finding.show_affected_assets = False
-
-        finding.affected_assets = sorted(set(finding.affected_assets))
-        technical_details = []
+        finding.affected_assets = sorted({result["dc_hostname"] for result in accessible_objects})
         for dc_ip, result in zip(dc_ips, results, strict=True):
             name = f"tombstone-{dc_ip.replace(':', '-')}"
             for record in tombstone_evidence:
@@ -407,37 +396,33 @@ def run_tombstone_checks(
                     ("Error", line[len("Error: "):])
                     for line in context if line.startswith("Error: ")
                 ]
-                technical = _lines_with_prefixes(
-                    "\n".join(context),
-                    ("Target: ", "Bind: ", "Search base: ", "Filter: ",
-                     "Control: ", "Search response: "),
-                ) + record_errors
-                technical_details.extend(technical)
+                lines = [
+                    f"Target DC: {escape_evidence_value(result['dc_hostname'])}",
+                    "Source: authenticated LDAP deleted-object search",
+                    f"Deleted objects returned: {result['deleted_objects']}",
+                ]
+                for object_dn, account_name, parent in object_rows[:_SCREENSHOT_LIMIT]:
+                    lines.extend((
+                        "", f"Object: {escape_evidence_value(object_dn)}",
+                        f"  sAMAccountName: {escape_evidence_value(account_name)}",
+                        f"  Last known parent: {escape_evidence_value(parent)}",
+                    ))
+                if len(object_rows) > _SCREENSHOT_LIMIT:
+                    lines.append(
+                        f"(+{len(object_rows) - _SCREENSHOT_LIMIT} more deleted objects)"
+                    )
+                lines.extend(f"{label}: {value}" for label, value in record_errors)
+                screenshot_output = format_check_evidence(record, "\n".join(lines))
+                if std_pass:
+                    screenshot_output = screenshot_output.replace(std_pass, "[REDACTED]")
                 finding.screenshot_steps.append(ScreenshotStep(
                     "Deleted object access",
-                    "\n".join(
-                        line for line in context if line.startswith((
-                            "Target: ", "Bind: ", "Search base: ",
-                            "Filter: ", "Control: ",
-                            "Search response: ", "Error: ",
-                        ))
+                    screenshot_output,
+                    highlights=(
+                        r"^Deleted objects returned: (?P<hl>\d+)$",
+                        r"^  sAMAccountName: (?P<hl>.+)$",
                     ),
-                    table=EvidenceTable(
-                        "",
-                        ("Object", "sAMAccountName", "Last known parent"),
-                        object_rows,
-                        display_limit=_SCREENSHOT_LIMIT,
-                        omission_note=(
-                            f"+{len(object_rows) - _SCREENSHOT_LIMIT} more objects not shown."
-                            if len(object_rows) > _SCREENSHOT_LIMIT else ""
-                        ),
-                    ),
-                    highlighted_rows=(0,) if object_rows else (),
                 ))
-        finding.technical_details = "\n".join(
-            f"- {label}: {_inline_code(value)}"
-            for label, value in technical_details
-        )
         findings.append(finding)
 
     record_findings(findings)

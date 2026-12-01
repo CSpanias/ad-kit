@@ -19,42 +19,34 @@ COERCE-001:
   title: Domain Controllers Susceptible to Authentication Coercion
 
   commentary: |
-    A review of Domain Controller (DC) configurations identified {count}
-    {subject} exposing functionality commonly associated with authentication
-    coercion attacks.
-
     Authentication coercion techniques abuse legitimate Windows services and
-    Remote Procedure Call (RPC) interfaces to trigger outbound authentication requests to
-    attacker-controlled systems.
-    Techniques such as PrinterBug, PetitPotam, DFSCoerce, and MSEven
-    may be used to coerce DCs into performing outbound authentication to 
-    attacker-controlled endpoints.
+    Remote Procedure Call (RPC) interfaces to trigger outbound authentication
+    to attacker-controlled systems. Techniques such as PrinterBug, PetitPotam,
+    DFSCoerce, and MSEven target interfaces that may be exposed on Domain
+    Controllers (DCs).
 
-    For each listed technique, this assessment confirmed that the associated
-    RPC interface could be reached and bound to using Standard User
-    credentials. No coercion request was sent and no outbound authentication
-    was triggered or observed; confirming an actual callback would require
-    exploitation, which falls outside this assessment's scope.
+    The operator authenticated as `{operator}` (standard user) over Server
+    Message Block (SMB) and used NetExec's `coerce_plus` module
+    ([https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py](https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py))
+    to test RPC interface reachability. The module identified {count}
+    {subject} on which interfaces associated with the listed techniques
+    could be reached and bound to.
 
-    Whilst authentication coercion does not itself provide direct access to the 
-    affected host, coerced authentication may facilitate NT LAN Manager (NTLM) relay attacks,
-    credential theft, certificate abuse, privilege escalation, and broader 
-    compromise of the Active Directory (AD) environment when combined with
-    additional weaknesses.
+    If outbound authentication can be induced and relayed to a service
+    without adequate protections, an attacker may be able to impersonate
+    the affected system. A suitable relay target, such as an unprotected
+    Active Directory Certificate Services (AD CS) enrolment endpoint, could
+    turn this into a privilege-escalation or domain-compromise path.
 
-    Certain coercion techniques may facilitate both Server Message Block (SMB)
-    and Hypertext Transfer Protocol (HTTP)-based
-    authentication relay attacks, potentially increasing the impact of
-    misconfigurations affecting services such as Active Directory Certificate
-    Services (AD CS).
-
-    Exposure of authentication coercion paths is of particular concern where
-    DCs, Certification Authorities, or other high-value
-    systems are affected.
+  commentary_note: |
+    These results establish RPC interface reachability, not successful
+    authentication coercion. No coercion request was sent and no outbound
+    authentication or relay was attempted or observed. Exploitability depends
+    on the interface's behaviour and the availability of a suitable relay target.
 
   remediation: |
     To reduce the risk of authentication relay and coercion-based attack
-    paths, the following actions are recommended:
+    paths:
 
     - Review affected Domain Controllers (DCs) and determine whether services and
       Remote Procedure Call (RPC)
@@ -76,6 +68,5 @@ COERCE-001:
       investigate unexpected outbound authentication attempts.
 
   references:
-    - https://learn.microsoft.com/en-us/windows/security/identity-protection/access-control/ntlm-overview
-    - https://attack.mitre.org/techniques/T1187/
-    - https://learn.microsoft.com/en-us/windows-server/security/windows-services/security-guidelines-for-disabling-system-services-in-windows-server#print-spooler
+    - "[MITRE - Forced Authentication](https://attack.mitre.org/techniques/T1187/)"
+    - "[Microsoft - KB5005413: Mitigating NTLM Relay Attacks on Active Directory Certificate Services (AD CS)](https://support.microsoft.com/en-us/servicing/os/windows-server/2021/07/kb5005413-mitigating-ntlm-relay-attacks-on-active-directory-certificate-services-ad-cs)"

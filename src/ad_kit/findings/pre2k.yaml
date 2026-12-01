@@ -14,45 +14,47 @@ PRE2K-001:
   title: Pre-Windows 2000 Computer Account Credentials Permit Authentication
 
   commentary: |
-    A review of Active Directory (AD) identified {count} pre-created computer
-    {subject} and successfully obtained a Kerberos ticket using the legacy
-    pre-Windows 2000 computer account password convention.
+    Pre-created computer accounts can retain a legacy pre-Windows 2000 password
+    convention in which the password is derived from the computer account name.
+    Where this predictable credential remains valid, knowledge of the account
+    name can be sufficient to authenticate as that computer.
 
-    Using credentials derived from an affected computer name, a Kerberos
-    Ticket Granting Ticket (TGT) was successfully obtained, demonstrating
-    that valid domain authentication could be achieved using predictable 
-    machine account credentials.
+    The operator authenticated as `{operator}` (standard user) and used
+    Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    over Lightweight Directory Access Protocol (LDAP) to identify {count}
+    candidate computer {subject} with `userAccountControl=4128`.
+    Impacket's `getKerberosTGT`
+    ([https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py](https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py))
+    was then used to request a Ticket Granting Ticket (TGT) for each candidate
+    using the legacy password convention. At least one request succeeded.
 
-    Further AD enumeration confirmed that the affected computer accounts 
-    remained active, with recent password change and logon activity observed. 
-    This indicates that the issue affects active computer accounts rather than 
-    dormant or historical objects.
+    Successful TGT acquisition demonstrated domain authentication using a
+    predictable machine credential. The resulting access could support
+    directory reconnaissance or further attacks, depending on the affected
+    account's permissions.
 
-    Successful acquisition of Kerberos tickets provides an attacker with 
-    authenticated access to domain services and may facilitate further 
-    reconnaissance, domain enumeration, and support subsequent privilege 
-    escalation or lateral movement activities.
-
-    The presence of computer accounts configured with legacy pre-Windows 2000 
-    credential behaviour represents a security weakness that may allow 
-    unauthorised access using default or predictable machine account credentials.
+  commentary_note: |
+    A candidate account's configuration alone does not establish that its
+    password is predictable. Successful TGT acquisition and subsequent LDAP
+    validation are reported separately; a TGT does not establish privileged
+    access or successful authentication to every domain service.
 
   remediation: |
     To mitigate the risk associated with pre-Windows 2000 computer account
-    credentials, identify all computer accounts configured with the 
-    `PASSWD_NOTREQD` flag (`userAccountControl=4128`) and determine whether 
-    they remain operationally required.
+    credentials:
 
-    Any unused or legacy computer accounts should be disabled or removed. For 
-    active systems, computer account passwords should be reset and affected 
-    devices rejoined to the domain where necessary to ensure that predictable 
-    or legacy credentials can no longer be used for authentication.
-
-    Periodic reviews of computer account configurations should be performed to
-    identify accounts that may be susceptible to legacy authentication 
-    mechanisms and to ensure that secure machine password management is 
-    consistently enforced across the Active Directory environment.
+    - Review the identified accounts and disable or remove those that are no
+      longer required.
+    - For required accounts, replace predictable credentials through a
+      supported machine-account password reset or domain-join process,
+      coordinating with system owners to preserve trust relationships.
+    - Review computer accounts with the `PASSWD_NOTREQD` flag, including the
+      `userAccountControl=4128` combination used to identify these candidates.
+      Remove unnecessary legacy settings after validating dependencies.
+    - Verify that affected accounts no longer accept the legacy credential
+      and periodically review machine-account provisioning and password management.
 
   references:
-    - https://trustedsec.com/blog/diving-into-pre-created-computer-accounts
-    - https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties
+    - "[TrustedSec - Diving into Pre-Created Computer Accounts](https://trustedsec.com/blog/diving-into-pre-created-computer-accounts)"
+    - "[Microsoft - Use the UserAccountControl flags to manipulate user account properties](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)"

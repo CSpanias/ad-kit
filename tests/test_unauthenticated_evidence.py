@@ -1,6 +1,7 @@
 from contextlib import contextmanager, nullcontext
 from io import StringIO
 
+import pytest
 from rich.console import Console
 
 from ad_kit.commands.checks import unauthenticated
@@ -250,7 +251,10 @@ def test_asrep_findings_show_only_redacted_responses_for_relevant_accounts(monke
     ) in render_html([privileged])
 
 
-def test_tombstone_screenshot_uses_redacted_ldap_object_table(monkeypatch):
+@pytest.mark.parametrize("object_count", [1, 7])
+def test_tombstone_screenshot_shows_readable_objects_without_query_noise(
+    monkeypatch, object_count,
+):
     finding_list = []
     record = CheckEvidence(
         "tombstone-192.0.2.1",
@@ -264,13 +268,19 @@ def test_tombstone_screenshot_uses_redacted_ldap_object_table(monkeypatch):
             "Search scope: domain naming context",
             "Search base: CN=Deleted Objects,DC=example,DC=test",
             "Control: show deleted objects",
-            "Search response: success; 1 entries returned",
+            f"Search response: success; {object_count} entries returned",
             "Object: 'CN=Alice,DC=example,DC=test'",
             "  sAMAccountName: 'alice'",
             "  description: 'password: [REDACTED]'",
             "  lastKnownParent: 'OU=Users,DC=example,DC=test'",
-        )),
-        "",
+        )) + "".join(
+            f"\nObject: 'CN=Alice{index},DC=example,DC=test'\n"
+            f"  sAMAccountName: 'alice{index}'\n"
+            "  description: 'hidden-secret'\n"
+            "  lastKnownParent: 'OU=Users,DC=example,DC=test'"
+            for index in range(1, object_count)
+        ),
+        "Warning: optional attribute unavailable",
     )
     monkeypatch.setattr(unauthenticated, "console", Console(file=StringIO()))
     monkeypatch.setattr(unauthenticated, "print_section", lambda *_args: None)
@@ -282,8 +292,10 @@ def test_tombstone_screenshot_uses_redacted_ldap_object_table(monkeypatch):
     })
     monkeypatch.setattr(unauthenticated, "tombstone_check", lambda *_args: {
         "dc_hostname": "DC1",
-        "deleted_objects": 1,
-        "sam_account_names": ["alice"],
+        "deleted_objects": object_count,
+        "sam_account_names": ["alice"] + [
+            f"alice{index}" for index in range(1, object_count)
+        ],
         "status": "Enumerated",
     })
     monkeypatch.setattr(
@@ -294,17 +306,18 @@ def test_tombstone_screenshot_uses_redacted_ldap_object_table(monkeypatch):
 
     finding = finding_list[0]
     step = finding.screenshot_steps[0]
-    assert step.table.rows == [(
-        "CN=Alice,DC=example,DC=test",
-        "alice",
-        "OU=Users,DC=example,DC=test",
-    )]
-    assert "description" not in repr(step.table.rows)
-    assert "Filter" in finding.technical_details
-    assert "secret" not in finding.technical_details
-    assert "CN=Deleted Objects,DC=example,DC=test" in finding.technical_details
-    assert "Attributes" not in finding.technical_details
-    assert "Search scope" not in finding.technical_details
+    assert step.table is None
+    assert f"Deleted objects returned: {object_count}" in step.output
+    assert "Object: CN=Alice,DC=example,DC=test\n  sAMAccountName: alice" in step.output
+    assert "Last known parent: OU=Users,DC=example,DC=test" in step.output
+    assert not any(term in step.output for term in (
+        "description", "Filter:", "Bind:", "Control:", "secret",
+    ))
+    assert not finding.technical_details
+    assert finding.evidence_table.rows == [("DC1", str(object_count))]
+    assert ("(+2 more deleted objects)" in step.output) == (object_count == 7)
+    assert "alice5" not in step.output
+    assert "Warning: optional attribute unavailable" in step.output
 
 
 def test_technical_details_inline_code_handles_backticks_and_line_breaks():

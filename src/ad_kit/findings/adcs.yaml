@@ -21,31 +21,32 @@ ADCS-ESC1:
   title: Vulnerable Certificate Template (ESC1)
 
   commentary: |
-    A review of Active Directory Certificate Services (AD CS) identified
-    {count} certificate {subject} vulnerable to the ESC1 attack path.
+    Active Directory Certificate Services (AD CS) uses certificate templates
+    to control enrolment and certificate contents. ESC1 describes a combination
+    of settings that permits a low-privileged enrollee to supply another
+    account's identity when requesting an authentication-capable certificate,
+    without effective approval or signature requirements.
 
-    ESC1 vulnerabilities occur when certificate templates permit 
-    enrollee-supplied subject information whilst also allowing low-privileged
-    users to enrol for certificates capable of supporting authentication.
+    Where certificate issuance and account mapping permit impersonation, an
+    attacker could authenticate as another account without its password.
+    The impact depends on that account's privileges and may extend to domain
+    compromise; issued certificates can also retain value until revoked or expired.
 
-    Under these circumstances, an attacker may request a certificate on behalf 
-    of another domain account, including privileged users, without knowledge of 
-    the target account's password.
+    The operator authenticated as `{operator}` (standard user) and used
+    Certipy's `find` command
+    ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
+    to enumerate certification authorities and certificate templates.
+    Certipy classified {count} certificate {subject} as affected by ESC1.
 
-    Because certificates issued by an Enterprise Certification Authority may be 
-    used as an alternative authentication mechanism within Active Directory (AD),
-    successful exploitation may facilitate privilege escalation, persistence,
-    lateral movement, and compromise of the wider AD
-    environment.
-
-    Certificate-based authentication is highly trusted within AD environments
-    and certificates often remain valid for extended periods, increasing the 
-    potential impact of successful exploitation.
+  commentary_note: |
+    The classification is based on enumerated configuration and enrolment
+    permissions. No certificate was requested or used for impersonation.
+    Effective enrolment access, issuance controls, and certificate mapping
+    must be considered when validating the attack path.
 
   remediation: |
     To reduce the risk of certificate-based impersonation and privilege
-    escalation through vulnerable certificate templates, the following actions
-    are recommended:
+    escalation through vulnerable certificate templates:
 
     - Review all published certificate templates and identify templates 
       permitting enrollee-supplied subject information.
@@ -61,9 +62,8 @@ ADCS-ESC1:
       cannot be validated as legitimate.
 
   references:
-    - https://github.com/ly4k/Certipy/wiki/06-‐-Privilege-Escalation#esc1-enrollee-supplied-subject-for-client-authentication
-    - https://specterops.io/blog/2021/06/17/certified-pre-owned/
-    - https://www.specterops.io/assets/resources/Certified_Pre-Owned.pdf
+    - "[Certipy - ESC1: Enrollee-Supplied Subject for Client Authentication](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc1-enrollee-supplied-subject-for-client-authentication)"
+    - "[SpecterOps - Certified Pre-Owned](https://specterops.io/blog/2021/06/17/certified-pre-owned/)"
 
 ADCS-ESC8:
   id: ADCS-ESC8
@@ -71,33 +71,32 @@ ADCS-ESC8:
   title: NTLM Relay to AD CS Web Enrollment (ESC8)
 
   commentary: |
-    A review of the Active Directory Certificate Services (AD CS) deployment
-    identified a configuration vulnerable to the ESC8 attack path.
+    Active Directory Certificate Services (AD CS) can expose web enrolment
+    services that accept NT LAN Manager (NTLM) authentication. ESC8 describes
+    the relay risk when these services lack effective protections against
+    relayed authentication, including Extended Protection for Authentication (EPA).
 
-    ESC8 vulnerabilities occur when Hypertext Transfer Protocol (HTTP)-based
-    certificate enrolment services permit NT LAN Manager (NTLM) authentication
-    without adequate protections against NTLM relay
-    attacks.
+    An attacker who obtains a suitable inbound NTLM authentication could
+    relay it to an enrolment endpoint and request a certificate for that
+    identity. If issuance and authentication succeed, the certificate could
+    provide access as the relayed account, potentially including a privileged
+    computer or Domain Controller (DC) account.
 
-    Under these circumstances, an attacker may coerce a user or computer 
-    account to perform NTLM authentication and relay the resulting 
-    authentication to an AD CS enrolment endpoint.
+    The operator authenticated as `{operator}` (standard user) and used
+    Certipy's `find` command
+    ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
+    to enumerate certification authorities and their enrolment configuration.
+    Certipy reported the authorities listed below as affected by ESC8.
 
-    If a certificate is successfully issued for the relayed identity, the 
-    attacker may obtain an authentication certificate capable of being used as 
-    an alternative credential within Active Directory (AD).
-
-    Because certificate-based authentication is highly trusted within AD,
-    successful exploitation may facilitate privilege escalation, persistence, 
-    lateral movement, and potentially compromise of the wider domain 
-    environment.
-
-    Certificates often remain valid for extended periods and may continue to 
-    provide access long after the original relay attack has occurred.
+  commentary_note: |
+    This finding records Certipy's configuration assessment, not a demonstrated
+    relay attack. No authentication was coerced or relayed, and no certificate
+    was requested. Validate endpoint protections, available templates, and
+    enrolment permissions before concluding that certificate issuance is possible.
 
   remediation: |
     To reduce the risk of NT LAN Manager (NTLM) relay attacks against Active Directory
-    Certificate Services (AD CS), the following actions are recommended:
+    Certificate Services (AD CS):
 
     - Review all AD CS web enrolment services and implement protections 
       designed to prevent NTLM relay attacks.
@@ -118,10 +117,8 @@ ADCS-ESC8:
       computer accounts.
 
   references:
-    - https://github.com/ly4k/Certipy/wiki/06-‐-Privilege-Escalation#esc8-ntlm-relay-to-ad-cs-web-enrollment
-    - https://learn.microsoft.com/en-us/dotnet/framework/wcf/feature-details/extended-protection-for-authentication-overview
-    - https://support.microsoft.com/en-us/servicing/os/windows/2022/11/kb5021989-extended-protection-for-authentication
-    - https://specterops.io/wp-content/uploads/sites/3/2022/06/Certified_Pre-Owned.pdf
+    - "[Certipy - ESC8: NTLM Relay to AD CS Web Enrollment](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc8-ntlm-relay-to-ad-cs-web-enrollment)"
+    - "[Microsoft - KB5005413: Mitigating NTLM Relay Attacks on Active Directory Certificate Services (AD CS)](https://support.microsoft.com/en-us/servicing/os/windows-server/2021/07/kb5005413-mitigating-ntlm-relay-attacks-on-active-directory-certificate-services-ad-cs)"
 
 ADCS-ESC15:
   id: ADCS-ESC15
@@ -129,34 +126,32 @@ ADCS-ESC15:
   title: Vulnerable Certificate Template (ESC15)
 
   commentary: |
-    A review of Active Directory Certificate Services (AD CS) identified
-    {count} certificate {subject} vulnerable to the ESC15 attack path.
+    Active Directory Certificate Services (AD CS) supports legacy version-one
+    certificate templates. ESC15 concerns arbitrary application policy
+    injection through affected templates, as described in CVE-2024-49019.
+    On an unpatched certification authority, an enrollee may be able to obtain
+    a certificate with authentication capabilities the template was not intended to grant.
 
-    ESC15 vulnerabilities affect legacy Version 1 certificate templates that 
-    permit enrollee-supplied subject information and do not properly validate 
-    Application Policies supplied within certificate requests.
+    If the resulting certificate can be mapped to another account, it could
+    support impersonation and further access without that account's password.
+    The impact depends on enrolment rights, the issued certificate, and the
+    authentication and mapping rules applied by the target service.
 
-    Under these circumstances, an attacker may be able to request certificates 
-    containing attacker-controlled authentication-related attributes capable of 
-    facilitating impersonation of another domain user.
+    The operator authenticated as `{operator}` (standard user) and used
+    Certipy's `find` command
+    ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
+    to enumerate certification authorities and certificate templates.
+    Certipy classified {count} certificate {subject} as potentially affected by ESC15.
 
-    If a certificate issued from the affected template can be mapped to a 
-    privileged Active Directory (AD) account, the certificate may be used as an
-    alternative authentication mechanism without knowledge of the target 
-    account's password.
-
-    Because certificates issued by an Enterprise Certification Authority are 
-    highly trusted within AD environments, successful exploitation may 
-    facilitate privilege escalation, persistence, lateral movement, and 
-    compromise of the wider AD environment.
-
-    Certificate-based authentication often remains valid for extended periods 
-    and may provide an attacker with persistent access long after the original 
-    compromise has occurred.
+  commentary_note: |
+    Template configuration alone does not establish that the certification
+    authority is unpatched or that exploitation would succeed. Patch status
+    was not independently verified, and no certificate was requested or used
+    for impersonation.
 
   remediation: |
     To reduce the risk of certificate template abuse and unauthorised
-    certificate-based authentication, the following actions are recommended:
+    certificate-based authentication:
 
     - Apply Microsoft security updates addressing CVE-2024-49019 to all Active 
       Directory Certificate Services (AD CS) Certification Authority (CA) servers.
@@ -180,7 +175,5 @@ ADCS-ESC15:
       certificate-based attack paths.
 
   references:
-    - https://msrc.microsoft.com/update-guide/en-US/advisory/CVE-2024-49019
-    - https://github.com/ly4k/Certipy/wiki/06-‐-Privilege-Escalation#esc15-arbitrary-application-policy-injection-in-v1-templates-cve-2024-49019-ekuwu
-    - https://specterops.io/wp-content/uploads/sites/3/2022/06/Certified_Pre-Owned.pdf
-    - https://specterops.io/blog/2021/06/17/certified-pre-owned/
+    - "[Microsoft - Active Directory Certificate Services Elevation of Privilege Vulnerability](https://msrc.microsoft.com/update-guide/en-US/advisory/CVE-2024-49019)"
+    - "[Certipy - ESC15: Arbitrary Application Policy Injection in V1 Templates (CVE-2024-49019 \"EKUwu\")](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc15-arbitrary-application-policy-injection-in-v1-templates-cve-2024-49019-ekuwu)"

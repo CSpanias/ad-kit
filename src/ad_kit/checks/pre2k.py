@@ -202,7 +202,10 @@ def pre2k_check(
     findings: list[Finding] = []
     if results["tgt_obtained"]:
         finding = load_finding("pre2k", "PRE2K-001")
-        format_counted_commentary(finding, len(accounts), "account", "accounts")
+        format_counted_commentary(
+            finding, len(accounts), "account", "accounts", operator=username,
+        )
+        finding.commentary_note_after_evidence = True
         if len(accounts) == 1:
             finding.evidence.append(f"Pre-created computer account `{accounts[0]}` was identified.")
         elif len(accounts) > 1:

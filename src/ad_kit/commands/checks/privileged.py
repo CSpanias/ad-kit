@@ -32,7 +32,6 @@ from ad_kit.core.console import (
 )
 from ad_kit.core.evidence_view import (
     condense_groups,
-    ldap_header,
     redact_roast_hashes,
     select_aces,
     select_certipy_blocks,
@@ -282,7 +281,8 @@ def _adcs_proof_excerpt(text: str, finding_id: str) -> str:
     lines.extend(
         line for line in text.splitlines()
         if re.match(
-            r"^\s*(?:(?:\[\*\]|\[!\])\s*)?(?:Error|Warning|Failure|Incomplete)\b",
+            r"^\s*(?:(?:\[\*\]|\[!\])\s*)?"
+            r"(?:Error|Warning|Failure|Failed|Could not|Unable|Incomplete)\b",
             line,
             re.IGNORECASE,
         )
@@ -892,7 +892,7 @@ def run_adcs_checks(
             if not line.lstrip().startswith(("[*]", "[!]"))
             or re.match(
                 r"^\s*(?:(?:\[\*\]|\[!\])\s*)?"
-                r"(?:Error|Warning|Failure|Incomplete)\b",
+                r"(?:Error|Warning|Failure|Failed|Could not|Unable|Incomplete)\b",
                 line,
                 re.IGNORECASE,
             )
@@ -930,11 +930,12 @@ def run_adcs_checks(
         for record in evidence:
             if record.name != "adcs-find":
                 continue
-            quiet = CheckEvidence(
-                record.name, record.command,
-                drop_object_control_permissions(drop_info_lines(record.stdout)),
-                drop_info_lines(record.stderr),
-            )
+            stdout = drop_object_control_permissions(drop_info_lines(record.stdout))
+            stderr = record.stderr
+            if std_pass:
+                stdout = stdout.replace(std_pass, "[REDACTED]")
+                stderr = stderr.replace(std_pass, "[REDACTED]")
+            quiet = CheckEvidence(record.name, record.command, stdout, stderr)
             finding.screenshot_steps.append(ScreenshotStep(
                 "AD CS configuration",
                 format_check_evidence(
@@ -955,18 +956,15 @@ def run_adcs_checks(
                 wide=True,
                 wrap=False,
             ))
-        finding.technical_details = (
-            "- Certipy's `find` command "
-            "([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy)) "
-            "enumerated certificate authorities and templates using authenticated access.\n"
-            f"- Certipy classified the reported configuration as "
-            f"{_inline_code(finding.id.removeprefix('ADCS-'))}; validate exploitability "
-            "and access before making changes."
-        )
+        finding.commentary_note_after_evidence = True
         for record in evidence:
             if record.name == "adcs-find" and record.stderr.strip():
-                finding.technical_details += (
-                    f"\n- Command error: {_inline_code(record.stderr.strip())}"
+                error = record.stderr.strip()
+                if std_pass:
+                    error = error.replace(std_pass, "[REDACTED]")
+                finding.commentary_note = (
+                    finding.commentary_note.rstrip()
+                    + f"\n\nCaptured command error: {_inline_code(error)}"
                 )
     record_findings(findings)
 
@@ -1113,10 +1111,12 @@ def run_ldap_info_checks(
             if record.name != "ldap-info":
                 continue
             lines = [
-                line for line in ldap_header(record.stdout).splitlines()
-                if line.startswith((
-                    "Target:", "Bind:", "Bind response:", "Filter:", "Search response:", "Error:",
-                ))
+                f"Target: {session_data['dc_ip']}",
+                "Source: authenticated LDAP attribute search",
+                *(
+                    line for line in _ldap_detail_lines(record.stdout)
+                    if line.startswith("Error:")
+                ),
             ]
             rows = sorted(finding.evidence_table.rows)
             previous_user: str | None = None
@@ -1222,7 +1222,11 @@ def run_coercion_checks(
         affected = {host.rstrip(".").casefold() for host in coercible_dcs}
         finding.affected_assets.extend(sorted(affected))
         finding.show_affected_assets = False
-        format_counted_commentary(finding, len(affected), "system", "systems")
+        format_counted_commentary(
+            finding, len(affected), "system", "systems",
+            operator=session_data["standard_user"],
+        )
+        finding.commentary_note_after_evidence = True
 
         hosts = sorted(coercible_dcs)
         finding.evidence_table = EvidenceTable(
@@ -1255,19 +1259,24 @@ def run_coercion_checks(
             output = format_check_evidence(record, sample)
             console.print(output, markup=False, highlight=False)
             additional_hosts = len(findings[0].affected_assets) - 1
-            screenshot_output = output
+            screenshot_output = format_check_evidence(
+                record,
+                f"Target DC: {escape_evidence_value(sample_host)}\n"
+                "Source: NetExec coerce_plus authenticated RPC interface binds\n\n"
+                + "\n\n".join(
+                    f"Technique: {escape_evidence_value(line.split('VULNERABLE,', 1)[1].strip())}\n"
+                    "Result: RPC interface reachable and bindable"
+                    for line in sample_lines
+                ),
+            )
+            if std_pass:
+                screenshot_output = screenshot_output.replace(std_pass, "[REDACTED]")
             if additional_hosts:
                 noun = count_form(additional_hosts, "host", "hosts")
                 screenshot_output += f"\n\n(+{additional_hosts} more {noun})"
             findings[0].screenshot_steps.append(ScreenshotStep(
-                "Authentication coercion results", screenshot_output, (r"VULNERABLE",),
+                "RPC interface reachability", screenshot_output,
+                (r"^Technique: (?P<hl>.+)$", r"^Result: (?P<hl>.+)$"),
             ))
-        findings[0].technical_details = (
-            "- NetExec's `coerce_plus` "
-            "([https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py]"
-            "(https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py)) "
-            "module checked RPC interface reachability using authenticated connections.\n"
-            "- No coercion request was sent; outbound authentication was not verified."
-        )
 
     record_findings(findings)

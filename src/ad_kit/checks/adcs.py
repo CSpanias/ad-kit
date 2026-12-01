@@ -154,7 +154,12 @@ def adcs_check(
 
         finding = load_finding("adcs", finding_id)
         if esc != "ESC8":
-            format_counted_commentary(finding, len(results[esc]), "template", "templates")
+            format_counted_commentary(
+                finding, len(results[esc]), "template", "templates", operator=username,
+            )
+        else:
+            finding.commentary = finding.commentary.format(operator=username)
+        finding.commentary_note_after_evidence = True
 
         assets = sorted(set(results[esc]))
         if esc == "ESC8":

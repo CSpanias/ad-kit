@@ -29,6 +29,19 @@ DC and the total number of deleted objects returned.
 ad-kit retrieves objects in the Deleted Objects container with a read-only
 query action. The query never restores or deletes anything.
 
+The finding explains retained directory data before describing the
+authenticated operator's method and the significance of the access.
+A report table records the returned object count for each affected DC.
+Screenshots use bounded captured-output samples rather than object tables,
+showing object identifiers, available account names, and last-known parents.
+Account names and returned counts are highlighted; descriptions are omitted
+from the screenshot, while query errors remain visible. Full LDAP evidence
+is unchanged.
+
+A closing note distinguishes read access from restore rights and explains
+missing account names. Remediation uses an introduction followed by direct
+actions that preserve authorised recovery and application dependencies.
+
 ## How it works
 
 When objects are deleted in Active Directory, they enter a tombstone state and
@@ -55,5 +68,5 @@ further attack planning.
 
 ## References
 
-- [Microsoft: Active Directory Recycle Bin](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/get-started/adac/active-directory-recycle-bin-step-by-step)
+- [Microsoft - Retrieving Deleted Objects](https://learn.microsoft.com/en-us/windows/win32/ad/retrieving-deleted-objects)
 - [Microsoft: Active Directory Domain Services](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/)

@@ -309,3 +309,52 @@ def test_adcs_excerpt_keeps_only_esc_specific_proof_fields():
     assert "Client Authentication : True" in excerpt
     assert "ESC1 : Vulnerable" in excerpt
     assert "Display Name" not in excerpt
+
+
+@pytest.mark.parametrize("esc", ["ESC1", "ESC8", "ESC15"])
+def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
+    monkeypatch, esc,
+):
+    from ad_kit.checks import adcs
+
+    section, name_field = (
+        ("Certificate Authorities", "CA Name") if esc == "ESC8"
+        else ("Certificate Templates", "Template Name")
+    )
+    output = (
+        f"{section}\n  0\n    {name_field} : TestObject\n"
+        "    Enrollee Supplies Subject : True\n"
+        "    Client Authentication : True\n"
+        "    Schema Version : 1\n"
+        "    Web Enrollment : Enabled\n"
+        "    Requires Manager Approval : False\n"
+        "    Number of Authorized Signatures Required : 0\n"
+        f"    [!] Vulnerabilities\n      {esc} : Configuration requires review.\n"
+    )
+    findings = []
+
+    def run(name, _command):
+        append_captured_evidence([CheckEvidence(
+            name, ["certipy", "find"], output,
+            "[!] Could not retrieve optional configuration: login-secret",
+        )])
+        return output
+
+    monkeypatch.setattr(adcs, "run_check", run)
+    monkeypatch.setattr(privileged, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "tester", "domain": "example.test",
+    })
+    monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(privileged, "record_findings", findings.extend)
+    privileged.run_adcs_checks("login-secret")
+    finding, = findings
+    step, = finding.screenshot_steps
+    assert step.table is None and not step.wrap
+    assert "TestObject" in step.output and f"{esc} :" in step.output
+    assert "Could not retrieve optional configuration" in step.output
+    assert "login-secret" not in step.output
+    assert "login-secret" not in finding.commentary_note
+    assert "Captured command error:" in finding.commentary_note
+    assert not finding.technical_details
+    assert finding.commentary_note_after_evidence
+    assert "screenshot-card--probe" in render_html([finding])
