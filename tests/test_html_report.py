@@ -388,6 +388,11 @@ def test_privileged_roasting_commentary_links_the_script_and_reads_independently
     ("maq", "MAQ-001", "LDAPConnection"),
     ("dns_records", "DNS-001", "LDAPConnection"),
     ("nopac", "NOPAC-001", "getKerberosTGT"),
+    ("privileged_excessive", "PRIV-001", "LDAPConnection"),
+    ("privileged_excessive", "PRIV-002", "LDAPConnection"),
+    ("privileged_excessive", "PRIV-003", "LDAPConnection"),
+    ("privileged_excessive", "PRIV-004", "LDAPConnection"),
+    ("privileged_excessive", "PRIV-005", "dacledit.py"),
 ])
 def test_probe_method_context_and_references_render_as_links(category, finding_id, tool):
     finding = load_finding(category, finding_id)
@@ -405,11 +410,12 @@ def test_probe_method_context_and_references_render_as_links(category, finding_i
         assert paragraphs[0].index("is widely used") < paragraphs[0].index("signing")
     report = html.render_html([finding])
     path = {
-        "SMBConnection": "smbconnection.py",
-        "LDAPConnection": "ldap/ldap.py",
-        "getKerberosTGT": "krb5/kerberosv5.py",
+        "SMBConnection": "impacket/smbconnection.py",
+        "LDAPConnection": "impacket/ldap/ldap.py",
+        "getKerberosTGT": "impacket/krb5/kerberosv5.py",
+        "dacledit.py": "examples/dacledit.py",
     }[tool]
-    url = f"https://github.com/fortra/impacket/blob/master/impacket/{path}"
+    url = f"https://github.com/fortra/impacket/blob/master/{path}"
     assert (
         f'`{tool}` (<a href="{url}" target="_blank" '
         f'rel="noopener noreferrer">{url}</a>)'
@@ -423,7 +429,9 @@ def test_probe_method_context_and_references_render_as_links(category, finding_i
         assert " - " in label
         assert any(link.get("href") == target for link in parser.links)
     assert "Technical details" not in finding.commentary
-    if finding_id in {"SMB-004", "LDAPINFO-001", "MAQ-001", "DNS-001", "NOPAC-001"}:
+    if category == "privileged_excessive" or finding_id in {
+        "SMB-004", "LDAPINFO-001", "MAQ-001", "DNS-001", "NOPAC-001",
+    }:
         assert "authenticated as `tester` (standard user)" in finding.commentary
     else:
         assert "standard user" not in finding.commentary.casefold()

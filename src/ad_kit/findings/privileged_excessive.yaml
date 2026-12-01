@@ -14,38 +14,47 @@ PRIV-001:
   title: Privileged Active Directory Group Membership Requires Review
 
   commentary: |
-    Privileged Active Directory (AD) group membership met AD-Kit's criteria for
-    membership review. Privileged groups can grant extensive administrative
-    access, so unnecessary membership increases the number of accounts whose
-    compromise could affect critical systems.
+    Active Directory uses privileged groups to assign administrative access
+    to directory services and domain systems. Membership can be direct,
+    inherited through nested groups, or assigned through an account's primary
+    group, so reviewing only directly listed users can overlook access.
 
+    Unnecessary membership increases the number of accounts whose compromise
+    could affect critical systems. Concentrating administrative access in
+    dedicated, authorised accounts reduces this exposure and makes privileged
+    activity easier to attribute.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    over Lightweight Directory Access Protocol (LDAP) to enumerate privileged
+    group membership and enabled user accounts. Direct, nested, and
+    primary-group memberships were included, and testing-account exclusions
+    were applied. The following groups met AD-Kit's review criteria:
+
+  commentary_note: |
     The criteria are assessment heuristics, not official limits or proof that
     access is excessive. Membership may be required, approved, or temporary;
     confirm its operational purpose with the organisation.
 
   remediation: |
-    To review and reduce unnecessary privileged access, the following actions
-    are recommended:
+    To review and reduce unnecessary privileged access:
 
     - Conduct a comprehensive review of privileged Active Directory groups and 
       confirm that all membership assignments remain operationally necessary 
       and appropriately authorised.
-    - Membership of highly privileged groups should be restricted to a small 
-      number of dedicated administrative accounts with a clearly defined 
-      business requirement.
-    - Unnecessary, duplicate, shared, legacy, dormant, and inactive privileged 
-      accounts should be removed from privileged groups and disabled where 
-      appropriate.
-    - Administrative personnel should utilise separate dedicated accounts for 
-      privileged activities. These accounts should be distinct from standard 
+    - Restrict highly privileged groups to dedicated administrative accounts
+      with a clearly defined business requirement.
+    - Remove unnecessary, duplicate, shared, legacy, dormant, and inactive
+      accounts from privileged groups and disable them where appropriate.
+    - Use separate dedicated accounts for privileged activities, distinct from standard
       user accounts used for email, web browsing, and day-to-day productivity 
       tasks.
     - Implement a tiered administrative model in which privileged permissions 
       are used only when required to perform administrative functions and are 
       not assigned to standard user accounts.
-    - Where elevated permissions are required, delegated administration should 
-      be implemented wherever possible in preference to broad domain-level 
-      privileges.
+    - Delegate specific administrative tasks wherever possible rather than
+      granting broad domain-level privileges.
     - Establish a formal process for periodic review and recertification of 
       privileged access to ensure administrative permissions remain necessary, 
       appropriate, and aligned with current job responsibilities.
@@ -55,8 +64,8 @@ PRIV-001:
       Management (PAM) solutions where appropriate.
 
   references:
-    - https://www.ncsc.gov.uk/collection/10-steps/identity-and-access-management
-    - https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/reducing-the-active-directory-attack-surface
+    - "[NCSC - Identity and access management](https://www.ncsc.gov.uk/collection/10-steps/identity-and-access-management)"
+    - "[Microsoft - Reducing the Active Directory Attack Surface](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/reducing-the-active-directory-attack-surface)"
 
 PRIV-002:
   id: PRIV-002
@@ -64,15 +73,27 @@ PRIV-002:
   title: Large Population of Accounts Marked as Protected
 
   commentary: |
-    A large proportion of enabled user accounts had the `adminCount` attribute
-    set to `1`. This attribute is associated with accounts protected by
-    privileged group protections, but it can remain set after an account is no
-    longer a member of a protected group. It is not, by itself, proof of
-    current administrative access.
+    Active Directory uses the `adminCount` attribute to mark accounts
+    associated with protected administrative groups. A value of `1` indicates
+    that the account has been subject to these protections, but can remain
+    after the account leaves a protected group.
 
-    A large population can indicate that privileged access or account
+    A large protected-account population can indicate that privileged access or account
     protection has been assigned more broadly than intended, or that stale
-    `adminCount` values have not been reviewed.
+    attribute values have not been reviewed. Both warrant validation against
+    current group membership and the organisation's administrative model.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    over Lightweight Directory Access Protocol (LDAP) to read `adminCount`
+    for enabled normal user accounts. Testing-account exclusions were applied,
+    and the proportion with `adminCount=1` met AD-Kit's 25% review threshold:
+
+  commentary_note: |
+    The threshold is an assessment heuristic, not an official limit.
+    `adminCount=1` does not, by itself, establish current administrative access.
+    User-type service accounts are included in the enabled-user population.
 
   remediation: |
     Review each account with `adminCount=1` against current privileged group
@@ -81,8 +102,8 @@ PRIV-002:
     the normal Active Directory administration process.
 
   references:
-    - https://learn.microsoft.com/en-us/windows/win32/adschema/a-admincount
-    - https://www.techtarget.com/news/Learn-to-adjust-the-AdminCount-attribute-in-protected-accounts/861519/
+    - "[Microsoft - Admin-Count attribute](https://learn.microsoft.com/en-us/windows/win32/adschema/a-admincount)"
+    - "[TechTarget - Learn to adjust the AdminCount attribute in protected accounts](https://www.techtarget.com/news/Learn-to-adjust-the-AdminCount-attribute-in-protected-accounts/861519/)"
 
 PRIV-003:
   id: PRIV-003
@@ -90,13 +111,26 @@ PRIV-003:
   title: Built-in Guest Account Enabled
 
   commentary: |
-    The built-in Guest account was enabled. Although it has limited default
+    Active Directory includes a built-in `Guest` account, identified by
+    relative identifier (RID) 501 even when its name changes. Although it has limited default
     permissions, it is a shared, well-known identity with a well-known
     security identifier (SID).
+
     Depending on its password and the surrounding access-control settings,
     enabling it can allow access without an individually authenticated account
-    and make activity harder to attribute. Keep it disabled unless there is a
-    documented business need.
+    and make activity harder to attribute.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    over Lightweight Directory Access Protocol (LDAP) to resolve the account
+    by SID and read its `userAccountControl` value. The `ACCOUNTDISABLE` flag
+    was not set, confirming that the following built-in account was enabled:
+
+  commentary_note: |
+    An enabled account does not establish that Guest logons were permitted
+    or that any resource was accessible. No authentication as the account
+    was attempted.
 
   remediation: |
     Set the `Accounts: Guest account status` policy to Disabled unless a
@@ -111,9 +145,9 @@ PRIV-003:
     the account and change or remove its password when the need ends.
 
   references:
-    - https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-default-user-accounts#guest-account
-    - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/accounts-guest-account-status
-    - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-access-sharing-and-security-model-for-local-accounts
+    - "[Microsoft - Active Directory accounts](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-default-user-accounts#guest-account)"
+    - "[Microsoft - Accounts: Guest account status - security policy setting](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/accounts-guest-account-status)"
+    - "[Microsoft - Network access: Sharing and security model for local accounts](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-access-sharing-and-security-model-for-local-accounts)"
 
 PRIV-004:
   id: PRIV-004
@@ -121,15 +155,27 @@ PRIV-004:
   title: Built-in Administrator Account Enabled
 
   commentary: |
-    The built-in Administrator account was enabled. This is a well-known,
-    high-privilege account that can be renamed or disabled but cannot be
-    deleted or locked out. On a Domain Controller, it provides extensive
+    Active Directory includes a built-in `Administrator` account, identified
+    by relative identifier (RID) 500 even when its name changes. On a domain
+    controller (DC), it provides extensive
     domain-level administrative access.
 
+    Compromise of this account could have significant impact because its
+    default privileges extend across the domain. Its credentials and use
+    therefore require protection even where it is retained for administration
+    or recovery.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    Impacket's `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    over Lightweight Directory Access Protocol (LDAP) to resolve the account
+    by SID and read its `userAccountControl` value. The `ACCOUNTDISABLE` flag
+    was not set, confirming that the built-in account was enabled.
+
+  commentary_note: |
     An enabled status alone does not establish a security misconfiguration;
-    the account may be required for administration or recovery. It is
-    included as an informational observation because compromise of this
-    account could have significant impact.
+    the account may be required for administration or recovery. This is an
+    informational observation, and no authentication as the account was attempted.
 
   remediation: |
     Ensure the account has a long, unique password and protect its use with
@@ -152,14 +198,41 @@ PRIV-004:
         requirements have been reviewed.
 
   references:
-    - https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-default-user-accounts#administrator-account
+    - "[Microsoft - Active Directory accounts](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-default-user-accounts#administrator-account)"
 
 PRIV-005:
   id: PRIV-005
 
   title: Unexpected DCSync-Related Replication Rights
 
-  commentary: ""
+  commentary: |
+    Active Directory replication allows authorised services to synchronise
+    directory data between domain controllers (DCs). The
+    `DS-Replication-Get-Changes` and `DS-Replication-Get-Changes-All`
+    extended rights form the core DCSync right set. Domain-wide `GenericAll`
+    also grants these capabilities as part of broader control over the domain object.
+
+    An attacker with effective replication rights can impersonate a
+    replication service to request sensitive directory data, including
+    password material, without an interactive logon to a DC. Assigning these
+    rights to an unnecessary principal can therefore expose credentials
+    and support domain compromise.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    Impacket's `dacledit.py`
+    ([https://github.com/fortra/impacket/blob/master/examples/dacledit.py](https://github.com/fortra/impacket/blob/master/examples/dacledit.py))
+    to read the domain discretionary access control list (DACL). Applicable
+    allow access control entries (ACEs) were inspected for the core replication
+    rights or domain-wide `GenericAll`. Trustee types and account statuses
+    were checked through authenticated Lightweight Directory Access Protocol
+    (LDAP) searches using `LDAPConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)).
+
+  commentary_note: |
+    This is not an effective-permissions calculation: nested membership,
+    inherited permissions, and deny entries can affect access. Reported
+    allow ACEs do not guarantee that a principal could replicate directory
+    data. No directory replication or credential extraction was attempted.
 
   remediation: |
     Review each identified trustee and remove replication rights that are not
@@ -173,7 +246,7 @@ PRIV-005:
     not required. `GenericAll` grants broader control than replication rights.
 
   references:
-    - https://www.alteredsecurity.com/post/a-primer-on-dcsync-attack-and-detection
-    - https://learn.microsoft.com/en-us/windows/win32/adschema/r-ds-replication-get-changes
-    - https://learn.microsoft.com/en-us/windows/win32/adschema/r-ds-replication-get-changes-all
-    - https://learn.microsoft.com/en-us/windows/win32/adschema/r-ds-replication-get-changes-in-filtered-set
+    - "[Altered Security - A primer on DCSync attack and detection](https://www.alteredsecurity.com/post/a-primer-on-dcsync-attack-and-detection)"
+    - "[Microsoft - DS-Replication-Get-Changes extended right](https://learn.microsoft.com/en-us/windows/win32/adschema/r-ds-replication-get-changes)"
+    - "[Microsoft - DS-Replication-Get-Changes-All extended right](https://learn.microsoft.com/en-us/windows/win32/adschema/r-ds-replication-get-changes-all)"
+    - "[Microsoft - DS-Replication-Get-Changes-In-Filtered-Set extended right](https://learn.microsoft.com/en-us/windows/win32/adschema/r-ds-replication-get-changes-in-filtered-set)"

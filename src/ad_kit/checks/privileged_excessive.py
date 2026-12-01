@@ -196,13 +196,14 @@ def privileged_excessive_check(
     if review_groups:
 
         finding = load_finding("privileged_excessive", "PRIV-001")
+        finding.commentary = finding.commentary.format(operator=username)
+        finding.commentary_note_after_evidence = True
         finding.evidence_table = EvidenceTable(
             f"The domain contained {count_text(enabled_users)} enabled user "
             f"{count_form(enabled_users, 'account', 'accounts')} "
             "following exclusion of testing accounts used during the assessment. "
             "In the table, Other includes disabled or unmatched user accounts and "
-            "other object types. Temporary or otherwise approved access requires "
-            "confirmation. The following groups met AD-Kit's review criteria:",
+            "other object types. The following groups met AD-Kit's review criteria:",
             ("Group", "Enabled Users", "% Enabled Users", "Groups", "Computers", "Other", "Reason"),
             review_groups,
         )
@@ -239,12 +240,13 @@ def privileged_excessive_check(
     if admin_count_percentage >= ADMIN_COUNT_THRESHOLD:
 
         finding = load_finding("privileged_excessive", "PRIV-002")
+        finding.commentary = finding.commentary.format(operator=username)
+        finding.commentary_note_after_evidence = True
         finding.evidence_table = EvidenceTable(
             f"The domain contained {count_text(enabled_users)} enabled user "
             f"{count_form(enabled_users, 'account', 'accounts')} "
             "following exclusion of testing accounts used during the assessment. "
-            "The `adminCount=1` attribute can be stale and does not by itself confirm "
-            "current privileged access. The attribute was set on the following proportion "
+            "The attribute was set on the following proportion "
             "of the enabled user population:",
             ("Indicator", "Accounts", "% Enabled Users"),
             [("adminCount=1", str(admin_count), f"{admin_count_percentage:.1f}%")],

@@ -9,6 +9,46 @@ from rich.table import Table
 from ad_kit.commands.checks import policy
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence
 from ad_kit.core.exceptions import CheckExecutionError
+from ad_kit.reporting.html import screenshot_card_image_pages
+
+
+@pytest.mark.parametrize("cleanup_result", ["success", "success (0)"])
+def test_maq_proof_marks_attribute_group_and_cleanup_result(monkeypatch, cleanup_result):
+    findings = []
+    monkeypatch.setattr(policy, "console", Console(file=io.StringIO()))
+    monkeypatch.setattr(policy, "print_section", lambda *_args: None)
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user",
+    })
+    monkeypatch.setattr(policy, "record_findings", findings.extend)
+
+    def check(*_args):
+        append_captured_evidence([
+            CheckEvidence("maq", [], "Quota: 10", ""),
+            CheckEvidence("maq-policy", [], "Result: Authenticated Users", ""),
+            CheckEvidence("maq-create-machine", [], "LDAP result: success", ""),
+            CheckEvidence("maq-auth-machine", [], "Result: authenticated", ""),
+            CheckEvidence("maq-delete-machine", [], f"LDAP result: {cleanup_result}", ""),
+        ])
+        return {
+            "machine_account_quota": "10", "machine_join_group": "Authenticated Users",
+            "machine_name": "ADKIT-TEST", "machine_created": True,
+            "machine_authenticated": True, "machine_deleted": True,
+            "cleanup_method": "Standard User",
+        }
+
+    monkeypatch.setattr(policy, "maq_check", check)
+    policy.run_maq_checks("password")
+    finding, = findings
+    page, = screenshot_card_image_pages(finding)
+    assert '<mark class="screenshot-proof">ms-DS-MachineAccountQuota: 10</mark>' in page
+    assert '<mark class="screenshot-proof">Result: Authenticated Users</mark>' in page
+    assert (
+        f'LDAP result: <mark class="screenshot-proof">{cleanup_result}</mark>'
+    ) in page.split("4. Removing the machine account as standard user")[1]
+    assert finding.commentary_note.strip() == (
+        "No delegation or privilege-escalation attack was attempted."
+    )
 
 
 @pytest.mark.parametrize(

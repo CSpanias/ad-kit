@@ -147,13 +147,30 @@ attacker administrative control, directory data, or credential material.
 | PRIV-004 | Built-in Administrator Account Enabled |
 | PRIV-005 | Unexpected DCSync-Related Replication Rights |
 
-PRIV-001 screenshots summarise all flagged groups in one review table.
-PRIV-002 screenshots summarise protected-account counts and sample accounts.
+The findings explain context and risk before the authenticated operator's
+method and observed results. Tool names link to their implementation, and
+limitations follow the evidence as closing notes rather than a separate
+Technical details section.
+
+Screenshot evidence uses soft-grey captured-output cards with focused proof
+highlights rather than tables. PRIV-001 shows the derived review output for
+up to five flagged groups, with an explicit count of any omitted groups.
+PRIV-002 combines population counts with a bounded sample of the actual
+LDAP objects carrying `adminCount=1`; unrelated users are excluded from the
+sample. The full finding evidence and saved LDAP output remain unchanged.
+
+Built-in account cards retain the SID-derived identity, account name,
+`userAccountControl` value, and enabled-state interpretation. When both
+accounts are enabled, their cards and closing notes are combined for the
+HTML report without merging their JSON or SureFormat finding IDs.
+
 PRIV-005 screenshots include
 only applicable replication or domain-wide full-control ACEs for the affected
 trustees. The finding lists each principal and SID, identifies domain-wide
 `GenericAll` separately, and notes
-unverified account statuses in the technical details. Other ACEs remain
+unverified account statuses in the closing note. The screenshot wraps long
+commands and ACE fields, with a bounded sample and explicit omission counts.
+No directory replication or credential extraction is performed. Other ACEs remain
 available in the saved raw evidence.
 
 ## Tooling

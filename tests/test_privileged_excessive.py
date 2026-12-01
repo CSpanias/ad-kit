@@ -150,7 +150,7 @@ def test_admin_review_uses_enabled_user_count_not_other_objects(
         assert findings[0].evidence_table.rows == [
             (group, "10", "5.0%", "1", "1", "2", "10 or more enabled users")
         ]
-        assert "not official limits or proof" in findings[0].commentary.replace("\n", " ")
+        assert "not official limits or proof" in findings[0].commentary_note.replace("\n", " ")
         assert any("enabled users: 10; groups: 1; computers: 1; other: 2" in record.stdout
                    for record in evidence if record.name == "privileged-group-review")
 

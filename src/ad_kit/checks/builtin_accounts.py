@@ -108,6 +108,8 @@ def builtin_accounts_check(
 
     if administrator["enabled"] is True:
         finding = load_finding("privileged_excessive", "PRIV-004")
+        finding.commentary = finding.commentary.format(operator=username)
+        finding.commentary_note_after_evidence = True
         name_is_administrator = administrator["account_name"].casefold() == "administrator"
         guidance = load_finding_definition("privileged_excessive", "PRIV-004")[
             "name_guidance"
@@ -126,6 +128,8 @@ def builtin_accounts_check(
 
     if guest["enabled"] is True:
         finding = load_finding("privileged_excessive", "PRIV-003")
+        finding.commentary = finding.commentary.format(operator=username)
+        finding.commentary_note_after_evidence = True
         finding.evidence_table = EvidenceTable(
             "The built-in Guest account with relative identifier (RID) 501 was enabled:",
             ("Account", "sAMAccountName"),

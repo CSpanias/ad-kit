@@ -128,6 +128,9 @@ def _fold_builtin_accounts(findings: list[Finding]) -> list[Finding]:
         id="PRIV-003-004",
         title="Built-in Guest and Administrator Accounts Enabled",
         commentary="\n\n".join((guest.commentary.strip(), administrator.commentary.strip())),
+        commentary_note="\n\n".join(dict.fromkeys(filter(
+            None, (guest.commentary_note.strip(), administrator.commentary_note.strip())
+        ))),
         remediation="\n\n".join((
             "For the Guest account:", guest.remediation.strip(),
             "For the Administrator account:", administrator.remediation.strip(),

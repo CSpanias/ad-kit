@@ -1335,8 +1335,11 @@ def run_maq_checks(
                 screenshot_steps.append(ScreenshotStep(
                     title, output,
                     highlights=(
-                        r"^ms-DS-MachineAccountQuota: (?P<hl>\d+)$",
-                        r"^(?:LDAP )?Result: (?P<hl>success|authenticated)$",
+                        r"^ms-DS-MachineAccountQuota: \d+$",
+                        (
+                            r"^Result: .+$" if record.name == "maq"
+                            else r"^(?:LDAP )?Result: (?P<hl>.+)$"
+                        ),
                         r"^Account: (?P<hl>.+)$",
                     ),
                 ))

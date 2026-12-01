@@ -309,11 +309,13 @@ def dcsync_check(
     return sorted(filtered, key=lambda trustee: trustee["name"].casefold())
 
 
-def dcsync_findings(trustees: list[DCSyncTrustee]) -> list[Finding]:
+def dcsync_findings(trustees: list[DCSyncTrustee], *, operator: str) -> list[Finding]:
     findings: list[Finding] = []
     complete_trustees = [trustee for trustee in trustees if trustee["complete"]]
     if complete_trustees:
         finding = load_finding("privileged_excessive", "PRIV-005")
+        finding.commentary = finding.commentary.format(operator=operator)
+        finding.commentary_note_after_evidence = True
         trustee_form = count_form(len(complete_trustees), "principal was", "principals were")
         has_generic_all = any("GenericAll" in trustee["rights"] for trustee in complete_trustees)
         if has_generic_all:
@@ -343,8 +345,8 @@ def dcsync_findings(trustees: list[DCSyncTrustee]) -> list[Finding]:
             if trustee.get("account_status", "unknown") == "unknown"
         ]
         if unknown_sids:
-            finding.technical_details = (
-                "- Account status could not be verified for: "
+            finding.commentary_note = finding.commentary_note.strip() + "\n\n" + (
+                "Account status could not be verified for: "
                 + ", ".join(f"`{sid}`" for sid in unknown_sids) + "."
             )
         finding.evidence_introduction = ""

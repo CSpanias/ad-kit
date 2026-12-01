@@ -40,11 +40,7 @@ MAQ-001:
     over Server Message Block (SMB), followed by an attempt to remove the account.
 
   commentary_note: |
-    A non-zero quota alone does not establish that the operator could create
-    or use a machine account; the validation outcomes above distinguish these
-    results. Linked policy assignments do not, on their own, establish the
-    effective policy applied to a domain controller. No delegation or
-    privilege-escalation attack was attempted.
+    No delegation or privilege-escalation attack was attempted.
 
   remediation: |
     Configure the domain Machine Account Quota (MAQ) to zero unless there is a

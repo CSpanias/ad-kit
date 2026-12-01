@@ -1807,7 +1807,8 @@ def test_local_admin_dc_finding_preserves_affected_hosts(monkeypatch):
     assert findings[0].affected_assets == ["DC1", "DC2"]
 
 
-def test_privileged_summary_omits_member_list(monkeypatch):
+@pytest.mark.parametrize(("protected_count", "group_count"), [(1, 2), (7, 7)])
+def test_privileged_summary_omits_member_list(monkeypatch, protected_count, group_count):
     output = io.StringIO()
     findings = [
         Finding(
@@ -1825,6 +1826,10 @@ def test_privileged_summary_omits_member_list(monkeypatch):
             evidence_table=EvidenceTable("", ("Indicator",), [("adminCount=1",)]),
         ),
     ]
+    findings[0].evidence_table.rows.extend(
+        (group, "1", "10.0%", "0", "0", "0", "10% or more enabled users")
+        for group in privileged_helpers.PRIVILEGED_GROUPS[2:group_count]
+    )
     recorded_findings = []
     monkeypatch.setattr(privileged, "console", Console(file=output, width=160))
     monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
@@ -1839,10 +1844,24 @@ def test_privileged_summary_omits_member_list(monkeypatch):
             CheckEvidence(
                 "privileged-enabled-users", [],
                 "Search response: success; 10 entries returned\n"
-                "Object: 'CN=alice,DC=example,DC=test'\n  adminCount: '1'", "",
+                + "\n".join(
+                    f"Object: 'CN=stale-{index},DC=example,DC=test'\n"
+                    f"  sAMAccountName: 'stale-{index}'\n  adminCount: '1'"
+                    for index in range(protected_count)
+                )
+                + "\nObject: 'CN=normal,DC=example,DC=test'\n  adminCount: '0'", "",
             ),
             CheckEvidence("privileged-groups", [], "Group: Domain Admins; members: 7", ""),
-            CheckEvidence("privileged-group-review", [], "Derived group review", ""),
+            CheckEvidence(
+                "privileged-group-review", [],
+                "Derived from privileged-groups and privileged-enabled-users LDAP evidence.\n"
+                + "\n".join(
+                    f"Group: {group}; enabled users: {users}; groups: {groups}; "
+                    f"computers: {computers}; other: {other}; review: {reason}"
+                    for group, users, _, groups, computers, other, reason
+                    in findings[0].evidence_table.rows
+                ), "",
+            ),
         ])
         return {
             "enabled_users": 10,
@@ -1856,7 +1875,10 @@ def test_privileged_summary_omits_member_list(monkeypatch):
                                       "group_count": 0, "computer_count": 0, "other_count": 0,
                                       "review": True},
             },
-            "admin_count": {"member_count": 1, "percentage": 25.0, "members": ["stale"]},
+            "admin_count": {
+                "member_count": protected_count, "percentage": protected_count * 10.0,
+                "members": [f"stale-{index}" for index in range(protected_count)],
+            },
         }, findings
 
     monkeypatch.setattr(privileged, "privileged_excessive_check", check)
@@ -1876,16 +1898,26 @@ def test_privileged_summary_omits_member_list(monkeypatch):
     assert findings in recorded_findings
     steps = findings[0].screenshot_steps
     assert len(steps) == 1 and len(screenshot_card_image_pages(findings[0])) == 1
-    assert steps[0].table is not None
+    assert steps[0].table is None
     assert "Enabled domain users: 10" in steps[0].output
-    assert ("Domain Admins", "1 (10.0%)", "6 groups, 0 computers, 0 other",
-            "10% or more enabled users") in steps[0].table.rows
-    assert steps[0].table.rows[1][-1] == "Membership requires validation"
-    assert "`LDAPConnection`" in findings[0].technical_details
-    assert "do not establish that access is excessive" in findings[0].technical_details
+    assert "Group: Domain Admins\nenabled users: 1\ngroups: 6\ncomputers: 0" in steps[0].output
+    assert "review: Membership requires validation" in steps[0].output
+    assert steps[0].output.count("Group: ") == min(group_count, 5)
+    assert ("(+2 more flagged groups)" in steps[0].output) == (group_count == 7)
+    assert len(findings[0].evidence_table.rows) == group_count
+    assert not findings[0].technical_details
     assert len(findings[1].screenshot_steps) == 1
-    assert ("Accounts with adminCount=1", "1") in findings[1].screenshot_steps[0].table.rows
-    assert "Bind response" not in findings[1].technical_details
+    protected_step = findings[1].screenshot_steps[0]
+    assert protected_step.table is None
+    assert f"Accounts with adminCount=1: {protected_count}" in protected_step.output
+    assert "sAMAccountName: 'stale-0'" in protected_step.output
+    assert "adminCount: '0'" not in protected_step.output
+    assert "normal" not in protected_step.output
+    assert ("(+3 more accounts)" in protected_step.output) == (protected_count == 7)
+    assert not findings[1].technical_details
+    page, = screenshot_card_image_pages(findings[0])
+    assert '<mark class="screenshot-proof">Domain Admins</mark>' in page
+    assert 'class="screenshot-card screenshot-card--probe"' in page
 
 
 @pytest.mark.parametrize(("admin_enabled", "guest_enabled"), [
@@ -1959,11 +1991,17 @@ def test_builtin_account_screenshots_show_readable_verified_status(
         assert f"userAccountControl: {expected_control}" in step.output
         assert "Status: Enabled (ACCOUNTDISABLE flag not set)" in step.output
         assert "Filter:" not in step.output and "password" not in step.output
-        assert "Filter:" in finding.technical_details
+        assert not finding.technical_details
+        sections = format_finding_sections(finding)
+        assert sections["Commentary"].index("was enabled:") < (
+            sections["Commentary"].index("**Note**:")
+        )
     if admin_enabled and guest_enabled:
         from ad_kit.reporting.results import _fold_builtin_accounts
 
         combined, = _fold_builtin_accounts(recorded)
+        assert "Guest logons" in combined.commentary_note
+        assert "informational observation" in combined.commentary_note
         page, = screenshot_card_image_pages(combined)
         assert "Account: Guest (RID 501)" in page
         assert "Account: Administrator (RID 500)" in page
