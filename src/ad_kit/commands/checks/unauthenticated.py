@@ -21,6 +21,7 @@ from ad_kit.core.checks import (
     CheckEvidence,
     append_captured_evidence,
     capture_check_evidence,
+    format_check_evidence,
     load_dc_hostnames,
     load_domain_computers,
 )
@@ -32,7 +33,11 @@ from ad_kit.core.console import (
     print_section,
     print_warning,
 )
-from ad_kit.core.evidence_view import redact_roast_hashes
+from ad_kit.core.evidence_view import (
+    cap_listing,
+    omit_denied_smb_enumeration,
+    redact_roast_hashes,
+)
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.findings import load_finding
@@ -615,15 +620,6 @@ def _summarise_smb_systems(finding: Finding, hosts: list[str], dcs: set[str]) ->
     finding.show_affected_assets = False
 
 
-def _place_note_before_summary(finding: Finding, note: str) -> None:
-    # The summary sentence ends with a colon introducing the evidence table,
-    # so the note must precede it rather than separate the two.
-    if not note:
-        return
-    head, marker, tail = finding.commentary.rpartition("During the assessment")
-    finding.commentary = f"{head}{note}\n\n{marker}{tail}"
-
-
 def _anonymous_count(
     count: int | None, null_auth: bool | None, *, complete: bool = True
 ) -> str:
@@ -660,53 +656,6 @@ def _smb_configuration_rows(output: str, finding_id: str) -> list[tuple[str, str
     return _lines_with_prefixes(output, prefixes)
 
 
-def _anonymous_smb_rows(output: str) -> tuple[list[tuple[str, str]], tuple[int, ...]]:
-    lines = output.splitlines()
-    rows = []
-    highlighted = []
-    for prefix in ("Target: ", "Session: "):
-        rows.extend(_lines_with_prefixes(output, (prefix,)))
-    index = 0
-    while index < len(lines):
-        if not lines[index].startswith("Method: "):
-            index += 1
-            continue
-        method = lines[index][len("Method: "):]
-        index += 1
-        section = None
-        names = []
-        section_results = []
-        while index < len(lines) and not lines[index].startswith("Method: "):
-            line = lines[index]
-            if line in {"Shares:", "Users:"}:
-                section = line[:-1]
-            elif line.startswith("  ") and section:
-                names.append(line.strip())
-            elif line.startswith(("Result: ", "Error: ")):
-                section_results.append(line)
-            index += 1
-        value = _shown_values(names, "entries") if names else "No entries returned"
-        if section_results:
-            value += "\n" + "\n".join(section_results)
-        rows.append((method, value))
-        if names:
-            highlighted.append(len(rows) - 1)
-    return rows, tuple(highlighted)
-
-
-def _anonymous_smb_detail(label: str, value: str) -> str:
-    if label == "Session":
-        return f"- {label}: {value}"
-    if label in {"Target", "Additional affected hosts"}:
-        return f"- {label}: {_inline_code(value)}"
-    values = [
-        line if line.startswith(("Result:", "Error:", "(+", "No entries"))
-        else _inline_code(line)
-        for line in value.splitlines()
-    ]
-    return f"- {label}: " + ", ".join(values)
-
-
 def _writable_share_rows(output: str) -> list[tuple[str, str]]:
     rows = []
     for line in output.splitlines():
@@ -738,6 +687,21 @@ def _bounded_writable_share_rows(
             displayed.append((f"+{omitted} more errors", "not shown"))
             omissions.append(f"+{omitted} more errors not shown")
     return displayed, omissions
+
+
+def _writable_share_excerpt(output: str) -> str:
+    rows, omissions = _bounded_writable_share_rows(_writable_share_rows(output))
+    lines = [
+        line for line in output.splitlines()
+        if line.startswith(("Target: ", "Method: "))
+    ]
+    lines.append("")
+    lines.extend(
+        f"Error: {value}" if name == "Error" else f"Share: {name}; permissions: {value}"
+        for name, value in rows if value != "not shown"
+    )
+    lines.extend(f"({note})" for note in omissions)
+    return "\n".join(lines)
 
 
 def _asrep_evidence_rows(finding: Finding, output: str) -> list[tuple[str, str]]:
@@ -789,7 +753,7 @@ def _anonymous_smb_list(results: list[dict]) -> EvidenceTable:
             if count:
                 complete = result.get(f"{key}_complete", True)
                 counts.append(
-                    f"{count} {count_form(count, singular, plural)}"
+                    f"{count_text(count)} {count_form(count, singular, plural)}"
                     + (" (incomplete)" if not complete else "")
                 )
         rows.append((f"{result['host']} ({', '.join(counts)})",))
@@ -1229,7 +1193,6 @@ def run_smb_checks(
         _summarise_smb_systems(finding, smb_signing_disabled, dcs)
         _smb_system_lists(finding, dcs)
         finding.evidence_in_commentary = True
-        _place_note_before_summary(finding, assessment_note)
         findings.append(finding)
 
     if smbv1_enabled:
@@ -1238,7 +1201,6 @@ def run_smb_checks(
         _summarise_smb_systems(finding, smbv1_enabled, dcs)
         _smb_system_lists(finding, dcs)
         finding.evidence_in_commentary = True
-        _place_note_before_summary(finding, assessment_note)
         findings.append(finding)
 
     if anonymous_enumeration:
@@ -1246,16 +1208,13 @@ def run_smb_checks(
         finding = load_finding("smb", "SMB-003")
         observed_shares = any(result["anonymous_shares"] for result in anonymous_enumeration)
         if observed_shares:
-            finding.commentary = (
-                finding.commentary.rstrip()
-                + "\n\nEnumerating share names does not by itself demonstrate access to "
+            finding.commentary_note = (
+                "Enumerating share names does not by itself demonstrate access to "
                 "share contents."
             )
         finding.show_affected_assets = False
         finding.evidence_table = _anonymous_smb_list(anonymous_enumeration)
         finding.evidence_in_commentary = True
-        finding.commentary_note = assessment_note
-        finding.commentary_note_after_evidence = True
 
         for result in anonymous_enumeration:
             finding.affected_assets.append(result["host"])
@@ -1269,9 +1228,10 @@ def run_smb_checks(
         finding.commentary = finding.commentary.format(
             share_description=count_form(
                 len(writable_shares),
-                "one Server Message Block (SMB) share",
-                "multiple Server Message Block (SMB) shares",
-            )
+                "one share",
+                "multiple shares",
+            ),
+            operator=standard_user,
         )
         finding.show_affected_assets = False
         grouped_shares: dict[tuple[str, frozenset[str]], list[ShareAccess]] = {}
@@ -1280,7 +1240,7 @@ def run_smb_checks(
         finding.evidence_table = EvidenceTable(
             introduction=(
                 "The following shares had write-related permissions reported "
-                f"for Standard User `{standard_user}`:"
+                f"for `{standard_user}` (standard user):"
             ),
             columns=("Hostname or IP address", "Share(s)", "Permissions"),
             rows=[
@@ -1293,10 +1253,6 @@ def run_smb_checks(
             ],
         )
         finding.evidence_in_commentary = True
-        if assessment_note:
-            finding.commentary_note = "\n\n".join(filter(
-                None, (finding.commentary_note, assessment_note)
-            ))
 
         for host, share in writable_shares:
             finding.affected_assets.append(host)
@@ -1309,9 +1265,13 @@ def run_smb_checks(
         "SMB-001": "SMB signing was not enforced",
         "SMB-002": "SMBv1 was enabled",
         "SMB-003": "Anonymous SMB enumeration was permitted",
-        "SMB-004": "SMB shares were writable by the Standard User",
+        "SMB-004": "Write-related SMB share permissions",
     }
     for finding in findings:
+        finding.commentary_note = "\n\n".join(filter(
+            None, (finding.commentary_note, assessment_note)
+        ))
+        finding.commentary_note_after_evidence = True
         if finding.id in {"SMB-001", "SMB-002"}:
             records = config_evidence
             record_names = {f"smb-{host}" for host in finding.affected_assets}
@@ -1339,77 +1299,40 @@ def run_smb_checks(
                 if not group:
                     continue
                 record = group[0]
-                rows, omissions = _bounded_writable_share_rows(
-                    _writable_share_rows(record.stdout)
-                )
-                omission_note = list(omissions)
+                output = _writable_share_excerpt(record.stdout)
                 if len(group) > 1:
-                    omission_note.append(f"+{len(group) - 1} more {noun}.")
-                finding.screenshot_steps.append(_screenshot_table(
+                    output += f"\n(+{len(group) - 1} more {noun})"
+                finding.screenshot_steps.append(ScreenshotStep(
                     "",
-                    ("Share", "Reported permissions"),
-                    rows,
-                    output="\n".join(
-                        line for line in record.stdout.splitlines()
-                        if line.startswith(("Target: ", "Method: "))
+                    "Source: Impacket SMBConnection (captured access-check excerpt)\n"
+                    f"Operator account: {standard_user}\n"
+                    + format_check_evidence(record, output),
+                    (
+                        r"^Operator account: (?P<hl>.+)$",
+                        r"^Share: (?P<hl>.+?); permissions:",
+                        r"^Share: .+; permissions: (?P<hl>.*WRITE.*)$",
                     ),
-                    omission_note="; ".join(omission_note),
                 ))
-            if matching:
-                methods = list(dict.fromkeys(
-                    value
-                    for record in matching
-                    for _, value in _lines_with_prefixes(record.stdout, ("Method: ",))
-                ))
-                finding.technical_details = "\n".join([
-                    "- Target: See table above.",
-                    *(f"- Method: {method}" for method in methods),
-                ])
         else:
             for record in matching[:1]:
                 if finding.id == "SMB-003":
-                    rows, highlighted = _anonymous_smb_rows(record.stdout)
-                    finding.screenshot_steps.append(_screenshot_table(
-                        "",
-                        ("Probe", "Observed result"),
-                        rows,
-                        highlighted_rows=highlighted,
-                        omission_note=(
-                            f"+{len(matching) - 1} more hosts."
-                            if len(matching) > 1 else ""
-                        ),
-                    ))
-                    details = rows
+                    output = cap_listing(omit_denied_smb_enumeration(record.stdout))
+                    highlights = (r"^  (?!\(\+).+",)
                 else:
                     rows = _smb_configuration_rows(record.stdout, finding.id)
-                    finding.screenshot_steps.append(_screenshot_table(
-                        "",
-                        ("Probe", "Observed result"),
-                        rows,
-                        highlighted_rows=tuple(
-                            index for index, (label, value) in enumerate(rows)
-                            if (
-                                (finding.id == "SMB-001" and label == "SMB signing required")
-                                or (finding.id == "SMB-002" and label == "SMBv1 negotiation")
-                            ) and value.casefold() in {"no", "accepted"}
-                        ),
-                        omission_note=(
-                            f"+{len(matching) - 1} more hosts."
-                            if len(matching) > 1 else ""
-                        ),
-                    ))
-                    details = rows
+                    output = "\n".join(f"{label}: {value}" for label, value in rows)
+                    highlights = (
+                        (r"^SMB signing required: no$",)
+                        if finding.id == "SMB-001" else (r"^SMBv1 negotiation: accepted$",)
+                    )
                 if len(matching) > 1:
-                    details.append(("Additional affected hosts", str(len(matching) - 1)))
-                if finding.id == "SMB-003":
-                    finding.technical_details = "\n".join(
-                        _anonymous_smb_detail(label, value) for label, value in details
-                    )
-                else:
-                    finding.technical_details = "\n".join(
-                        f"- {label}: {value if label == 'Method' else _inline_code(value)}"
-                        for label, value in details
-                    )
+                    output += f"\n\n(+{len(matching) - 1} more affected hosts)"
+                finding.screenshot_steps.append(ScreenshotStep(
+                    "",
+                    "Source: Impacket SMBConnection (captured probe output excerpt)\n"
+                    + format_check_evidence(record, output),
+                    highlights,
+                ))
         if finding.screenshot_steps:
             affected_dcs = any(
                 host.rstrip(".").casefold() in dcs for host in finding.affected_assets

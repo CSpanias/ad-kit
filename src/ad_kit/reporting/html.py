@@ -205,7 +205,10 @@ def _screenshot_cards(finding: Finding, *, for_image: bool = False) -> list[str]
             css_class = "screenshot-card"
             if any(step.wide for step in group):
                 css_class += " screenshot-card--wide"
-            if finding.id in {"LA-001", "ASREP-001", "ASREP-002", "KERB-001", "KERB-002"}:
+            if finding.id in {
+                "LA-001", "ASREP-001", "ASREP-002", "KERB-001", "KERB-002",
+                "SMB-001", "SMB-002", "SMB-003", "SMB-004",
+            }:
                 css_class += " screenshot-card--probe"
             width = next((step.width for step in group if step.width), None)
             if width:

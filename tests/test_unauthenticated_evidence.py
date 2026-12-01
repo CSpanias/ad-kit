@@ -129,7 +129,7 @@ def test_ldap_account_details_escape_individual_accounts_and_show_omission_count
     ) in report
 
 
-def test_anonymous_smb_table_keeps_partial_errors_and_omission_count():
+def test_anonymous_smb_excerpt_keeps_partial_errors_and_omission_count():
     output = "\n".join((
         "Target: host",
         "Session: SMB login with empty username and password (null)",
@@ -144,27 +144,16 @@ def test_anonymous_smb_table_keeps_partial_errors_and_omission_count():
         "Result: user enumeration denied",
     ))
 
-    rows, highlighted = unauthenticated._anonymous_smb_rows(output)
+    excerpt = unauthenticated.cap_listing(
+        unauthenticated.omit_denied_smb_enumeration(output)
+    )
 
-    assert rows[0] == ("Target", "host")
-    assert rows[1] == ("Session", "SMB login with empty username and password (null)")
-    assert "share-0" in rows[2][1]
-    assert "(+2 more entries)" in rows[2][1]
-    assert "Error: connection interrupted" in rows[2][1]
-    assert rows[3] == (
-        "SAMR RPC account enumeration", "No entries returned\nResult: user enumeration denied"
-    )
-    assert highlighted == (2,)
-    assert unauthenticated._anonymous_smb_detail(*rows[1]) == (
-        "- Session: SMB login with empty username and password (null)"
-    )
-    assert unauthenticated._anonymous_smb_detail(*rows[2]) == (
-        "- SRVS RPC share-name enumeration: `share-0`, `share-1`, `share-2`, `share-3`, "
-        "(+2 more entries), Error: connection interrupted"
-    )
-    assert unauthenticated._anonymous_smb_detail("SAMR", "alice\nbob") == (
-        "- SAMR: `alice`, `bob`"
-    )
+    assert excerpt.startswith("Target: host\nSession: SMB login with empty username")
+    assert "Shares:\n  share-0" in excerpt
+    assert "share-3" in excerpt and "share-4" not in excerpt
+    assert "(+2 more)" in excerpt
+    assert "Error: connection interrupted" in excerpt
+    assert "SAMR" not in excerpt and "enumeration denied" not in excerpt
 
 
 def test_writable_smb_screenshot_budgets_rows_and_counts_hidden_shares_and_errors():
@@ -175,23 +164,14 @@ def test_writable_smb_screenshot_budgets_rows_and_counts_hidden_shares_and_error
         "Error: first probe failed",
         "Error: second probe failed",
     ))
-    all_rows = unauthenticated._writable_share_rows(output)
-    rows, omissions = unauthenticated._bounded_writable_share_rows(all_rows)
-    step = unauthenticated._screenshot_table(
-        "Writable shares",
-        ("Share", "Reported permissions"),
-        rows,
-        output="\n".join(output.splitlines()[:2]),
-        omission_note="; ".join(omissions),
-    )
+    excerpt = unauthenticated._writable_share_excerpt(output)
 
-    assert len(step.table.rows) == 5
-    assert step.table.omission_note == (
-        "+4 more shares not shown; +1 more errors not shown"
-    )
-    assert "first probe failed" in repr(step.table.rows)
-    assert "second probe failed" not in repr(step.table.rows)
-    assert len(step.output.splitlines()) == 2
+    assert excerpt.count("Share: ") == 2
+    assert "Share: share-0; permissions: READ, WRITE" in excerpt
+    assert "(+4 more shares not shown)" in excerpt
+    assert "(+1 more errors not shown)" in excerpt
+    assert "Error: first probe failed" in excerpt
+    assert "second probe failed" not in excerpt
 
 
 def test_asrep_details_only_include_relevant_accounts_and_redacted_response():

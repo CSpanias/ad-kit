@@ -103,6 +103,21 @@ The SMB signing and SMBv1 findings list affected systems together, tagging
 DCs. Per-host probe evidence remains in the evidence directory. Incomplete
 checks are also recorded in the HTML report.
 
+All four findings use compact captured-output excerpts for screenshot evidence,
+with a soft-gray card and highlighted observations rather than a table. Signing
+and SMBv1 samples highlight the relevant negotiation result. Enumeration samples
+highlight returned names, retain session identity and partial errors, and bound
+each list with an explicit omission count. Share-access evidence identifies the
+operator account and highlights write-related permissions, sampling one DC and
+one other host where available. Additional sampled-out hosts are counted, while
+the finding retains its complete affected-asset list.
+
+Method context and linked Impacket class names appear in the finding commentary
+rather than a separate Technical details section. Limitations and incomplete
+coverage notes follow the affected-asset evidence. A successful negotiation or
+write-related permission check is not presented as proof of exploitation or
+effective file-write access.
+
 Enumeration counts reflect names returned by RPC, not whether shares are
 readable. Partially returned share and account counts are marked as
 incomplete.

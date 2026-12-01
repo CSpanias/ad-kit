@@ -376,6 +376,34 @@ def test_privileged_roasting_commentary_links_the_script_and_reads_independently
         assert "impact of AS-REP roasting:" in commentary
 
 
+@pytest.mark.parametrize("finding_id", ["SMB-001", "SMB-002", "SMB-003", "SMB-004"])
+def test_smb_method_context_and_references_render_as_links(finding_id):
+    finding = load_finding("smb", finding_id)
+    finding.commentary = finding.commentary.format(
+        count="one", subject="system", dc_summary="", operator="tester",
+        share_description="one share",
+    )
+    report = html.render_html([finding])
+    url = "https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py"
+    assert (
+        f'`SMBConnection` (<a href="{url}" target="_blank" '
+        f'rel="noopener noreferrer">{url}</a>)'
+    ) in report
+    parser = ReportParser()
+    parser.feed(report)
+    for ref in finding.references:
+        parsed = markdown.parse_reference_link(ref)
+        assert parsed is not None
+        label, target = parsed
+        assert " - " in label
+        assert any(link.get("href") == target for link in parser.links)
+    assert "Technical details" not in finding.commentary
+    if finding_id == "SMB-004":
+        assert "authenticated as `tester` (standard user)" in finding.commentary
+    else:
+        assert "standard user" not in finding.commentary.casefold()
+
+
 def test_html_evidence_copy_retains_table_and_list_without_heading():
     finding = Finding(
         "TEST-002", "Evidence", "", "",

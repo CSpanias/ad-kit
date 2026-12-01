@@ -737,7 +737,8 @@ def test_smb_signing_finding_summarises_affected_systems(
         append_captured_evidence([
             unauthenticated.CheckEvidence(
                 f"smb-{host}", [],
-                f"Target: {host}\nMethod: Impacket SMB negotiation and empty-credential login", "",
+                f"Target: {host}\nMethod: Impacket SMB negotiation and empty-credential login\n"
+                f"SMB signing required: {'no' if host in unsigned else 'unknown'}", "",
             )
         ])
         return {
@@ -789,14 +790,22 @@ def test_smb_signing_finding_summarises_affected_systems(
         assert len(finding.screenshot_steps) == 1
         assert finding.title == "SMB Signing Not Enforced"
         assert finding.evidence_table.columns == ("Host",)
-        assert "- Method: Impacket SMB negotiation and empty-credential login" in (
-            finding.technical_details
-        )
+        assert finding.screenshot_steps[0].table is None
+        assert not finding.technical_details
+        assert finding.commentary_note_after_evidence
+        assert "NTLM relay attack was not attempted" in finding.commentary_note
+        assert "one host could not be fully assessed" in finding.commentary_note
         if len(unsigned) > 1:
-            assert f"- Additional affected hosts: `{len(unsigned) - 1}`" in (
-                finding.technical_details
+            assert f"(+{len(unsigned) - 1} more affected hosts)" in (
+                finding.screenshot_steps[0].output
             )
         report = html.render_html([finding])
+        assert (
+            '<mark class="screenshot-proof">SMB signing required: no</mark>'
+        ) in report
+        assert 'class="screenshot-card screenshot-card--probe"' in report
+        assert '<table class="screenshot-table">' not in report
+        assert report.index(f"<li>{expected_hosts[-1]}") < report.index("<strong>Note</strong>:")
         assert "<summary>Evidence</summary>" not in report
         commentary = report.index("<summary>Commentary</summary>")
         assert commentary < report.index("<ul>", commentary)
@@ -839,13 +848,26 @@ def test_smbv1_finding_summarises_affected_systems(
     monkeypatch.setattr(unauthenticated, "load_domain_computers", lambda: hosts)
     monkeypatch.setattr(unauthenticated, "load_dc_hostnames", lambda: controllers)
     monkeypatch.setattr(unauthenticated, "get_artefacts_dir", lambda: tmp_path)
-    monkeypatch.setattr(unauthenticated, "smb_configuration_check", lambda host, *_args, **_kw: {
-        "host": host,
-        "signing": "[green]✓ Enabled[/green]",
-        "smbv1": "[red]✗ Enabled[/red]" if host in enabled else "[yellow]⚠ Unknown[/yellow]",
-        "null_auth": False, "anonymous_shares": None, "anonymous_users": None,
-        "anonymous_incomplete": [],
-    })
+    def configuration(host, *_args, **_kwargs):
+        append_captured_evidence([
+            unauthenticated.CheckEvidence(
+                f"smb-{host}", [],
+                f"Target: {host}\nMethod: Impacket SMB negotiation and empty-credential login\n"
+                "SMB signing required: yes\n"
+                + ("SMBv1 negotiation: accepted" if host in enabled
+                   else "SMBv1 negotiation inconclusive: timeout"),
+                "",
+            )
+        ])
+        return {
+            "host": host,
+            "signing": "[green]✓ Enabled[/green]",
+            "smbv1": "[red]✗ Enabled[/red]" if host in enabled else "[yellow]⚠ Unknown[/yellow]",
+            "null_auth": False, "anonymous_shares": None, "anonymous_users": None,
+            "anonymous_incomplete": [],
+        }
+
+    monkeypatch.setattr(unauthenticated, "smb_configuration_check", configuration)
     unauthenticated.run_smb_checks()
     finding = next((f for f in results._findings if f.id == "SMB-002"), None)
     if expected is None:
@@ -854,7 +876,16 @@ def test_smbv1_finding_summarises_affected_systems(
         assert finding is not None
         commentary = markdown.format_paragraphs(finding.commentary)
         assert expected in commentary
-        assert "does not by itself establish" in commentary
+        assert "does not establish" in markdown.format_paragraphs(finding.commentary_note)
+        assert finding.commentary_note_after_evidence
+        step = finding.screenshot_steps[0]
+        assert step.table is None
+        assert "SMBv1 negotiation: accepted" in step.output
+        assert "SMB signing required" not in step.output
+        assert not finding.technical_details
+        assert (
+            '<mark class="screenshot-proof">SMBv1 negotiation: accepted</mark>'
+        ) in html.render_html([finding])
         assert sorted(finding.affected_assets) == sorted(enabled)
         assert finding.evidence_in_commentary
         assert finding.evidence_table is not None
@@ -1009,7 +1040,7 @@ def test_anonymous_finding_commentary_matches_observed_objects(
         markdown.format_paragraphs(finding.commentary)
     )
     assert ("Enumerating share names does not by itself demonstrate access to share contents."
-            in finding.commentary) is any(shares for shares, _, _ in observations)
+            in finding.commentary_note) is any(shares for shares, _, _ in observations)
     assert "No share names were observed on the affected systems." not in finding.commentary
     assert "session setup alone" not in finding.commentary
     assert sorted(finding.affected_assets) == hosts
@@ -1024,10 +1055,10 @@ def test_anonymous_finding_commentary_matches_observed_objects(
     )
     for row, (shares, users, complete) in zip(finding.evidence_table.rows, observations):
         if users and not uniform_users:
-            assert f"{users} {'user' if users == 1 else 'users'}" in row[0]
+            assert f"{util.count_text(users)} {'user' if users == 1 else 'users'}" in row[0]
             assert ("users (incomplete)" in row[0]) is (not complete)
         if shares:
-            assert f"{shares} {'share' if shares == 1 else 'shares'}" in row[0]
+            assert f"{util.count_text(shares)} {'share' if shares == 1 else 'shares'}" in row[0]
     assert not finding.evidence
     formatted = markdown.format_findings([finding])
     report = html.render_html([finding])
@@ -1064,7 +1095,7 @@ def test_smb_anonymous_list_counts_per_host_without_combining_accounts():
     ]
     table = unauthenticated._anonymous_smb_list(varied)
     assert "counts are per asset" in table.introduction
-    assert table.rows == [("DC1 (1 user (incomplete), 2 shares)",), ("DC2 (3 users)",)]
+    assert table.rows == [("DC1 (one user (incomplete), two shares)",), ("DC2 (three users)",)]
 
 
 def test_smb_anonymous_note_follows_uniform_account_list_in_all_exports(monkeypatch, tmp_path):
@@ -1155,25 +1186,26 @@ def test_smb_anonymous_screenshot_highlights_only_successful_enumeration(
     unauthenticated.run_smb_checks()
     finding = next(finding for finding in results._findings if finding.id == "SMB-003")
     step = finding.screenshot_steps[0]
-    rendered = html._screenshot_table(step)
-    assert ("Target", "DC") in step.table.rows
-    assert any(label == "Session" for label, _ in step.table.rows)
+    rendered = html._highlight_output(step)
+    assert step.table is None
+    assert "Target: DC" in step.output
+    assert (
+        "Session: SMB login with empty username and password (identity unverified)"
+    ) in step.output
+    assert not finding.technical_details
     for label, item, successful in (
         ("SRVS RPC share-name", "public", shares),
         ("SAMR RPC account", "alice", users),
     ):
-        method = next(
-            (row for row in step.table.rows if row[0].startswith(label)),
-            None,
-        )
-        assert method is not None
         if successful:
-            assert item in method[1]
+            assert label in step.output
+            assert f"  {item}" in step.output
         else:
-            assert "enumeration denied" in method[1]
-    assert rendered.count('<mark class="screenshot-proof">') == 2 * (
+            assert label not in step.output
+    assert rendered.count('<mark class="screenshot-proof">') == (
         int(shares) + int(users)
     )
+    assert "enumeration denied" not in step.output
     results.reset()
 
 

@@ -286,7 +286,8 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     assert "Standard User has write-related SMB share permissions" not in table
     assert re.search(r"┘ *\n\[\*\] Read-only IPC\$ and print\$", table)
     finding = next(finding for finding in results._findings if finding.id == "SMB-004")
-    assert "identified multiple Server Message Block (SMB) shares" in finding.commentary
+    assert "identified multiple shares" in finding.commentary
+    assert "authenticated as `user` (standard user)" in finding.commentary
     assert "access control list (ACL)" in markdown.format_paragraphs(finding.commentary)
     assert finding.evidence_table is not None
     assert finding.evidence_table.columns == ("Hostname or IP address", "Share(s)", "Permissions")
@@ -371,21 +372,25 @@ def test_share_access_screenshot_shows_one_dc_and_one_host_sample(monkeypatch, t
     finding = next(finding for finding in results._findings if finding.id == "SMB-004")
     assert len(finding.screenshot_steps) == 2
     dc_step, host_step = finding.screenshot_steps
-    assert dc_step.title == "SMB shares were writable by the Standard User " \
+    assert dc_step.title == "Write-related SMB share permissions " \
         "on both domain controllers and hosts"
     assert host_step.title == ""
     assert "Target: dc-A" in dc_step.output or "Target: dc-B" in dc_step.output
-    assert "+1 more DCs." in dc_step.table.omission_note
+    assert "+1 more DCs" in dc_step.output
     assert "Target: host-A" in host_step.output or "Target: host-B" in host_step.output
-    assert "+1 more hosts." in host_step.table.omission_note
-    assert finding.technical_details == (
-        "- Target: See table above.\n"
-        "- Method: authenticated SMB and SRVS RPC; no files created"
-    )
+    assert "+1 more hosts" in host_step.output
+    assert not finding.technical_details
+    assert finding.commentary_note_after_evidence
     for step in (dc_step, host_step):
-        rendered = html._screenshot_table(step)
-        assert "<td>Writable</td>" in rendered
-        assert "<td>READ, WRITE</td>" in rendered
+        assert step.table is None
+        assert "Operator account: user" in step.output
+        rendered = html._highlight_output(step)
+        assert '<mark class="screenshot-proof">Writable</mark>' in rendered
+        assert '<mark class="screenshot-proof">READ, WRITE</mark>' in rendered
+    report = html.render_html([finding])
+    assert 'class="screenshot-card screenshot-card--probe"' in report
+    assert '<table class="screenshot-table">' not in report
+    assert report.index("<td>READ, WRITE</td>") < report.index("<strong>Note</strong>:")
     results.reset()
 
 
@@ -417,7 +422,7 @@ def test_share_finding_single_share_or_none(monkeypatch, tmp_path, permissions, 
     assert (finding is not None) is expected
     assert "Standard User has write-related SMB share permissions" not in output.getvalue()
     if finding:
-        assert "identified one Server Message Block (SMB) share" in finding.commentary
+        assert "identified one share" in finding.commentary
         assert "Where effective file-write access is available" in finding.commentary
         assert "not necessarily grant direct file-write access" in (
             markdown.format_paragraphs(finding.commentary_note)

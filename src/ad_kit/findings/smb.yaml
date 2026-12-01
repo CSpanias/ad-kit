@@ -15,7 +15,12 @@ SMB-001:
   title: SMB Signing Not Enforced
 
   commentary: |
-    Server Message Block (SMB) signing protects the integrity of SMB messages
+    The operator used Impacket's `SMBConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    to inspect whether the servers required Server Message Block (SMB) signing
+    during protocol negotiation, without authenticating.
+
+    SMB signing protects the integrity of SMB messages
     by adding a cryptographic signature derived from the session key. The
     receiving system can use it to detect message tampering and verify that
     the sender holds the session key. SMB is widely used in Active Directory
@@ -32,6 +37,10 @@ SMB-001:
     During the assessment, {count} {subject}{dc_summary} did not require SMB
     signing:
 
+  commentary_note: |
+    The probe checked the signing requirement advertised by the server.
+    An NTLM relay attack was not attempted.
+
   remediation: |
     Require Server Message Block (SMB) signing on affected systems and, where
     appropriate, across the environment:
@@ -47,10 +56,10 @@ SMB-001:
       hardening standards.
 
   references:
-    - https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing
-    - https://techcommunity.microsoft.com/blog/filecab/configure-smb-signing-with-confidence/2418102
-    - https://support.microsoft.com/en-gb/help/887429/overview-of-server-message-block-signing
-    - https://techcommunity.microsoft.com/blog/coreinfrastructureandsecurityblog/active-directory-hardening-series---part-6-–-enforcing-smb-signing/4272168
+    - "[Microsoft - Control SMB signing behavior](https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing)"
+    - "[Microsoft - Configure SMB Signing with Confidence](https://techcommunity.microsoft.com/blog/filecab/configure-smb-signing-with-confidence/2418102)"
+    - "[Microsoft - Overview of Server Message Block signing](https://support.microsoft.com/en-gb/help/887429/overview-of-server-message-block-signing)"
+    - "[Microsoft - Active Directory Hardening Series - Part 6 – Enforcing SMB Signing](https://techcommunity.microsoft.com/blog/coreinfrastructureandsecurityblog/active-directory-hardening-series---part-6-–-enforcing-smb-signing/4272168)"
 
 
 SMB-002:
@@ -58,23 +67,30 @@ SMB-002:
   title: SMBv1 Enabled
 
   commentary: |
-    Server Message Block (SMB) version 1 (SMBv1) is a legacy file-sharing
-    protocol that Microsoft has deprecated in favour of newer versions. It
-    lacks security protections available in SMB version 2 (SMBv2) and version 3
-    (SMBv3), and implementations have been affected by vulnerabilities that
+    The operator used Impacket's `SMBConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    to attempt Server Message Block (SMB) version one (SMBv1) negotiation
+    without authenticating.
+
+    SMBv1 is a legacy file-sharing protocol that Microsoft has deprecated in
+    favour of newer versions. It lacks security protections available in SMB
+    version two (SMBv2) and version three (SMBv3), and implementations have been
+    affected by vulnerabilities that
     can permit information disclosure, denial of service, or remote code
     execution.
 
     Continued availability of SMBv1 increases the attack surface, particularly
     on unpatched or unsupported systems. Its presence may also indicate a
     dependency on legacy systems or applications that should be reviewed.
-    An enabled protocol does not by itself establish that a specific
-    vulnerability is exploitable.
 
     During the assessment, {count} {subject}{dc_summary} had SMBv1 enabled:
 
+  commentary_note: |
+    Successful SMBv1 negotiation does not establish that a specific
+    vulnerability is exploitable. Exploitation was not attempted.
+
   remediation: |
-    Disable Server Message Block (SMB) version 1 (SMBv1) on affected systems and
+    Disable Server Message Block (SMB) version one (SMBv1) on affected systems and
     migrate dependent services to supported protocol versions:
 
     - Identify legacy applications, devices, and services that depend on SMBv1,
@@ -88,16 +104,24 @@ SMB-002:
       confirm that SMBv1 is no longer exposed.
 
   references:
-    - https://learn.microsoft.com/en-us/windows-server/storage/file-server/troubleshoot/detect-enable-and-disable-smbv1-v2-v3
-    - https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-security
-    - https://techcommunity.microsoft.com/blog/filecab/stop-using-smb1/425858
+    - "[Microsoft - Detect, enable, and disable SMBv1, SMBv2, and SMBv3 in Windows](https://learn.microsoft.com/en-us/windows-server/storage/file-server/troubleshoot/detect-enable-and-disable-smbv1-v2-v3)"
+    - "[Microsoft - SMB security enhancements](https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-security)"
+    - "[Microsoft - Stop using SMB1](https://techcommunity.microsoft.com/blog/filecab/stop-using-smb1/425858)"
 
 SMB-003:
   id: SMB-003
   title: Anonymous SMB Enumeration Permitted
 
   commentary: |
-    A Server Message Block (SMB) null session is a connection established without an
+    The operator used Impacket's `SMBConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    to establish Server Message Block (SMB) sessions with an empty username and
+    password. Share names
+    were queried through the Server Service (SRVS) Remote Procedure Call (RPC)
+    interface and, on domain controllers, account names were queried separately
+    through the Security Account Manager Remote (SAMR) interface.
+
+    An SMB null session is a connection established without an
     authenticated user identity. Historically, anonymous SMB connections have been
     used to access certain services and information without supplying credentials.
     Depending on server configuration, a connection using empty credentials may
@@ -123,17 +147,22 @@ SMB-003:
     - Re-test any required legacy services after policy changes.
 
   references:
-    - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-access-restrict-anonymous-access-to-named-pipes-and-shares
-    - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-access-do-not-allow-anonymous-enumeration-of-sam-accounts-and-shares
+    - "[Microsoft - Network access: Restrict anonymous access to Named Pipes and Shares](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-access-restrict-anonymous-access-to-named-pipes-and-shares)"
+    - "[Microsoft - Network access: Do not allow anonymous enumeration of SAM accounts and shares](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-access-do-not-allow-anonymous-enumeration-of-sam-accounts-and-shares)"
 
 SMB-004:
   id: SMB-004
   title: SMB Shares Writable by Standard User
 
   commentary: |
-    The assessment identified {share_description} for which an access control
-    list (ACL)-based permission check reported
-    write-related permissions for the Standard User.
+    The operator authenticated as `{operator}` (standard user) over Server
+    Message Block (SMB) and used
+    Impacket's `SMBConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    with the Server Service (SRVS) Remote Procedure Call (RPC) interface to
+    enumerate shares and inspect access to their existing roots. This access
+    control list (ACL)-based check identified {share_description} with
+    write-related permissions for the account.
 
     Where effective file-write access is available, an attacker could place or
     modify files to trigger NTLM authentication from other users. Depending on
@@ -170,6 +199,6 @@ SMB-004:
       application access.
 
   references:
-    - https://www.netspi.com/blog/technical-blog/adversary-simulation/network-share-permissions-powerhuntshares/
-    - https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/best-practices-for-securing-active-directory#avoid-granting-excessive-privileges
-    - https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/implementing-least-privilege-administrative-models
+    - "[NetSPI - Attacking and Remediating Excessive Network Share Permissions in Active Directory Environments](https://www.netspi.com/blog/technical-blog/adversary-simulation/network-share-permissions-powerhuntshares/)"
+    - "[Microsoft - Best practices for securing Active Directory](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/best-practices-for-securing-active-directory#avoid-granting-excessive-privileges)"
+    - "[Microsoft - Implementing Least-Privilege Administrative Models](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/implementing-least-privilege-administrative-models)"
