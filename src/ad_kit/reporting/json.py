@@ -32,6 +32,10 @@ def integration_finding(finding: Finding) -> dict[str, str]:
         description = "\n\n".join(part for part in (description, note) if part)
     excerpts = format_commentary_excerpts(finding)
     description = "\n\n".join(part for part in (description, excerpts) if part)
+    if finding.commentary_after_excerpts:
+        description = "\n\n".join(filter(None, (
+            description, format_paragraphs(finding.commentary_after_excerpts),
+        )))
     if finding.evidence_in_commentary:
         evidence = format_evidence(finding, "")
         description = "\n\n".join(part for part in (description, evidence) if part)

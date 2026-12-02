@@ -91,6 +91,8 @@ def _fold_base_findings(findings: list[Finding]) -> list[Finding]:
         if variant is None or base is None:
             continue
         merged = replace(variant)
+        if base.commentary_excerpts and variant.commentary_excerpts:
+            merged.commentary_excerpts = list(base.commentary_excerpts)
         if base.evidence_table and variant.evidence_table:
             groups = {
                 row[0].casefold(): row[1] for row in variant.evidence_table.rows

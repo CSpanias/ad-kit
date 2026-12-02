@@ -756,13 +756,17 @@ def run_kerberoast_checks(
                     )
                 names = _table_names(finding)
                 sample = _kerberoast_screenshot_sample(safe_record.stdout, names)
-                if sample:
+                if any(line.startswith("Account: ") for line in sample.splitlines()):
                     summary = "Selected SPN entries (summarised):\n" + sample
                     inline_output = format_check_evidence(safe_record, summary)
                     if std_pass:
                         inline_output = inline_output.replace(std_pass, "[REDACTED]")
+                    finding.commentary = (
+                        finding.commentary.rstrip()
+                        + " The captured command and a sample of selected SPN entries were:"
+                    )
                     finding.commentary_excerpts.append(CommentaryExcerpt(
-                        "The captured command and a summary of selected SPN entries were:",
+                        "",
                         inline_output,
                         "bash",
                     ))

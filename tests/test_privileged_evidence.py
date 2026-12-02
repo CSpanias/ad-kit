@@ -13,6 +13,8 @@ from ad_kit.commands.checks.privileged import (
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence
 from ad_kit.core.evidence_view import redact_roast_hashes
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
+from ad_kit.core.findings import format_counted_commentary, load_finding
+from ad_kit.reporting import results
 from ad_kit.reporting.html import render_html
 from ad_kit.reporting.json import integration_finding
 from ad_kit.reporting.markdown import format_finding_sections
@@ -243,14 +245,20 @@ def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(
     monkeypatch, notice_stream,
 ):
     notice = "[-] CCache file is not found. Skipping..."
-    finding = Finding(
-        "KERB-002", "Privileged SPNs", "Commentary", "Remediation",
+    base = Finding(
+        "KERB-001", "SPNs", "Base commentary", "Remediation",
         evidence_table=EvidenceTable(
-            "", ("Account", "Privileged Group"),
-            [("freya", "Domain Admins"), ("poppy", "Enterprise Admins")],
-        ),
-        commentary_note="Offline password cracking was not performed.",
+            "A full list of accounts associated with SPNs can be found below:",
+            ("Account",), [("freya",), ("poppy",), ("bob",)],
+        ), evidence_in_commentary=True,
     )
+    finding = load_finding("kerberoast", "KERB-002")
+    format_counted_commentary(finding, 2, "account", "accounts", operator="tester")
+    finding.evidence_table = EvidenceTable(
+        "", ("Account", "Privileged Group"),
+        [("freya", "Domain Admins"), ("poppy", "Enterprise Admins")],
+    )
+    finding.evidence_in_commentary = True
     monkeypatch.setattr(privileged, "require_session", lambda: {
         "dc_ip": "192.0.2.1", "domain": "ADKIT.TEST", "standard_user": "tester",
     })
@@ -271,7 +279,7 @@ def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(
             "Error: partial ticket request failure\n"
             + (notice if notice_stream == "stderr" else ""),
         )])
-        return {"accounts": ["freya", "poppy", "bob"], "privileged_groups": None}, [finding]
+        return {"accounts": ["freya", "poppy", "bob"], "privileged_groups": None}, [base, finding]
 
     monkeypatch.setattr(privileged, "kerberoast_check", check)
     privileged.run_kerberoast_checks("password")
@@ -294,6 +302,15 @@ def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(
     assert "example.test/tester:[REDACTED]" in commentary
     assert "password" not in finding.commentary_excerpts[0].output
     assert "Selected SPN entries" in integration_finding(finding)["description"]
+    folded, = results._fold_base_findings([base, finding])
+    combined = format_finding_sections(folded)["Commentary"]
+    assert "password-derived cryptographic material" in combined
+    assert "The captured command and a sample of selected SPN entries were:" in combined
+    assert combined.index("Account: bob\nSPN: HTTP/other") < combined.index(
+        "Correlation of the returned accounts"
+    ) < combined.index("A full list of accounts associated with SPNs")
+    assert "- bob" in combined and "secret-material" not in combined
+    assert "Correlation of the returned accounts" in integration_finding(finding)["description"]
     report = render_html([finding])
     assert 'class="screenshot-card screenshot-card--wide screenshot-card--probe"' in report
     for highlighted in ("ADKIT.TEST\\freya", "ADKIT.TEST\\poppy",
@@ -400,6 +417,8 @@ def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
     assert finding.commentary_note_after_evidence
     commentary = format_finding_sections(finding)["Commentary"]
     assert commentary.index("Certipy classified") < commentary.index("```bash")
+    assert "used [Certipy](https://github.com/ly4k/Certipy) to enumerate" in commentary
+    assert "Certipy's `find` command" not in commentary
     assert commentary.index(f"{esc} :") < commentary.index("**Note**:")
     assert "login-secret" not in commentary
     assert "The following certificate" not in commentary

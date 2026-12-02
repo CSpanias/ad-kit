@@ -37,7 +37,9 @@ incomplete; the account finding is retained.
 
 Finding commentary includes the redacted captured command and a bounded
 summary of selected SPN entries. The complete account list remains in the
-finding, with privileged group membership correlated separately.
+finding, with privileged group membership correlated after the excerpt. The
+privileged finding retains the general Kerberoasting context, and its combined
+HTML report samples SPN entries from all affected accounts.
 
 Screenshot evidence presents a bounded excerpt of captured SPN rows as labeled
 account/SPN blocks, with any correlated privileged groups and captured errors.

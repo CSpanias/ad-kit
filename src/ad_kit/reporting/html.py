@@ -393,6 +393,10 @@ def _render_finding(finding: Finding) -> str:
                     else ""
                 )
                 + (
+                    _commentary_html(finding.commentary_after_excerpts)
+                    if finding.commentary_after_excerpts else ""
+                )
+                + (
                     _evidence_body(finding)
                     if finding.evidence_in_commentary and finding.show_evidence
                     and (

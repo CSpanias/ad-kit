@@ -428,7 +428,7 @@ def test_privileged_roasting_commentary_links_the_script_and_reads_independently
     assert not finding.remediation.startswith("In addition")
     if category == "asreproast":
         assert commentary.count("Authentication Service Response") == 1
-        assert "impact of AS-REP roasting:" in commentary
+        assert "potential impact of AS-REP roasting increases:" in commentary
 
 
 @pytest.mark.parametrize(("category", "finding_id", "tool"), [

@@ -1412,7 +1412,7 @@ def run_dns_checks(
             CommentaryExcerpt(confirmation_text, captured_output("dns-record-confirm"), "text"),
         ]
         if dns_results["cleanup_method"] == "Standard User":
-            cleanup_text = f"Finally, {bloody_ad} removed the temporary DNS record:"
+            cleanup_text = f"Finally, {bloody_ad} was also used to remove the temporary DNS record:"
         else:
             cleanup_text = (
                 f"Removal of the temporary DNS record using the standard user account and "

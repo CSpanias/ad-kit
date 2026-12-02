@@ -39,8 +39,7 @@ ADCS-ESC1:
     if a sufficiently privileged identity can be impersonated.
 
     The operator authenticated as `{operator}` (standard user) and used
-    Certipy's `find` command
-    ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
+    [Certipy](https://github.com/ly4k/Certipy)
     to enumerate certification authorities and certificate templates.
     Certipy classified {affected_objects} as affected by ESC1.
 
@@ -94,8 +93,7 @@ ADCS-ESC8:
     a privileged computer or Domain Controller (DC) account.
 
     The operator authenticated as `{operator}` (standard user) and used
-    Certipy's `find` command
-    ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
+    [Certipy](https://github.com/ly4k/Certipy)
     to enumerate certification authorities and their enrolment configuration.
     Certipy classified {affected_objects} as affected by ESC8.
 
@@ -155,8 +153,7 @@ ADCS-ESC15:
     authentication and mapping rules.
 
     The operator authenticated as `{operator}` (standard user) and used
-    Certipy's `find` command
-    ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
+    [Certipy](https://github.com/ly4k/Certipy)
     to enumerate certification authorities and certificate templates.
     Certipy classified {affected_objects} as potentially affected by ESC15.
 

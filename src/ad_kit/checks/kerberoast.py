@@ -131,7 +131,7 @@ def kerberoast_check(
             finding, len(accounts), "account", "accounts", operator=username
         )
         finding.evidence_table = EvidenceTable(
-            "The following accounts were associated with Service Principal Names (SPNs):",
+            "A full list of accounts associated with SPNs can be found below:",
             ("Account",),
             [(account,) for account in accounts],
         )
@@ -149,7 +149,7 @@ def kerberoast_check(
         results["privileged_groups"] = groups
         if groups:
             findings[0].evidence_table = EvidenceTable(
-                "The following accounts were associated with Service Principal Names (SPNs):",
+                "A full list of accounts associated with SPNs can be found below:",
                 ("Account", "Privileged Group"),
                 [
                     (account, ", ".join(groups.get(account.casefold(), [])) or "-")
@@ -171,8 +171,7 @@ def kerberoast_check(
                 finding, len(privileged_accounts), "account", "accounts", operator=username
             )
             finding.evidence_table = EvidenceTable(
-                "The following privileged accounts were associated with Service Principal "
-                "Names (SPNs):",
+                "The following privileged accounts were associated with SPNs:",
                 ("Account", "Privileged Group"),
                 [
                     (account, ", ".join(groups[account.casefold()]))

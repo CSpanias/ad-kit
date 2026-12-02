@@ -147,7 +147,9 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
     evidence = format_evidence(
         finding, evidence_heading if finding.show_evidence_heading else ""
     )
-    if finding.commentary or finding.commentary_note or finding.technical_details or (
+    if finding.commentary or finding.commentary_after_excerpts or (
+        finding.commentary_note or finding.technical_details
+    ) or (
         finding.show_affected_assets and finding.affected_assets
     ) or (finding.evidence_in_commentary and evidence) or (
         finding.commentary_excerpts
@@ -167,6 +169,8 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
         excerpts = format_commentary_excerpts(finding)
         if excerpts:
             parts.append(excerpts)
+        if finding.commentary_after_excerpts:
+            parts.append(format_paragraphs(finding.commentary_after_excerpts))
         if finding.evidence_in_commentary and evidence:
             parts.append(evidence)
         if finding.commentary_note and finding.commentary_note_after_evidence:

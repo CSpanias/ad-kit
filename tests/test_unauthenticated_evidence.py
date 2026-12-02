@@ -7,6 +7,8 @@ from rich.console import Console
 from ad_kit.commands.checks import unauthenticated
 from ad_kit.core.checks import CheckEvidence
 from ad_kit.core.finding import EvidenceTable, Finding
+from ad_kit.core.findings import format_counted_commentary, load_finding
+from ad_kit.reporting import results
 from ad_kit.reporting.html import render_html
 from ad_kit.reporting.json import integration_finding
 from ad_kit.reporting.markdown import format_finding_sections
@@ -189,19 +191,19 @@ def test_asrep_details_only_include_relevant_accounts_and_redacted_response():
 
 
 def test_asrep_findings_show_only_redacted_responses_for_relevant_accounts(monkeypatch):
-    base = Finding(
-        "ASREP-001", "AS-REP", "commentary", "remediation",
-        evidence_table=EvidenceTable(
-            "", ("Account",), [("alice",), ("bob",), *((f"user{i}",) for i in range(5))]
-        ),
-        evidence_in_commentary=True,
+    base = load_finding("asreproast", "ASREP-001")
+    format_counted_commentary(base, 7, "account", "accounts")
+    base.evidence_table = EvidenceTable(
+        "All affected accounts:", ("Account",),
+        [("alice",), ("bob",), *((f"user{i}",) for i in range(5))],
     )
-    privileged = Finding(
-        "ASREP-002", "Privileged AS-REP", "commentary", "remediation",
-        evidence_table=EvidenceTable(
-            "", ("Account", "Group(s)"), [("alice", "Domain Admins")]
-        ),
+    base.evidence_in_commentary = True
+    privileged = load_finding("asreproast", "ASREP-002")
+    format_counted_commentary(privileged, 1, "account", "accounts", operator="tester")
+    privileged.evidence_table = EvidenceTable(
+        "Privileged accounts:", ("Account", "Group(s)"), [("alice", "Domain Admins")]
     )
+    privileged.evidence_in_commentary = True
     captured_findings = []
     records = [CheckEvidence("asreproast", ["GetNPUsers.py", "example.test/"], "", ""), CheckEvidence(
         "asreproast-hashes",
@@ -265,6 +267,18 @@ def test_asrep_findings_show_only_redacted_responses_for_relevant_accounts(monke
     assert "$krb5asrep$23$user4@" not in base_commentary
     assert "- user4" in base_commentary
     assert '<pre class="commentary-excerpt"><code>$ GetNPUsers.py' in render_html([privileged])
+    folded, = results._fold_base_findings([base, privileged])
+    combined = format_finding_sections(folded)["Commentary"]
+    assert "Do not require Kerberos pre-authentication" in combined
+    assert "without authentication. The captured command was:" in combined
+    assert combined.index("$ GetNPUsers.py") < combined.index("$krb5asrep$23$bob@")
+    assert combined.index("$krb5asrep$23$bob@") < combined.index("Their privileged")
+    assert combined.index("Their privileged") < combined.index("All affected accounts:")
+    assert "Correlation identified one privileged account" in combined
+    assert "- user4" in combined and "(+2 more responses)" in combined
+    assert "456789" not in combined
+    html = render_html([folded])
+    assert html.index("$krb5asrep$23$bob@") < html.index("Their privileged")
     assert (
         '<mark class="screenshot-proof">Domain Admins</mark>'
     ) in render_html([privileged])

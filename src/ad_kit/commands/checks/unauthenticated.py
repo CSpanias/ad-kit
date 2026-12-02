@@ -1247,8 +1247,9 @@ def run_asreproast_checks(
     def add_asrep_evidence(finding: Finding) -> None:
         command = next((record for record in asrep_evidence if record.name == "asreproast"), None)
         if command and command.command:
+            finding.commentary = finding.commentary.rstrip() + " The captured command was:"
             finding.commentary_excerpts.append(CommentaryExcerpt(
-                "The captured command was:",
+                "",
                 format_check_evidence(CheckEvidence(command.name, command.command, "", "")),
                 "bash",
             ))
@@ -1266,7 +1267,7 @@ def run_asreproast_checks(
             if len(rows) > _SCREENSHOT_LIMIT:
                 responses.append(f"(+{len(rows) - _SCREENSHOT_LIMIT} more responses)")
             finding.commentary_excerpts.append(CommentaryExcerpt(
-                "The output file contained the following redacted AS-REP responses:",
+                "The output file contained the following sample of redacted AS-REP responses:",
                 "\n".join(responses),
                 "text",
             ))

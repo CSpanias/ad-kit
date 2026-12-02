@@ -52,7 +52,7 @@ def test_roasting_report_text_distinguishes_capture_and_discovery(category, find
 
     finding = load_finding(category, finding_id)
     format_counted_commentary(finding, 1, "account", "accounts", operator="tester")
-    commentary = " ".join(finding.commentary.split())
+    commentary = " ".join(format_finding_sections(finding)["Commentary"].split())
     assert "{operator}" not in commentary
     if category == "kerberoast" or finding_id == "ASREP-002":
         assert "authenticated as `tester` (standard user)" in commentary
@@ -117,12 +117,14 @@ def test_kerberoast_parses_names_not_spns_and_ignores_other_output(monkeypatch, 
     assert result["account_count"] == 2
     assert result["privileged_groups"] == {"websvc": ["Domain Admins", "DNSAdmins"]}
     assert [finding.id for finding in findings] == ["KERB-001", "KERB-002"]
-    assert "identified\ntwo accounts associated" in findings[0].commentary
+    assert "identified\ntwo accounts associated" in findings[0].commentary_after_excerpts
     assert "identified one privileged account with registered SPNs" in (
-        " ".join(findings[1].commentary.split())
+        " ".join(findings[1].commentary_after_excerpts.split())
     )
-    assert "monitored" not in findings[1].commentary
-    assert "privileged Active Directory groups" in " ".join(findings[1].commentary.split())
+    assert "monitored" not in findings[1].commentary_after_excerpts
+    assert "privileged Active Directory groups" in " ".join(
+        findings[1].commentary_after_excerpts.split()
+    )
     assert "Captured hash values" not in findings[1].commentary_note
     assert findings[0].evidence_in_commentary
     assert findings[0].evidence_table is not None
@@ -192,7 +194,9 @@ def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, co
     )
     count_word = {1: "one", 2: "two"}[count]
     account_word = "account" if count == 1 else "accounts"
-    assert f"identified\n{count_word} user {account_word} configured" in findings[0].commentary
+    assert f"identified\n{count_word} user {account_word} configured" in (
+        findings[0].commentary_after_excerpts
+    )
     assert findings[0].evidence_in_commentary
     assert findings[0].evidence_table is not None
     assert findings[0].evidence_table.columns == ("Account",)
@@ -211,8 +215,8 @@ def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, co
     assert "<summary>Evidence</summary>" not in report
     assert "<h3>Evidence</h3>" not in report
     assert "<li>user0 (Domain Admins)</li>" in report
-    assert f"The assessment identified {count_word} {account_word} configured" in (
-        privileged_findings[0].commentary
+    assert f"Correlation identified {count_word} privileged {account_word} configured" in (
+        " ".join(privileged_findings[0].commentary_after_excerpts.split())
     )
     assert "monitored" not in privileged_findings[0].commentary
     assert "privileged Active Directory groups" in " ".join(

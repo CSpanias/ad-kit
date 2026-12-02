@@ -71,7 +71,8 @@ def load_finding(category: str, finding_id: str) -> Finding:
     return Finding(
         id=finding["id"],
         title=finding["title"],
-        commentary=finding["commentary"],
+        commentary=finding["commentary"].replace("{context}", finding.get("context", "")),
+        commentary_after_excerpts=finding.get("commentary_after_excerpts", ""),
         commentary_note=finding.get("commentary_note", ""),
         remediation=finding["remediation"],
         references=finding.get("references") or [],
@@ -81,10 +82,12 @@ def load_finding(category: str, finding_id: str) -> Finding:
 def format_counted_commentary(
     finding: Finding, count: int, singular: str, plural: str, **values: str
 ) -> None:
-    finding.commentary = finding.commentary.format(
-        count=count_text(count),
-        subject=count_form(count, singular, plural),
-        was=count_form(count, "was", "were"),
-        assets=count_form(count, "asset", "assets"),
+    fields = {
+        "count": count_text(count),
+        "subject": count_form(count, singular, plural),
+        "was": count_form(count, "was", "were"),
+        "assets": count_form(count, "asset", "assets"),
         **values,
-    )
+    }
+    finding.commentary = finding.commentary.format(**fields)
+    finding.commentary_after_excerpts = finding.commentary_after_excerpts.format(**fields)
