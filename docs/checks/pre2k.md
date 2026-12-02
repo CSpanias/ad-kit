@@ -36,7 +36,9 @@ validation failures are recorded as incomplete; they do not erase a successful
 TGT result.
 
 The console labels the probe and LDAP validation evidence; full output is
-saved in the evidence directory. Report screenshots use compact captured-output
+saved in the evidence directory. Commentary includes a bounded candidate
+summary and, where available, up to five captured LDAP validation results.
+Report screenshots use compact captured-output
 cards rather than account tables, with a bounded candidate sample, explicit
 omission counts, and highlighted account names and successful results.
 LDAP validation output and failures remain visible separately. The first card

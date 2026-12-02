@@ -718,6 +718,11 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
     assert not finding.show_evidence_heading
     commentary = format_finding_sections(finding)["Commentary"]
     assert finding.evidence_introduction in commentary
+    assert "Account: PC1$\nTGT request: Successful" in commentary
+    assert "Bind response: authenticated as PC1$" in commentary
+    assert "LDAP failed" in commentary
+    assert "ticket-1" not in commentary and "secret" not in commentary
+    assert commentary.index("```text") < commentary.index(finding.evidence_introduction)
     assert "Evidence" not in commentary
     assert "secret" not in text
     html = render_html(recorded)
@@ -972,6 +977,8 @@ def test_delegation_output_cards_preserve_context_and_move_diagnostics_to_notes(
         assert finding.commentary_note_after_evidence
         assert finding.evidence_table is not None and len(finding.evidence_table.rows) == count
         assert ("(+1 more " in step.output) == (count == 6)
+        assert finding.commentary_excerpts[0].output == step.output
+        assert step.output in integration_finding(finding)["description"]
         if finding.id == "DELEG-004":
             assert step.output.count("Resource: ") == min(count, 5)
             assert "Referenced principal: source" in step.output
@@ -1539,6 +1546,11 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, host_count, 
     assert "DC2 VULNERABLE" not in text
     assert "password" not in text
     if host_count:
+        excerpt, = recorded[0].commentary_excerpts
+        assert excerpt.language == "bash"
+        assert "$ nxc" in excerpt.output and "DC1 VULNERABLE" in excerpt.output
+        assert "DC2 VULNERABLE" not in excerpt.output
+        assert "password" not in excerpt.output
         assert len(recorded[0].screenshot_steps) == 1
         assert recorded[0].screenshot_steps[0].wide
         assert not recorded[0].screenshot_steps[0].wrap
@@ -1651,8 +1663,15 @@ def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
     assert findings[1].evidence_table is not None
     assert findings[1].evidence_table.rows == [("DC01",)]
     assert all(not finding.technical_details for finding in findings)
-    assert "authenticated as `user` (standard user) over SMB" in findings[0].commentary
-    assert "authenticated as `user` (standard user) over SMB" in findings[1].commentary
+    for finding, host in zip(findings, ("WS01", "DC01"), strict=True):
+        commentary = format_finding_sections(finding)["Commentary"]
+        assert f"```text\nTarget: {host}" in commentary
+        assert "WS02" not in commentary
+        assert commentary.index("```text") < commentary.index(f"- {host}")
+    for finding in findings:
+        assert "authenticated as `user` (standard user) over Server Message Block (SMB)" in (
+            " ".join(finding.commentary.split())
+        )
     assert "Active Directory (AD)" not in findings[0].commentary
     assert "Active Directory environments" in findings[0].commentary
     assert "does not conclusively establish group membership" in " ".join(
@@ -1963,6 +1982,7 @@ def test_privileged_summary_omits_member_list(monkeypatch, group_count):
     assert steps[0].output.count("Group: ") == min(group_count, 5)
     assert ("(+2 more flagged groups)" in steps[0].output) == (group_count == 7)
     assert len(findings[0].evidence_table.rows) == group_count
+    assert findings[0].commentary_excerpts[0].output == steps[0].output
     assert not findings[0].technical_details
     page, = screenshot_card_image_pages(findings[0])
     assert '<mark class="screenshot-proof">Domain Admins</mark>' in page
@@ -2054,10 +2074,17 @@ def test_builtin_account_screenshots_show_readable_verified_status(
         assert combined.commentary.count("The operator authenticated") == 1
         assert combined.commentary.count("Active Directory includes built-in") == 1
         assert combined.commentary.count("`RenamedAdmin` (RID 500)") == 1
-        assert combined.commentary.index("The operator") < combined.commentary.index(
-            "Compromise of the built-in"
-        ) < combined.commentary.index("An enabled `Guest` account")
+        assert combined.commentary.index("Compromise of the built-in") < (
+            combined.commentary.index("An enabled `Guest` account")
+        ) < combined.commentary.index("The operator")
         assert combined.evidence_table is None
+        assert len(combined.commentary_excerpts) == 2
+        combined_text = format_finding_sections(combined)["Commentary"]
+        assert "Account: Administrator (RID 500)" in combined_text
+        assert "Account: Guest (RID 501)" in combined_text
+        assert combined_text.index("The operator") < combined_text.index("```text")
+        assert combined_text.count("```text") == 2
+        assert combined_text.index("Account: Guest (RID 501)") < combined_text.index("**Note**:")
         page, = screenshot_card_image_pages(combined)
         assert "Account: Guest (RID 501)" in page
         assert "Account: Administrator (RID 500)" in page

@@ -32,7 +32,7 @@ LDAP-001:
     ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     to attempt unsigned NTLM/SASL LDAP binds with an empty username and
     password. During the assessment, {count} {subject} accepted these unsigned
-    binds and did not require LDAP signing:
+    binds and did not require LDAP signing.
 
   commentary_note: |
     Acceptance of an unsigned bind does not establish that all LDAP traffic
@@ -82,7 +82,7 @@ LDAP-002:
     with an invalid token. Both attempts used the same randomly generated
     test identity and password.
     During the assessment, {count} {subject} returned responses consistent
-    with LDAP channel binding not being enforced:
+    with LDAP channel binding not being enforced.
 
   commentary_note: |
     Channel binding enforcement was inferred from the DCs' responses to the
@@ -133,7 +133,7 @@ LDAP-003:
     to establish NTLM/SASL LDAP sessions with an empty username and password
     and perform paged searches for user accounts. During the assessment,
     {count} {subject} permitted anonymous LDAP binds and returned user
-    accounts, confirming that anonymous access extended to user enumeration:
+    accounts, confirming that anonymous access extended to user enumeration.
 
   remediation: |
     Restrict anonymous Lightweight Directory Access Protocol (LDAP) access to

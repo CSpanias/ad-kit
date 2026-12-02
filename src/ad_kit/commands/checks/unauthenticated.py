@@ -227,6 +227,13 @@ def run_ldap_checks() -> None:
 
     for finding in ldap_findings:
         finding.commentary_note_after_evidence = True
+        finding.evidence_table = EvidenceTable(
+            "The following DCs were affected:",
+            ("Domain Controller",),
+            [(host,) for host in finding.affected_assets],
+        )
+        finding.show_affected_assets = False
+        finding.evidence_in_commentary = True
         prefix = "ldap-anonymous-users-" if finding.id == "LDAP-003" else "ldap-"
         names = {f"{prefix}{host}" for host in finding.affected_assets}
         matching = [record for record in evidence if record.name in names]
@@ -268,6 +275,10 @@ def run_ldap_checks() -> None:
             finding.screenshot_steps.append(
                 ScreenshotStep(finding.title, output, highlights=highlights)
             )
+            finding.commentary_evidence_intro = (
+                "A sample of the captured LDAP probe results was:"
+            )
+            finding.commentary_excerpts.append(CommentaryExcerpt("", output, "text"))
             if record.stderr.strip():
                 finding.commentary_note = (
                     finding.commentary_note.rstrip()
@@ -445,6 +456,14 @@ def run_tombstone_checks(
                     ),
                     wide=True,
                 ))
+                if not finding.commentary_excerpts:
+                    finding.commentary_evidence_intro = (
+                        "A summary of the captured LDAP results included:"
+                    )
+                    finding.commentary_excerpts.append(
+                        CommentaryExcerpt("", screenshot_output, "text")
+                    )
+                    finding.show_excerpts_when_evidence_hidden = True
         findings.append(finding)
 
     record_findings(findings)
@@ -591,7 +610,7 @@ def _smb_system_lists(finding: Finding, dcs: set[str]) -> None:
         finding.affected_assets,
         key=lambda host: (host.rstrip(".").casefold() not in dcs, host.casefold()),
     )
-    finding.evidence_table = EvidenceTable("", ("Host",), [
+    finding.evidence_table = EvidenceTable("The following systems were affected:", ("Host",), [
         (f"{host} (DC)" if host.rstrip(".").casefold() in dcs else host,)
         for host in hosts
     ])
@@ -1160,13 +1179,16 @@ def run_smb_checks(
                 record for record in matching
                 if record.name.removeprefix("smb-share-access-").rstrip(".").casefold() not in dcs
             ]
-            for group, noun in ((dc_matches, "DCs"), (host_matches, "hosts")):
+            for group, singular, plural in (
+                (dc_matches, "DC", "DCs"), (host_matches, "host", "hosts"),
+            ):
                 if not group:
                     continue
                 record = group[0]
                 output = _writable_share_excerpt(record.stdout)
                 if len(group) > 1:
-                    output += f"\n(+{len(group) - 1} more {noun})"
+                    remaining = len(group) - 1
+                    output += f"\n(+{remaining} more {count_form(remaining, singular, plural)})"
                 finding.screenshot_steps.append(ScreenshotStep(
                     "",
                     "Source: Impacket SMBConnection (captured access-check excerpt)\n"
@@ -1199,6 +1221,12 @@ def run_smb_checks(
                     highlights,
                 ))
         if finding.screenshot_steps:
+            finding.commentary_evidence_intro = (
+                "The following summaries show a sample of the captured SMB results:"
+            )
+            for step in finding.screenshot_steps:
+                output = step.output.replace(std_pass, "[REDACTED]") if std_pass else step.output
+                finding.commentary_excerpts.append(CommentaryExcerpt("", output, "text"))
             affected_dcs = any(
                 host.rstrip(".").casefold() in dcs for host in finding.affected_assets
             )

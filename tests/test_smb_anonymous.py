@@ -760,7 +760,7 @@ def test_smb_signing_finding_summarises_affected_systems(
     else:
         assert finding is not None
         commentary = markdown.format_paragraphs(finding.commentary)
-        assert expected in commentary
+        assert expected.removesuffix(":") + "." in commentary
         assert "NTLM authentication" in commentary
         assert sorted(finding.affected_assets) == sorted(unsigned)
         assert "Affected Assets" not in markdown.format_findings([finding])
@@ -773,7 +773,7 @@ def test_smb_signing_finding_summarises_affected_systems(
             key=lambda host: (host.rstrip(".").casefold() not in normalized_controllers,
                               host.casefold()),
         )
-        assert finding.evidence_table.introduction == ""
+        assert finding.evidence_table.introduction == "The following systems were affected:"
         assert finding.evidence_table.rows == [
             (f"{host} (DC)" if host.rstrip(".").casefold() in normalized_controllers else host,)
             for host in expected_hosts
@@ -788,6 +788,7 @@ def test_smb_signing_finding_summarises_affected_systems(
             ) else "")
         ]
         assert len(finding.screenshot_steps) == 1
+        assert finding.commentary_excerpts[0].output == finding.screenshot_steps[0].output
         assert finding.title == "SMB Signing Not Enforced"
         assert finding.evidence_table.columns == ("Host",)
         assert finding.screenshot_steps[0].table is None
@@ -877,7 +878,7 @@ def test_smbv1_finding_summarises_affected_systems(
     else:
         assert finding is not None
         commentary = markdown.format_paragraphs(finding.commentary)
-        assert expected in commentary
+        assert expected.removesuffix(":") + "." in commentary
         assert "does not establish" in markdown.format_paragraphs(finding.commentary_note)
         assert (
             "Exploitation was not attempted due to time limitations."
@@ -900,7 +901,8 @@ def test_smbv1_finding_summarises_affected_systems(
             key=lambda host: (host.rstrip(".").casefold() not in normalized_controllers,
                               host.casefold()),
         )
-        assert finding.evidence_table.introduction == ""
+        assert finding.evidence_table.introduction == "The following systems were affected:"
+        assert finding.commentary_excerpts[0].output == finding.screenshot_steps[0].output
         assert finding.evidence_table.rows == [
             (f"{host} (DC)" if host.rstrip(".").casefold() in normalized_controllers else host,)
             for host in expected_hosts
@@ -1196,6 +1198,8 @@ def test_smb_anonymous_screenshot_highlights_only_successful_enumeration(
     unauthenticated.run_smb_checks()
     finding = next(finding for finding in results._findings if finding.id == "SMB-003")
     step = finding.screenshot_steps[0]
+    assert finding.commentary_excerpts[0].output == step.output
+    assert finding.commentary_excerpts[0].language == "text"
     rendered = html._highlight_output(step)
     assert step.table is None
     assert "Target: DC" in step.output

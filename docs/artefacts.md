@@ -35,9 +35,12 @@ Screenshot images are produced per captured evidence card. Files from earlier
 runs that are not overwritten remain in the directory. See
 [Screenshot evidence](commands/check.md#screenshot-evidence) for details.
 
-Finding commentary may include concise technical details after the evidence.
-Screenshot cards can present a sample of the captured results rather than the
-complete output. The evidence files retain the underlying probe output.
+Finding commentary includes bounded, redacted examples of captured commands,
+responses, or summaries where available. Direct LDAP, SMB, and Kerberos
+operations are identified as protocol results rather than shell commands.
+These examples do not replace the complete affected-object lists or the
+underlying probe output in the evidence files. Screenshot cards can also
+present a sample rather than the complete output.
 
 ## Retrieval
 

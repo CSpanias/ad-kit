@@ -6,7 +6,7 @@ from ad_kit.checks.nopac import nopac_check, nopac_status_label
 from ad_kit.checks.scriptpath import scriptpath_check
 from ad_kit.core.checks import capture_check_evidence, format_check_evidence, get_evidence_dir
 from ad_kit.core.console import console, print_info, print_section
-from ad_kit.core.finding import ScreenshotStep
+from ad_kit.core.finding import CommentaryExcerpt, ScreenshotStep
 from ad_kit.core.util import count_form, escape_evidence_value, progress, require_session
 from ad_kit.reporting.results import record_findings, record_incomplete
 
@@ -78,6 +78,9 @@ def run_nopac_checks(
 
     console.print(table)
     for finding in findings:
+        finding.evidence_introduction = (
+            "The following response-size differences were observed:"
+        )
         names = {f"nopac-{host.replace(':', '-')}" for host in finding.affected_assets}
         for result in results:
             if f"nopac-{result['dc_ip'].replace(':', '-')}" not in names:
@@ -104,6 +107,10 @@ def run_nopac_checks(
                     r"^Result: (?P<hl>Indicator observed)$",
                 ),
             ))
+            finding.commentary_evidence_intro = (
+                "A captured ticket-size comparison was:"
+            )
+            finding.commentary_excerpts.append(CommentaryExcerpt("", output, "text"))
             break
     record_findings(findings)
 
@@ -235,6 +242,13 @@ def run_scriptpath_checks(
 
     for finding in findings:
         finding.screenshot_steps.extend(screenshot_steps)
+        if screenshot_steps:
+            finding.commentary_evidence_intro = (
+                "A summary of the captured SMB access-check results was:"
+            )
+            finding.commentary_excerpts.append(
+                CommentaryExcerpt("", screenshot_steps[0].output, "text")
+            )
         finding.commentary_note_after_evidence = True
         for path, error in sorted(incomplete_paths):
             def code(value: str) -> str:

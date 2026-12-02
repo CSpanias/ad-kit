@@ -19,17 +19,17 @@ DELEG-001:
     Granting Ticket (TGT) may be forwarded to the service and cached on its
     host, allowing further service tickets to be requested as that user.
 
+    An attacker who compromises a delegated service or its host could obtain
+    and reuse cached TGTs. Where a privileged user authenticates to that
+    service and their ticket is forwarded, this could allow impersonation
+    with that user's access and provide a path to wider compromise.
+
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     over Lightweight Directory Access Protocol (LDAP) to review delegation
     attributes. The returned account flags identified {count} enabled
     {subject} configured for unconstrained delegation.
-
-    An attacker who compromises a delegated service or its host could obtain
-    and reuse cached TGTs. Where a privileged user authenticates to that
-    service and their ticket is forwarded, this could allow impersonation
-    with that user's access and provide a path to wider compromise.
 
   commentary_note: |
     No tickets were extracted or reused, and no delegation settings were
@@ -68,18 +68,18 @@ DELEG-002:
     Service-for-User (S4U) operations can obtain tickets for eligible users
     without requiring those users to authenticate to the service first.
 
+    Although this configuration can support legitimate applications, compromise
+    of a delegated account could allow an attacker to impersonate eligible
+    users to its target services. The resulting access depends on those
+    services, the impersonated user's privileges, and applicable Kerberos
+    protections, but could support lateral movement or privilege escalation.
+
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     over Lightweight Directory Access Protocol (LDAP) to inspect account flags
     and the `msDS-AllowedToDelegateTo` attribute. This identified {count} enabled
     {subject} configured with both protocol transition and delegation targets.
-
-    Although this configuration can support legitimate applications, compromise
-    of a delegated account could allow an attacker to impersonate eligible
-    users to its target services. The resulting access depends on those
-    services, the impersonated user's privileges, and applicable Kerberos
-    protections, but could support lateral movement or privilege escalation.
 
   commentary_note: |
     No S4U tickets were requested, impersonation was not attempted, and no
@@ -116,6 +116,11 @@ DELEG-003:
     access and delegated authentication in the same identity, increasing the
     potential impact of its compromise.
 
+    Control of an affected account could expose both its existing privileges
+    and its ability to impersonate other users. The consequences depend on the
+    delegation mechanism, target services, and Kerberos protections, but could
+    extend an attacker's access to additional sensitive systems.
+
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
@@ -123,11 +128,6 @@ DELEG-003:
     settings with direct, nested, and primary-group membership in monitored
     privileged groups. This identified {count} delegated {subject} with
     privileged-group membership.
-
-    Control of an affected account could expose both its existing privileges
-    and its ability to impersonate other users. The consequences depend on the
-    delegation mechanism, target services, and Kerberos protections, but could
-    extend an attacker's access to additional sensitive systems.
 
   commentary_note: |
     Group membership and delegation configuration do not demonstrate that
@@ -163,18 +163,18 @@ DELEG-004:
     security descriptor identifies principals to evaluate when deciding
     whether delegated access to the resource is permitted.
 
+    Such relationships can be legitimate. Where the descriptor grants the
+    necessary rights, an attacker who controls a permitted principal could
+    impersonate eligible users to the resource, subject to Kerberos and
+    access controls. The reported references therefore require operational
+    and permissions review rather than establishing an exploitable condition.
+
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     over Lightweight Directory Access Protocol (LDAP) to read these descriptors
     and resolve referenced Security Identifiers (SIDs) to accounts. This
     identified {count} principal-to-resource {subject} for review.
-
-    Such relationships can be legitimate. Where the descriptor grants the
-    necessary rights, an attacker who controls a permitted principal could
-    impersonate eligible users to the resource, subject to Kerberos and
-    access controls. The reported references therefore require operational
-    and permissions review rather than establishing an exploitable condition.
 
   commentary_note: |
     Descriptor references alone do not establish effective access; access

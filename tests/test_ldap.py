@@ -501,7 +501,7 @@ def test_ldap_findings_describe_methods_and_counted_results(monkeypatch, count, 
     )
     assert (
         f"{count_word} {noun} permitted anonymous LDAP binds and returned user accounts, "
-        "confirming that anonymous access extended to user enumeration:"
+        "confirming that anonymous access extended to user enumeration."
     ) in (
         format_paragraphs(by_id["LDAP-003"].commentary)
     )

@@ -115,7 +115,8 @@ one other host where available. Additional sampled-out hosts are counted, while
 the finding retains its complete affected-asset list.
 
 Method context and linked Impacket class names appear in the finding commentary
-rather than a separate Technical details section. Each narrative explains the
+alongside the bounded probe summaries, rather than a separate Technical details
+section. Each narrative explains the
 protocol or access model and its risks before the operator's method and results.
 Performed actions are described in the past tense. Limitations and incomplete
 coverage notes follow the affected-asset evidence. A successful negotiation or

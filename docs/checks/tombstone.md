@@ -33,7 +33,7 @@ The finding explains retained directory data before describing the
 authenticated operator's method and the significance of the access.
 The commentary gives the returned object count for each affected DC without
 a separate report table; structured evidence retains the per-DC counts.
-Screenshots use bounded captured-output samples rather than object tables,
+The commentary and screenshots use bounded captured-output samples rather than object tables,
 showing object identifiers, available account names, and last-known parents.
 Account names and returned counts are highlighted; descriptions are omitted
 from the screenshot, while query errors remain visible. Long evidence lines

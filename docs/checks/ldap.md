@@ -37,8 +37,9 @@ channel-binding results, and returned accounts.
 
 For LDAP-003, the user listing shows up to five rows; if there are more, it
 shows four users and a count of the remainder. The findings and saved evidence
-retain the full results. Method context and the linked Impacket class appear
-in the commentary instead of a separate Technical details section. Narratives
+retain the full results. Method context, the linked Impacket class, and a
+bounded probe sample appear in the commentary instead of a separate Technical
+details section. Narratives
 explain context and risk before the operator's method and observed results.
 Signing and channel-binding limitations follow the affected-controller list
 as a closing note. The anonymous finding states that returned accounts confirm

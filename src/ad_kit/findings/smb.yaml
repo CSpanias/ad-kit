@@ -33,7 +33,7 @@ SMB-001:
     to inspect the servers' advertised SMB signing requirements during protocol
     negotiation, without authenticating. During the assessment,
     {count} {subject}{dc_summary} did not require SMB
-    signing:
+    signing.
 
   commentary_note: |
     The advertised SMB signing requirement was assessed; an NTLM relay attack
@@ -79,7 +79,7 @@ SMB-002:
     The operator used Impacket's `SMBConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
     to attempt SMBv1 negotiation without authenticating. During the assessment,
-    {count} {subject}{dc_summary} had SMBv1 enabled:
+    {count} {subject}{dc_summary} had SMBv1 enabled.
 
   commentary_note: |
     Successful SMBv1 negotiation does not establish that a specific

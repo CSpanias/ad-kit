@@ -25,18 +25,18 @@ COERCE-001:
     DFSCoerce, and MSEven target interfaces that may be exposed on Domain
     Controllers (DCs).
 
+    If outbound authentication can be induced and relayed to a service
+    without adequate protections, an attacker may be able to impersonate
+    the affected system. A suitable relay target, such as an unprotected
+    Active Directory Certificate Services (AD CS) enrolment endpoint, could
+    turn this into a privilege-escalation or domain-compromise path.
+
     The operator authenticated as `{operator}` (standard user) over Server
     Message Block (SMB) and used NetExec's `coerce_plus` module
     ([https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py](https://github.com/Pennyw0rth/NetExec/blob/main/nxc/modules/coerce_plus.py))
     to test RPC interface reachability. The module identified {count}
     {subject} on which interfaces associated with the listed techniques
     could be reached and bound to.
-
-    If outbound authentication can be induced and relayed to a service
-    without adequate protections, an attacker may be able to impersonate
-    the affected system. A suitable relay target, such as an unprotected
-    Active Directory Certificate Services (AD CS) enrolment endpoint, could
-    turn this into a privilege-escalation or domain-compromise path.
 
   commentary_note: |
     The assessment stopped at authenticated RPC interface binds, without

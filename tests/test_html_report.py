@@ -468,7 +468,7 @@ def test_probe_method_context_and_references_render_as_links(category, finding_i
     )
     paragraphs = finding.commentary.strip().split("\n\n")
     assert len(paragraphs) >= 3
-    method_index = 1 if builtin else len(paragraphs) - 1
+    method_index = len(paragraphs) - 1
     assert "The operator" in paragraphs[method_index]
     assert all(
         "The operator" not in paragraph

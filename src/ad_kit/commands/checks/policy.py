@@ -162,8 +162,8 @@ def run_local_admin_checks(
         format_counted_commentary(
             finding,
             controller_count,
-            "Domain Controller (DC)",
-            "Domain Controllers (DCs)",
+            "DC",
+            "DCs",
             standard_user=session_data["standard_user"],
         )
         finding.evidence_table = EvidenceTable(
@@ -204,6 +204,23 @@ def run_local_admin_checks(
                 (r"^Result: ADMIN\$ share connection succeeded",),
                 new_card=True,
             ))
+        if finding.screenshot_steps:
+            sample = next(
+                (step for step in finding.screenshot_steps
+                 if "Result: ADMIN$ share connection succeeded" in step.output),
+                finding.screenshot_steps[0],
+            )
+            output = sample.output
+            if std_pass:
+                output = output.replace(std_pass, "[REDACTED]")
+            if len(affected) > 1:
+                remaining = len(affected) - 1
+                output += (
+                    f"\n(+{remaining} more affected "
+                    f"{count_form(remaining, 'system', 'systems')})"
+                )
+            finding.commentary_evidence_intro = "A captured SMB access-check result was:"
+            finding.commentary_excerpts.append(CommentaryExcerpt("", output, "text"))
     record_findings(findings)
 
 def run_password_policy_checks(
@@ -654,7 +671,8 @@ def run_password_policy_checks(
                 f"LDAP enumeration also reported: {inline_code(' '.join(diagnostics))}."
             )
 
-    finding.commentary = "\n\n".join(commentary)
+    finding.commentary = commentary[0]
+    finding.commentary_after_excerpts = "\n\n".join(commentary[1:])
     finding.commentary_note = " ".join(notes)
     finding.commentary_note_after_evidence = True
     policy_scope = "default domain password policy"
@@ -761,6 +779,21 @@ def run_password_policy_checks(
                 f"Target: {screenshot_text(session_data['dc_ip'])}\n"
                 "Source: Authenticated LDAP query\n\n" + result,
                 new_card=True, wide=True, wrap=False,
+            ))
+    if finding.screenshot_steps:
+        finding.commentary_evidence_intro = (
+            "The following summaries show the captured LDAP policy results:"
+        )
+        limit = 6 if finding.screenshot_steps[0].title == "Default password policy" else 5
+        for step in finding.screenshot_steps[:limit]:
+            finding.commentary_excerpts.append(
+                CommentaryExcerpt(f"{step.title}:", step.output, "text")
+            )
+        omitted = len(finding.screenshot_steps) - limit
+        if omitted > 0:
+            finding.commentary_excerpts.append(CommentaryExcerpt(
+                f"The remaining {count_text(omitted)} "
+                f"{count_form(omitted, 'policy is', 'policies are')} discussed below."
             ))
     record_findings([finding])
 
@@ -871,6 +904,10 @@ def _password_account_screenshot(
         ),
         new_card=True, wide=True, wrap=False,
     ))
+    finding.commentary_evidence_intro = (
+        "A summary of the captured LDAP account results was:"
+    )
+    finding.commentary_excerpts.append(CommentaryExcerpt("", "\n".join(lines), "text"))
 
 
 def run_password_not_required_checks(
@@ -1625,9 +1662,6 @@ def run_pre2k_checks(
                 output = format_check_evidence(record)
                 console.print(Text(title, style="bold cyan"))
                 console.print(output, markup=False, highlight=False)
-                if record.stderr:
-                    screenshot_steps.append(ScreenshotStep(title, output, _PRE2K_PROOF))
-                    continue
                 accounts = sorted(
                     pre2k_results["accounts"],
                     key=lambda account: pre2k_results["account_tgts"].get(
@@ -1665,9 +1699,14 @@ def run_pre2k_checks(
                 if len(accounts) > 5:
                     summary += f"\n(+{len(accounts) - 5} more candidate accounts)"
                 if notes:
-                    summary += "\n\n" + "\n".join(notes)
+                    summary += "\n\n" + "\n".join(notes[:5])
+                    if len(notes) > 5:
+                        summary += f"\n(+{len(notes) - 5} more diagnostics)"
+                summary_output = format_check_evidence(record, summary)
+                if std_pass:
+                    summary_output = summary_output.replace(std_pass, "[REDACTED]")
                 screenshot_steps.append(ScreenshotStep(
-                    title, summary,
+                    title, summary_output,
                     highlights=(r"^Account: (?P<hl>.+)$", r"^TGT request: Successful$"),
                 ))
         for index, record in enumerate(validation_evidence):
@@ -1684,5 +1723,26 @@ def run_pre2k_checks(
                 screenshot_steps[-1].output += f"\n\n{output}"
         for finding in findings:
             finding.screenshot_steps.extend(screenshot_steps)
+            acquisition = next(
+                (step for step in screenshot_steps if step.title.startswith("1.")), None
+            )
+            if acquisition is not None:
+                finding.commentary_excerpts.append(CommentaryExcerpt(
+                    "The LDAP search and TGT requests were summarised as follows:",
+                    acquisition.output, "text",
+                ))
+            if validation_evidence:
+                validation_output = "\n\n".join(
+                    format_check_evidence(record) for record in validation_evidence[:5]
+                )
+                if std_pass:
+                    validation_output = validation_output.replace(std_pass, "[REDACTED]")
+                remaining = len(validation_evidence) - 5
+                if remaining > 0:
+                    validation_output += f"\n\n(+{remaining} more LDAP validation results)"
+                finding.commentary_excerpts.append(CommentaryExcerpt(
+                    "A sample of the captured LDAP validation results was:",
+                    validation_output, "text",
+                ))
 
     record_findings(findings)

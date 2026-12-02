@@ -34,7 +34,10 @@ credentials; it does not send a coercion request or trigger outbound
 authentication, so a result confirms reachability, not an observed callback.
 
 The finding lists affected DCs and the reachable coercion interfaces for each
-host. When matching output is available, a screenshot shows the redacted
+host. When matching output is available, the commentary shows the redacted
+command and a sample of NetExec's captured output. Its `VULNERABLE` label
+indicates interface reachability, not a demonstrated coercion callback.
+A screenshot shows the redacted
 command and a derived RPC-bind summary for one DC, with a count of any
 additional affected hosts. Technique names and reachability results are
 highlighted, and long evidence lines remain unwrapped. The screenshot does

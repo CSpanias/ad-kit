@@ -37,8 +37,8 @@ def test_builtin_accounts_resolve_renamed_accounts_by_sid(monkeypatch, admin_nam
     assert [finding.id for finding in findings] == ["PRIV-004"]
     assert f"`{admin_name}` (RID 500)" in findings[0].commentary
     assert "even when" not in findings[0].commentary
-    assert findings[0].commentary.index("The operator") < (
-        findings[0].commentary.index("Compromise of the built-in")
+    assert findings[0].commentary.index("Compromise of the built-in") < (
+        findings[0].commentary.index("The operator")
     )
     table = findings[0].evidence_table
     assert findings[0].evidence_in_commentary

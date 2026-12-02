@@ -19,6 +19,11 @@ PRE2K-001:
     Where this predictable credential remains valid, knowledge of the account
     name can be sufficient to authenticate as that computer.
 
+    Successful Ticket Granting Ticket (TGT) acquisition demonstrated domain
+    authentication using a predictable machine credential. The resulting access could support
+    directory reconnaissance or further attacks, depending on the affected
+    account's permissions.
+
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
@@ -26,14 +31,9 @@ PRE2K-001:
     candidate computer {subject} with `userAccountControl=4128`.
     Impacket's `getKerberosTGT`
     ([https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py](https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py))
-    was then used to request a Ticket Granting Ticket (TGT) for each candidate
+    was then used to request a TGT for each candidate
     using the legacy password convention. A TGT was successfully obtained
     for {successful_count} computer {successful_subject}.
-
-    Successful TGT acquisition demonstrated domain authentication using a
-    predictable machine credential. The resulting access could support
-    directory reconnaissance or further attacks, depending on the affected
-    account's permissions.
 
   remediation: |
     To mitigate the risk associated with pre-Windows 2000 computer account

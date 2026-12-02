@@ -75,12 +75,12 @@ PRIV-003:
   commentary: |
     {account_context}
 
-    {account_method}
-
     An enabled `Guest` account can permit access through a shared identity
     where the surrounding authentication and access-control settings allow it.
     This weakens individual accountability and may expose resources intended
     only for identified users.
+
+    {account_method}
 
   commentary_note: |
     An enabled account does not establish that Guest logons were permitted
@@ -115,12 +115,12 @@ PRIV-004:
   commentary: |
     {account_context}
 
-    {account_method}
-
     Compromise of the built-in `Administrator` account could have significant impact because its
     default privileges extend across the domain. Its credentials and use
     therefore require protection even where it is retained for administration
     or recovery.
+
+    {account_method}
 
   account_context: >-
     Active Directory includes built-in accounts for administration and Guest

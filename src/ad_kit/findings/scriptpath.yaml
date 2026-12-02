@@ -8,6 +8,11 @@ SCRIPT-001:
     these scripts execute in the user's security context, their contents
     must be protected from changes by unauthorised accounts.
 
+    An attacker with this access could alter a script so that its commands
+    run when an assigned user next signs in. Where that user has greater
+    privileges, this could provide a path to privilege escalation, subject
+    to the script being executed and the permissions available to that user.
+
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
@@ -16,11 +21,6 @@ SCRIPT-001:
     over Server Message Block (SMB), the operator then requested write and
     append handles to the resolved files. Write or append access was granted
     for {writable_count} script {writable_subject}.
-
-    An attacker with this access could alter a script so that its commands
-    run when an assigned user next signs in. Where that user has greater
-    privileges, this could provide a path to privilege escalation, subject
-    to the script being executed and the permissions available to that user.
 
   commentary_note: |
     No files were created or modified, no permissions were changed, and

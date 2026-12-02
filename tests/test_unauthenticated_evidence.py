@@ -77,7 +77,12 @@ def test_ldap_findings_render_captured_excerpts_without_technical_details(monkey
         assert "(+1 more affected DC)" in step.output
         assert not finding.technical_details
         assert finding.commentary_note_after_evidence
-        assert "Technical details" not in format_finding_sections(finding)["Commentary"]
+        commentary = format_finding_sections(finding)["Commentary"]
+        assert "Technical details" not in commentary
+        assert "```text\n" + step.output in commentary
+        assert commentary.index("```text") < commentary.index("- dc1") < commentary.index("- dc2")
+        assert step.output in integration_finding(finding)["description"]
+        assert "$ " not in step.output
     signing, channel, anonymous = [finding.screenshot_steps[0].output for finding in findings]
     assert "Response: bind succeeded" in signing and "Channel binding" not in signing
     assert "test identity test-user and no CBT" in channel
@@ -357,6 +362,12 @@ def test_tombstone_screenshot_shows_readable_objects_without_query_noise(
     assert ("(+2 more deleted objects)" in step.output) == (object_count == 7)
     assert "alice5" not in step.output
     assert "Warning: optional attribute unavailable" in step.output
+    commentary = format_finding_sections(finding)["Commentary"]
+    assert "```text\n" + step.output in commentary
+    assert "| Domain Controller |" not in commentary
+    assert "hidden-secret" not in commentary
+    assert step.output in integration_finding(finding)["description"]
+    assert '<pre class="commentary-excerpt"><code>Target DC:' in render_html([finding])
 
 
 def test_tombstone_commentary_reports_each_dc_count_without_a_table(monkeypatch):

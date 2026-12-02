@@ -142,6 +142,8 @@ def test_nopac_screenshot_preserves_sizes_and_samples_one_controller(monkeypatch
     monkeypatch.setattr(hosts, "nopac_check", check)
     hosts.run_nopac_checks("secret")
     step = recorded[0].screenshot_steps[0]
+    assert finding.commentary_excerpts[0].output == step.output
+    assert finding.commentary_excerpts[0].language == "text"
     assert step.table is None
     assert len(recorded[0].screenshot_steps) == 1
     assert "TGT with PAC size 1800\nTGT without PAC size 1700" in step.output

@@ -81,8 +81,10 @@ and other password controls.
 The commentary identifies the authenticated operator and Impacket LDAP method,
 including the additional Domain Administrator identity when fine-grained
 policies are requested. Routine filters and raw LDAP attribute lists remain in
-saved evidence rather than a separate Technical details section. A closing
-note explains the read-only scope, contextual controls, policy-coverage
+saved evidence rather than a separate Technical details section. The commentary
+shows summaries of the default policy and up to five fine-grained policies
+before discussing their settings; additional policies remain in the discussion.
+A closing note explains the read-only scope, contextual controls, policy-coverage
 limitations, and any captured query errors. Remediation uses a direct
 introduction followed by setting-specific actions and a validation bullet.
 The introduction identifies whether the default policy, affected fine-grained

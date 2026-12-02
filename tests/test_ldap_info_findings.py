@@ -156,6 +156,10 @@ def test_ldap_info_screenshot_redacts_and_bounds_attribute_previews(
         assert "Account: alice5" not in step.output
     assert len(finding.evidence_table.rows) == account_count + int(include_info)
     assert all(value not in repr(step) for value in ("password=secret", "token=abc", "fake-hash"))
+    assert finding.commentary_excerpts[0].output == step.output
+    commentary = format_finding_sections(finding)["Commentary"]
+    assert "```text" in commentary and "pass[REDACTED]" in commentary
+    assert all(value not in commentary for value in ("password=secret", "token=abc", "fake-hash"))
     assert ("  info: toke[REDACTED]" in step.output) is include_info
     assert "  userPassword:" not in step.output
     assert "[stderr]\npartial query diagnostic: [REDACTED]" in step.output

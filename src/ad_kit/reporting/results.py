@@ -149,17 +149,23 @@ def _fold_builtin_accounts(findings: list[Finding]) -> list[Finding]:
     guidance = definition["name_guidance"][
         "administrator" if admin_name.casefold() == "administrator" else "other"
     ]
+    paragraphs = list(dict.fromkeys(
+        paragraph.strip()
+        for finding in (administrator, guest)
+        for paragraph in finding.commentary.strip().split("\n\n")
+        if paragraph.strip()
+    ))
+    admin_method = administrator.commentary.strip().split("\n\n")[-1].strip()
+    guest_method = guest.commentary.strip().split("\n\n")[-1].strip()
+    if admin_method == guest_method and admin_method in paragraphs:
+        paragraphs.remove(admin_method)
+        paragraphs.append(admin_method)
 
     combined = replace(
         guest,
         id="PRIV-003-004",
         title="Built-in Administrator and Guest Accounts Enabled",
-        commentary="\n\n".join(dict.fromkeys(
-            paragraph.strip()
-            for finding in (administrator, guest)
-            for paragraph in finding.commentary.strip().split("\n\n")
-            if paragraph.strip()
-        )),
+        commentary="\n\n".join(paragraphs),
         commentary_note=definition["combined_note"],
         remediation=definition["combined_remediation"].format(
             admin_guidance=guidance["remediation"]
@@ -167,6 +173,12 @@ def _fold_builtin_accounts(findings: list[Finding]) -> list[Finding]:
         references=list(dict.fromkeys([*administrator.references, *guest.references])),
         evidence_table=None,
         show_evidence=False,
+        show_excerpts_when_evidence_hidden=True,
+        commentary_excerpts=[
+            excerpt
+            for finding in (administrator, guest)
+            for excerpt in finding.commentary_excerpts
+        ],
         technical_details="\n\n".join(dict.fromkeys(filter(
             None, (administrator.technical_details, guest.technical_details)
         ))),

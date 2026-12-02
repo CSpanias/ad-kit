@@ -30,8 +30,11 @@ LA-001:
     attack surface available to adversaries and commonly contributes to
     privilege escalation paths within Active Directory environments.
 
-    The operator authenticated as `{standard_user}` (standard user) over SMB and
-    connected to the `ADMIN$` share on {count} domain-joined {subject},
+    The operator authenticated as `{standard_user}` (standard user) over
+    Server Message Block (SMB) and
+    used Impacket's `SMBConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    to connect to the `ADMIN$` share on {count} domain-joined {subject},
     indicating local administrator access.
 
   commentary_note: |
@@ -71,11 +74,7 @@ LA-002:
   title: Indicated Standard User Administrative Access to Domain Controller
 
   commentary: |
-    The operator authenticated as `{standard_user}` (standard user) over SMB and
-    connected to the `ADMIN$` share on {count} {subject}, indicating
-    administrative access.
-
-    Administrative access to a DC represents a critical
+    Administrative access to a Domain Controller (DC) represents a critical
     security exposure because DCs host Active Directory (AD) services and 
     maintain sensitive authentication and directory data for the domain.
 
@@ -87,6 +86,13 @@ LA-002:
     Administrative access to DCs should be restricted to a small number of 
     authorised administrative accounts with a clearly defined operational 
     requirement.
+
+    The operator authenticated as `{standard_user}` (standard user) over
+    Server Message Block (SMB) and
+    used Impacket's `SMBConnection`
+    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    to connect to the `ADMIN$` share on {count} {subject}, indicating
+    administrative access.
 
   commentary_note: |
     Access to the ADMIN$ share indicates administrative access, but does not

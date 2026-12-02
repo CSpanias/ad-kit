@@ -22,7 +22,6 @@ NOPAC-001:
     Impacket's `getKerberosTGT`
     ([https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py](https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py))
     and requested TGTs with and without a PAC from the discovered DCs.
-    The following response-size differences were observed:
 
   commentary_note: |
     The size comparison is a NoPAC indicator, not proof that the full attack
