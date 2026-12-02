@@ -40,7 +40,10 @@ shows four users and a count of the remainder. The findings and saved evidence
 retain the full results. Method context and the linked Impacket class appear
 in the commentary instead of a separate Technical details section. Narratives
 explain context and risk before the operator's method and observed results.
-Limitations follow the affected-controller list as a closing note.
+Signing and channel-binding limitations follow the affected-controller list
+as a closing note. The anonymous finding states that returned accounts confirm
+enumeration beyond bind acceptance, without a separate routine note; captured
+probe errors remain visible when present.
 
 Anonymous enumeration is marked as permitted only when the search returns
 user entries. A successful zero-result search or an explicit search rejection

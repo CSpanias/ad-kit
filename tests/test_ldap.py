@@ -499,7 +499,10 @@ def test_ldap_findings_describe_methods_and_counted_results(monkeypatch, count, 
     assert f"{count_word} {abbreviation} returned responses consistent" in format_paragraphs(
         by_id["LDAP-002"].commentary
     )
-    assert f"{count_word} {noun} permitted anonymous LDAP binds and returned user accounts:" in (
+    assert (
+        f"{count_word} {noun} permitted anonymous LDAP binds and returned user accounts, "
+        "confirming that anonymous access extended to user enumeration:"
+    ) in (
         format_paragraphs(by_id["LDAP-003"].commentary)
     )
     for finding in findings:
@@ -522,14 +525,18 @@ def test_ldap_findings_describe_methods_and_counted_results(monkeypatch, count, 
         assert "domain controller (DC)" in format_paragraphs(paragraphs[paragraph_index])
         assert "domain controller" not in paragraphs[-1].casefold()
     assert "NT LAN Manager (NTLM)" in format_paragraphs(by_id["LDAP-002"].commentary)
+    signing_remediation = format_paragraphs(by_id["LDAP-001"].remediation)
+    assert "affected domain controllers (DCs)" in signing_remediation
+    assert "- Configure DCs to require LDAP signing" in signing_remediation
+    assert "Signing does not encrypt" not in by_id["LDAP-001"].commentary
+    for finding_id in ("LDAP-001", "LDAP-002"):
+        assert "or privilege escalation." in format_paragraphs(by_id[finding_id].commentary)
     remediation = format_paragraphs(by_id["LDAP-002"].remediation)
     assert "affected domain controllers (DCs)" in remediation
     assert "- Configure the DC channel binding policy" in remediation
-    assert "bind acceptance to user-account enumeration" in (
-        format_paragraphs(by_id["LDAP-003"].commentary_note)
-    )
+    assert not by_id["LDAP-003"].commentary_note
     assert "`When Supported` only as an interim measure" in by_id["LDAP-002"].remediation
-    assert "These searches were read-only:" in render_html(findings)
+    assert "These searches were read-only:" not in render_html(findings)
 
 
 def test_ldap_parallel_controllers_keep_evidence_and_incomplete_results(monkeypatch):

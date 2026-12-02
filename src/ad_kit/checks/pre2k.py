@@ -28,6 +28,7 @@ from ad_kit.core.checks import CheckEvidence, append_captured_evidence, get_evid
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
+from ad_kit.core.util import count_form, count_text
 from ad_kit.reporting.results import record_incomplete
 
 _ERRORS = (
@@ -202,10 +203,14 @@ def pre2k_check(
     findings: list[Finding] = []
     if results["tgt_obtained"]:
         finding = load_finding("pre2k", "PRE2K-001")
+        successful_count = sum(
+            status == "Successful" for status in results["account_tgts"].values()
+        )
         format_counted_commentary(
             finding, len(accounts), "account", "accounts", operator=username,
+            successful_count=count_text(successful_count),
+            successful_subject=count_form(successful_count, "account", "accounts"),
         )
-        finding.commentary_note_after_evidence = True
         if len(accounts) == 1:
             finding.evidence.append(f"Pre-created computer account `{accounts[0]}` was identified.")
         elif len(accounts) > 1:

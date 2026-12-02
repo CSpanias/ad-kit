@@ -85,8 +85,7 @@ ASREP-002:
 
   commentary: |
     The assessment identified {count} {subject} configured without Kerberos
-    pre-authentication and belonging to monitored privileged Active Directory
-    groups.
+    pre-authentication and belonging to privileged Active Directory groups.
 
     The operator used Impacket's `GetNPUsers.py`
     ([https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py](https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py))
@@ -99,7 +98,7 @@ ASREP-002:
     authentication material may be obtained without authenticating as the
     affected account, and a recovered password could provide access to
     permissions assigned through the account's group memberships. Membership
-    in a monitored group does not necessarily mean the account has domain-wide
+    in a privileged group does not necessarily mean the account has domain-wide
     administrative rights; the effective permissions should be reviewed.
 
   commentary_note: |

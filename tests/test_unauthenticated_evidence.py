@@ -316,7 +316,7 @@ def test_tombstone_screenshot_shows_readable_objects_without_query_noise(
     assert not finding.technical_details
     assert finding.evidence_table.rows == [("DC1", str(object_count))]
     assert not finding.show_evidence
-    assert step.wide and not step.wrap
+    assert step.wide and step.wrap
     count = "one deleted object" if object_count == 1 else "seven deleted objects"
     assert f"The `DC1` DC returned {count}." in finding.commentary
     assert ("(+2 more deleted objects)" in step.output) == (object_count == 7)

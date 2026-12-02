@@ -275,7 +275,7 @@ def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(
     privileged.run_kerberoast_checks("password")
 
     step = finding.screenshot_steps[0]
-    assert step.table is None
+    assert step.table is None and step.wide and not step.wrap
     assert "Account: freya\nSPN: HTTP/server" in step.output
     assert "HTTP/other" not in step.output and "secret-material" not in step.output
     assert "ticket request failed" in step.output
@@ -286,7 +286,7 @@ def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(
     assert "could not be fully assessed" in finding.commentary_note
     assert not finding.technical_details
     report = render_html([finding])
-    assert 'class="screenshot-card screenshot-card--probe"' in report
+    assert 'class="screenshot-card screenshot-card--wide screenshot-card--probe"' in report
     for highlighted in ("ADKIT.TEST\\freya", "ADKIT.TEST\\poppy",
                         "Domain Admins", "Enterprise Admins"):
         assert f'<mark class="screenshot-proof">{highlighted}</mark>' in report
@@ -312,7 +312,7 @@ def test_adcs_excerpt_keeps_only_esc_specific_proof_fields():
 
 
 @pytest.mark.parametrize("esc", ["ESC1", "ESC8", "ESC15"])
-@pytest.mark.parametrize("diagnostic_stream", ["stdout", "stderr", "banner-only"])
+@pytest.mark.parametrize("diagnostic_stream", ["stdout", "stderr", "web-stderr", "banner-only"])
 def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
     monkeypatch, esc, diagnostic_stream,
 ):
@@ -336,15 +336,18 @@ def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
     retry = "[!] Failed to connect to remote registry. Service should be starting now. Trying again..."
     diagnostic = (
         "[!] Error checking web enrollment: timed out (login-secret)"
-        if diagnostic_stream == "stdout"
+        if diagnostic_stream in {"stdout", "web-stderr"}
         else "[!] Could not retrieve optional configuration: login-secret"
     )
     output = retry + "\n" + output
     if diagnostic_stream == "stdout":
         output += diagnostic + "\n"
-    stderr = banner + ("\n" + diagnostic if diagnostic_stream == "stderr" else "")
+    stderr = banner + (
+        "\n" + diagnostic if diagnostic_stream in {"stderr", "web-stderr"} else ""
+    )
     findings = []
     records = []
+    incomplete = []
 
     def run(name, _command):
         record = CheckEvidence(name, ["certipy", "find"], output, stderr)
@@ -358,6 +361,7 @@ def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
     })
     monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
     monkeypatch.setattr(privileged, "record_findings", findings.extend)
+    monkeypatch.setattr(privileged, "record_incomplete", lambda *args: incomplete.append(args))
     privileged.run_adcs_checks("login-secret")
     finding, = findings
     step, = finding.screenshot_steps
@@ -371,11 +375,40 @@ def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
     assert "login-secret" not in step.output
     assert "login-secret" not in finding.commentary_note
     assert banner not in finding.commentary_note and retry not in finding.commentary_note
-    assert ("Certipy also reported:" in finding.commentary_note) == (diagnostic_stream != "banner-only")
-    if diagnostic_stream != "banner-only":
+    assert ("Certipy also reported:" in finding.commentary_note) == (diagnostic_stream == "stderr")
+    if diagnostic_stream == "stderr":
         assert diagnostic.replace("login-secret", "[REDACTED]") in finding.commentary_note
+    if diagnostic_stream in {"stdout", "web-stderr"}:
+        assert "Error checking web enrollment" not in finding.commentary_note
+        assert incomplete == [(
+            "AD CS web enrollment", "dc", diagnostic.replace("login-secret", "[REDACTED]"),
+        )]
+    else:
+        assert not incomplete
     assert f"`TestObject` as {'potentially ' if esc == 'ESC15' else ''}affected" in finding.commentary
     assert records[0].stdout == output and records[0].stderr == stderr
     assert not finding.technical_details
     assert finding.commentary_note_after_evidence
     assert "screenshot-card--probe" in render_html([finding])
+
+
+def test_adcs_web_enrollment_error_is_recorded_without_findings(monkeypatch):
+    gaps = []
+    monkeypatch.setattr(privileged, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "tester", "domain": "example.test",
+    })
+    monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(privileged, "record_findings", lambda *_args: None)
+    monkeypatch.setattr(privileged, "record_incomplete", lambda *args: gaps.append(args))
+
+    def check(*_args):
+        append_captured_evidence([CheckEvidence(
+            "adcs-find", [], "[!] Error checking web enrollment: timed out", "",
+        )])
+        return {}, []
+
+    monkeypatch.setattr(privileged, "adcs_check", check)
+    privileged.run_adcs_checks("password")
+    assert gaps == [(
+        "AD CS web enrollment", "dc", "[!] Error checking web enrollment: timed out",
+    )]

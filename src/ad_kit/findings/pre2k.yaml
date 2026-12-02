@@ -27,15 +27,13 @@ PRE2K-001:
     Impacket's `getKerberosTGT`
     ([https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py](https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py))
     was then used to request a Ticket Granting Ticket (TGT) for each candidate
-    using the legacy password convention. At least one request succeeded.
+    using the legacy password convention. A TGT was successfully obtained
+    for {successful_count} computer {successful_subject}.
 
     Successful TGT acquisition demonstrated domain authentication using a
     predictable machine credential. The resulting access could support
     directory reconnaissance or further attacks, depending on the affected
     account's permissions.
-
-  commentary_note: |
-    The acquired tickets were not used to attempt privilege escalation.
 
   remediation: |
     To mitigate the risk associated with pre-Windows 2000 computer account

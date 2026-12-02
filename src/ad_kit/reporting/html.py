@@ -222,7 +222,7 @@ def _screenshot_cards(finding: Finding, *, for_image: bool = False) -> list[str]
                     step.table for step in group
                 ) else ""
                 style = f' style="width:{width}px;max-width:none{minimum}"'
-            elif for_image and any(step.table for step in group):
+            elif for_image and any(not step.wrap or step.table for step in group):
                 style = ' style="max-width:none"'
             elif any(not step.wrap or step.table for step in group):
                 # Unwrapped output and tables must not be clamped by the card's

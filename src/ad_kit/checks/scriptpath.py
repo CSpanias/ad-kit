@@ -33,7 +33,7 @@ from ad_kit.checks.smb import _resolve_host
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotEvidence
 from ad_kit.core.findings import load_finding
-from ad_kit.core.util import count_form, track_items
+from ad_kit.core.util import count_form, count_text, track_items
 
 STATUS_ACCESS_DENIED = 0xC0000022
 STATUS_OBJECT_NAME_NOT_FOUND = 0xC0000034
@@ -484,7 +484,11 @@ def scriptpath_check(
 
     if writable_results:
         finding = load_finding("scriptpath", "SCRIPT-001")
-        finding.commentary = finding.commentary.format(operator=username)
+        finding.commentary = finding.commentary.format(
+            operator=username,
+            writable_count=count_text(len(writable_results)),
+            writable_subject=count_form(len(writable_results), "assignment", "assignments"),
+        )
         finding.commentary_note_after_evidence = True
         for result in writable_results:
             finding.affected_assets.append(result["resolved_path"])

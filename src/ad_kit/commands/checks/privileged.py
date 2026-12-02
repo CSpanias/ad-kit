@@ -44,7 +44,7 @@ from ad_kit.core.findings import (
     load_finding_definition,
 )
 from ad_kit.core.util import count_form, escape_evidence_value, progress, require_session
-from ad_kit.reporting.results import record_findings
+from ad_kit.reporting.results import record_findings, record_incomplete
 
 from .credentials import authenticate_standard_user
 
@@ -458,7 +458,7 @@ def run_privileged_group_checks(
                     r"Object type \(GUID\)\s*:\s*(?P<hl>.*DS-Replication.*)$",
                     r"Access mask\s*:\s*(?P<hl>.*(?:GenericAll|FullControl).*)$",
                 ),
-                wide=True, wrap=False,
+                wide=True,
             ))
     record_findings(replication_findings)
 
@@ -780,6 +780,8 @@ def run_kerberoast_checks(
                                 for row in group_rows
                             ),
                         ),
+                        wide=finding.id == "KERB-002",
+                        wrap=finding.id != "KERB-002",
                     )
                 )
         notes = [finding.commentary_note] if finding.commentary_note else []
@@ -892,6 +894,18 @@ def run_adcs_checks(
             out.append(line)
         return "\n".join(out)
 
+    web_enrollment_errors = set()
+    for record in evidence:
+        if record.name == "adcs-find":
+            for line in (record.stdout + "\n" + record.stderr).splitlines():
+                if re.match(r"^\s*(?:\[!\]\s*)?Error checking web enrollment\b", line, re.I):
+                    error = line.strip()
+                    web_enrollment_errors.add(
+                        error.replace(std_pass, "[REDACTED]") if std_pass else error
+                    )
+    for error in sorted(web_enrollment_errors):
+        record_incomplete("AD CS web enrollment", session_data["dc_ip"], error)
+
     for finding in findings:
         assets = _table_names(finding)
         adcs_evidence_table = finding.evidence_table
@@ -937,6 +951,10 @@ def run_adcs_checks(
                     line, re.IGNORECASE,
                 )
             ] + [line.strip() for line in stderr.splitlines() if line.strip()]
+            diagnostics = [
+                line for line in diagnostics
+                if not re.match(r"^(?:\[!\]\s*)?Error checking web enrollment\b", line, re.I)
+            ]
             if diagnostics:
                 diagnostic = "\n".join(dict.fromkeys(diagnostics))
                 finding.commentary_note = (
@@ -1054,19 +1072,21 @@ def run_ldap_info_checks(
 
     if attributes:
         finding = load_finding("ldap_info", "LDAPINFO-001")
-        definitions = load_finding_definition("ldap_info", "LDAPINFO-001")["settings"]
-        remediation = []
+        definition = load_finding_definition("ldap_info", "LDAPINFO-001")
+        definitions = definition["settings"]
         references = []
         for attribute in ("description", "info", "userPassword", "unixUserPassword"):
             if attribute not in attributes:
                 continue
             content = definitions[attribute]
-            remediation.append("- " + content["remediation"])
             references.extend(content["references"])
         finding.commentary = finding.commentary.format(
             operator=_inline_code(session_data["standard_user"]),
         )
-        finding.remediation = finding.remediation.strip() + "\n\n" + "\n".join(remediation)
+        if attributes & {"userPassword", "unixUserPassword"}:
+            finding.remediation = (
+                finding.remediation.strip() + " " + definition["password_remediation"]
+            )
         finding.references = list(dict.fromkeys(references))
         finding.evidence_table = EvidenceTable(
             "The following LDAP "

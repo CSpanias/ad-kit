@@ -39,23 +39,22 @@ LDAPINFO-001:
     - Validate the flagged values and their operational purpose before making changes.
     - Establish guidance on appropriate attribute use and include readable
       descriptive and password-related attributes in periodic reviews.
+    - Review flagged attribute values, remove credentials and other sensitive
+      information where unnecessary, and rotate exposed credentials where appropriate.
 
+  password_remediation: "Before modifying password-related attributes, review their access permissions and application dependencies."
   settings:
     description:
-      remediation: "Review the flagged `description` values and remove credentials and other sensitive information that should not be stored there."
       references:
         - "[MITRE - Account Discovery](https://attack.mitre.org/techniques/T1087/)"
     info:
-      remediation: "Review the flagged `info` values and remove credentials and other sensitive information that should not be stored there."
       references:
         - "[MITRE - Account Discovery](https://attack.mitre.org/techniques/T1087/)"
     userPassword:
-      remediation: "Investigate the returned `userPassword` values, their access permissions, and any application dependencies. Remove unnecessary data and rotate exposed credentials where appropriate."
       references:
         - "[MITRE - Unsecured Credentials: Credentials In Files](https://attack.mitre.org/techniques/T1552/001/)"
         - "[Microsoft - Controlling Access to Objects and Their Properties](https://learn.microsoft.com/en-us/windows/win32/ad/controlling-access-to-objects-and-their-properties)"
     unixUserPassword:
-      remediation: "Investigate the returned `unixUserPassword` values, their access permissions, and any application dependencies. Remove unnecessary data and rotate exposed credentials where appropriate."
       references:
         - "[MITRE - Unsecured Credentials: Credentials In Files](https://attack.mitre.org/techniques/T1552/001/)"
         - "[Microsoft - Controlling Access to Objects and Their Properties](https://learn.microsoft.com/en-us/windows/win32/ad/controlling-access-to-objects-and-their-properties)"

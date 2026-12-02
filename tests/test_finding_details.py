@@ -63,7 +63,7 @@ def test_roasting_report_text_distinguishes_capture_and_discovery(category, find
         assert "password recovery was not" in finding.commentary_note
         assert finding.commentary_note.startswith("Offline password cracking")
         assert "Screenshot evidence" not in finding.commentary_note
-    assert "Offline" in finding.commentary_note
+    assert "offline" in finding.commentary_note.lower()
     assert "the following actions are recommended" not in finding.remediation
     assert all(" - " in parse_reference_link(ref)[0] for ref in finding.references)
 
@@ -121,6 +121,9 @@ def test_kerberoast_parses_names_not_spns_and_ignores_other_output(monkeypatch, 
     assert "identified one privileged account with registered SPNs" in (
         " ".join(findings[1].commentary.split())
     )
+    assert "monitored" not in findings[1].commentary
+    assert "privileged Active Directory groups" in " ".join(findings[1].commentary.split())
+    assert "Captured hash values" not in findings[1].commentary_note
     assert findings[0].evidence_in_commentary
     assert findings[0].evidence_table is not None
     assert findings[0].evidence_table.columns == ("Account", "Privileged Group")
@@ -198,7 +201,7 @@ def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, co
     assert privileged_findings[0].evidence_in_commentary
     assert privileged_findings[0].evidence_table is not None
     assert privileged_findings[0].evidence_table.columns == (
-        "Account", "Monitored Privileged Group(s)"
+        "Account", "Privileged Group(s)"
     )
     assert privileged_findings[0].evidence_table.rows == [
         (account, "Domain Admins") for account in accounts
@@ -210,6 +213,10 @@ def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, co
     assert "<li>user0 (Domain Admins)</li>" in report
     assert f"The assessment identified {count_word} {account_word} configured" in (
         privileged_findings[0].commentary
+    )
+    assert "monitored" not in privileged_findings[0].commentary
+    assert "privileged Active Directory groups" in " ".join(
+        privileged_findings[0].commentary.split()
     )
 
 
@@ -240,7 +247,7 @@ def test_asrep_privileged_membership_uses_table_not_raw_screenshot(monkeypatch):
         "ASREP-002", "Privileged AS-REP", "Comment", "Fix",
         evidence_table=EvidenceTable(
             "The following privileged accounts were identified:",
-            ("Account", "Monitored Privileged Group(s)"),
+            ("Account", "Privileged Group(s)"),
             [("alice", "Domain Admins")],
         ),
         evidence_in_commentary=True,
@@ -276,7 +283,7 @@ def test_password_account_commentary_uses_actual_count(
     accounts = [f"user{i}" for i in range(count)]
     monkeypatch.setattr(password_not_required, "query_password_flag_accounts", lambda *_args: accounts)
     _, findings = password_not_required.password_not_required_check("dc", "user", "password", "example.test")
-    assert f"{count_word} enabled user {noun}" in findings[0].commentary
+    assert f"{count_word} enabled {noun}" in findings[0].commentary
 
 
 def _raise(error):
@@ -323,6 +330,8 @@ def test_pre2k_commentary_counts_identified_accounts(
     assert "authenticated as `user` (standard user)" in findings[0].commentary
     assert "recent password change" not in findings[0].commentary
     assert "Ticket Granting Ticket (TGT)" in findings[0].commentary
+    assert f"for {count_word} computer {noun}" in findings[0].commentary
+    assert not findings[0].commentary_note
     assert "A Kerberos TGT was successfully" in findings[0].evidence[-1]
 
 
@@ -349,11 +358,12 @@ def test_pre2k_attributes_ticket_results_to_each_account(monkeypatch, tmp_path):
     monkeypatch.setattr(pre2k, "getKerberosTGT", request)
     incomplete = []
     monkeypatch.setattr(pre2k, "record_incomplete", lambda *args: incomplete.append(args))
-    results, _ = pre2k.pre2k_check("dc", "user", "password", "example.test")
+    results, findings = pre2k.pre2k_check("dc", "user", "password", "example.test")
     assert results["account_tgts"] == {
         "first": "Successful", "second": "Error", "third": "Successful"
     }
     assert results["accounts"] == ["FIRST$", "SECOND$", "THIRD$"]
+    assert "for two computer accounts" in findings[0].commentary
     assert requests[0] == ("first", "first", "example.test", {"kdcHost": "dc"})
     assert len(requests) == 3 and incomplete[0][0] == "Pre2K TGT acquisition"
 
@@ -1626,7 +1636,10 @@ def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
     assert "authenticated as `user` (standard user) over SMB" in findings[1].commentary
     assert "Active Directory (AD)" not in findings[0].commentary
     assert "Active Directory environments" in findings[0].commentary
-    assert findings[0].commentary_note == "The probe did not create files."
+    assert "does not conclusively establish group membership" in " ".join(
+        findings[0].commentary_note.split()
+    )
+    assert "No files were created or modified" in findings[0].commentary_note
     assert findings[0].commentary_note_after_evidence
     assert findings[1].commentary_note_after_evidence
     assert findings[0].remediation.startswith(
@@ -1646,7 +1659,7 @@ def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
     assert "<li>WS01</li>" in report
     assert "<li>DC01</li>" in report
     assert report.index("<li>WS01</li>") < report.index(
-        "<strong>Note</strong>: The probe did not create files."
+        "<strong>Note</strong>: Access to the ADMIN$ share indicates"
     )
 
 
@@ -1693,8 +1706,10 @@ def test_local_admin_screenshot_shows_share_connection(monkeypatch):
         "(indicates local administrator access)</mark>"
     ) in screenshot
     assert not findings[0].technical_details
-    assert findings[0].commentary_note == "The probe did not create files."
-    assert "<strong>Note</strong>: The probe did not create files." in report
+    assert "no administrative functionality was exercised" in " ".join(
+        findings[0].commentary_note.split()
+    )
+    assert "<strong>Note</strong>: Access to the ADMIN$ share indicates" in report
 
 
 @pytest.mark.parametrize("kind", ["local_admin", "adcs", "pre2k", "tombstone"])
@@ -2021,8 +2036,8 @@ def test_builtin_account_screenshots_show_readable_verified_status(
         assert combined.commentary.count("Active Directory includes built-in") == 1
         assert combined.commentary.count("`RenamedAdmin` (RID 500)") == 1
         assert combined.commentary.index("The operator") < combined.commentary.index(
-            "An enabled `Guest` account"
-        ) < combined.commentary.index("Compromise of the built-in")
+            "Compromise of the built-in"
+        ) < combined.commentary.index("An enabled `Guest` account")
         assert combined.evidence_table is None
         page, = screenshot_card_image_pages(combined)
         assert "Account: Guest (RID 501)" in page

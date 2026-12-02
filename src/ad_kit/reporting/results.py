@@ -134,24 +134,26 @@ def _fold_builtin_accounts(findings: list[Finding]) -> list[Finding]:
     combined = replace(
         guest,
         id="PRIV-003-004",
-        title="Built-in Guest and Administrator Accounts Enabled",
+        title="Built-in Administrator and Guest Accounts Enabled",
         commentary="\n\n".join(dict.fromkeys(
             paragraph.strip()
-            for finding in (guest, administrator)
+            for finding in (administrator, guest)
             for paragraph in finding.commentary.strip().split("\n\n")
             if paragraph.strip()
         )),
         commentary_note=definition["combined_note"],
-        remediation=definition["combined_remediation"].strip() + "\n" + guidance["remediation"],
-        references=list(dict.fromkeys([*guest.references, *administrator.references])),
+        remediation=definition["combined_remediation"].format(
+            admin_guidance=guidance["remediation"]
+        ).strip(),
+        references=list(dict.fromkeys([*administrator.references, *guest.references])),
         evidence_table=None,
         show_evidence=False,
         technical_details="\n\n".join(dict.fromkeys(filter(
-            None, (guest.technical_details, administrator.technical_details)
+            None, (administrator.technical_details, guest.technical_details)
         ))),
         screenshot_steps=[
             replace(step, new_card=False)
-            for finding in (guest, administrator)
+            for finding in (administrator, guest)
             for step in finding.screenshot_steps
         ],
     )

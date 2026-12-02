@@ -292,8 +292,12 @@ def test_ldap_info_finding_covers_only_observed_attributes(
         assert output.index("  userPassword:") < output.index("Account: bob")
     assert all("password note" not in cell and "example" not in cell
                for row in table.rows for cell in row)
-    for attribute in ("description", "info", "userPassword", "unixUserPassword"):
-        assert (f"`{attribute}`" in finding.remediation) == (attribute in attributes)
+    assert "\n\n- " in finding.remediation
+    assert "\n\n- " not in finding.remediation.split("\n\n- ", 1)[1]
+    assert "rotate exposed credentials" in finding.remediation
+    assert ("Before modifying password-related attributes" in finding.remediation) == bool(
+        attributes & {"userPassword", "unixUserPassword"}
+    )
     assert "The following attribute types" not in finding.commentary
     assert "\n- " not in finding.commentary
     assert len(finding.references) == len(set(finding.references))

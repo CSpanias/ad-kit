@@ -28,6 +28,8 @@ and connects to the `ADMIN$` share. Successful access is treated as an
 indicator of local administrator rights; no files are created. Because share
 access control lists (ACLs) and remote-access restrictions can vary, neither access nor its absence is
 absolute proof.
+The member-system finding's note explains this limitation and confirms that
+no files were created or modified and no administrative functionality was exercised.
 
 A denied `ADMIN$` connection means the account is not treated
 as a local administrator on that host and is not recorded as a coverage gap. A

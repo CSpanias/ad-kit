@@ -4,7 +4,7 @@ SCRIPT-001:
 
   commentary: |
     Active Directory can use the `scriptPath` attribute to run an assigned
-    script when a user signs in, typically from the NETLOGON share. Because
+    script when a user signs in, typically from the `NETLOGON` share. Because
     these scripts execute in the user's security context, their contents
     must be protected from changes by unauthorised accounts.
 
@@ -14,7 +14,8 @@ SCRIPT-001:
     to enumerate assigned script paths. Using `SMBConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
     over Server Message Block (SMB), the operator then requested write and
-    append handles to the resolved files. At least one request was granted.
+    append handles to the resolved files. Write or append access was granted
+    for {writable_count} script {writable_subject}.
 
     An attacker with this access could alter a script so that its commands
     run when an assigned user next signs in. Where that user has greater

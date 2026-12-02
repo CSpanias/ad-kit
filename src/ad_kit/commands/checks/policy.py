@@ -554,7 +554,7 @@ def run_password_policy_checks(
         )
         if pso is resultant_pso:
             details = (
-                f"Fine-grained password policy `{name}` was the resultant policy "
+                f"A fine-grained password policy (FGPP) named `{name}` was the resultant policy "
                 f"for testing account `{user}`"
             )
             if pso.applies_to:
@@ -1056,7 +1056,26 @@ def run_maq_checks(
     if maq > 0:
 
         finding = load_finding("maq", "MAQ-001")
-        finding.commentary = finding.commentary.format(operator=session_data["standard_user"])
+        if not maq_results["machine_created"]:
+            cleanup_description = (
+                "Account creation was not confirmed, so authentication and cleanup "
+                "were not attempted."
+            )
+        elif not maq_results["machine_deleted"]:
+            cleanup_description = (
+                "The account was not removed using the standard user account and "
+                "required manual cleanup."
+            )
+        elif maq_results["cleanup_method"] == "Domain Administrator":
+            cleanup_description = (
+                "The account was removed using a Domain Administrator account "
+                "after standard user cleanup failed."
+            )
+        else:
+            cleanup_description = "The account was removed using the standard user account."
+        finding.commentary = finding.commentary.format(
+            operator=session_data["standard_user"], cleanup_description=cleanup_description,
+        )
         finding.commentary_note_after_evidence = True
         finding.evidence_in_commentary = True
         finding.evidence_introduction = (
@@ -1102,7 +1121,7 @@ def run_maq_checks(
 
                 finding.evidence.append(
                     "The machine account was successfully removed using the "
-                    "creating account."
+                    "standard user account."
                 )
 
         elif maq_results["machine_created"]:
@@ -1156,6 +1175,7 @@ def run_maq_checks(
                     output = output.replace(std_pass, "[REDACTED]")
                 screenshot_steps.append(ScreenshotStep(
                     title, output,
+                    wrap=title != "1. Checking MAQ",
                     highlights=(
                         r"^ms-DS-MachineAccountQuota: \d+$",
                         (
@@ -1321,6 +1341,7 @@ def run_dns_checks(
                     output = output.replace(std_pass, "[REDACTED]")
                 screenshot_steps.append(ScreenshotStep(
                     title, output,
+                    wrap=record.name != "dns-record-create",
                     highlights=(
                         r"successfully added", r"successfully removed",
                         r"^Result: (?P<hl>confirmed)$",
@@ -1370,7 +1391,6 @@ def run_pre2k_checks(
 
     for finding in findings:
         finding.evidence_in_commentary = True
-        finding.commentary_note_after_evidence = True
         finding.evidence_introduction = (
             "The following proof-of-concept evidence records TGT acquisition and LDAP "
             "authentication validation:"

@@ -55,8 +55,9 @@ The finding explains directory attribute access and its risks before describing
 the operator's authenticated search. The operator's username and linked
 Impacket class appear in the commentary, with limitations after the evidence
 as a closing note instead of a separate Technical details section.
-Remediation uses an introduction followed by general and attribute-specific
-action bullets.
+Remediation uses an introduction followed by action bullets. Where password
+attributes are returned, it also advises reviewing their permissions and
+application dependencies before changes.
 
 ## How it works
 
@@ -66,9 +67,10 @@ and [`info`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-info)
 fields that include passwords, account details, or infrastructure information.
 The [`userPassword`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-userpassword)
 and [`unixUserPassword`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-unixuserpassword)
-attributes can expose
-password or hash values to authenticated users depending on the directory
-configuration and its access controls. Keyword matches and returned
+attributes can expose password or hash values to authenticated users depending
+on the directory configuration and its access controls. `userPassword` can
+also be used for password modification in supported configurations, so its
+role and dependencies should be checked before modifying it. Keyword matches and returned
 password-attribute values require review; they do not prove that usable
 credentials were exposed.
 
@@ -85,7 +87,7 @@ exposed directly.
 | LDAPINFO-001 | Sensitive Information Stored in LDAP Attributes |
 
 The single finding identifies the attributes returned by the check and
-provides attribute-specific commentary and recommendations.
+provides additional guidance when password attributes are returned.
 
 ## Tooling
 

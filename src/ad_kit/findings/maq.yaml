@@ -37,21 +37,22 @@ MAQ-001:
     Where creation succeeded, authentication was attempted using
     `SMBConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
-    over Server Message Block (SMB), followed by an attempt to remove the account.
+    over Server Message Block (SMB). {cleanup_description}
 
   commentary_note: |
     No delegation or privilege-escalation attack was attempted.
 
   remediation: |
-    Configure the domain Machine Account Quota (MAQ) to zero unless there is a
-    documented operational requirement for non-administrative users to join 
-    devices to the domain.
+    To restrict unnecessary machine-account creation:
 
-    Where delegated workstation provisioning is required, the ability to create 
-    computer accounts should be restricted to specific administrative groups 
-    rather than granted broadly to authenticated users.
+    - Configure the domain Machine Account Quota (MAQ) to zero unless there is a
+      documented operational requirement for non-administrative users to join
+      devices to the domain.
+    - Where delegated workstation provisioning is required, restrict the ability
+      to create computer accounts to specific administrative groups rather
+      than granting it broadly to authenticated users.
 
-    Prior to implementation, review existing device provisioning processes to 
+    Prior to implementation, review existing device provisioning processes to
     ensure they do not rely on MAQ functionality.
 
   references:

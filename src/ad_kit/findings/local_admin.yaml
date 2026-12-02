@@ -34,7 +34,11 @@ LA-001:
     attack surface available to adversaries and commonly contributes to
     privilege escalation paths within Active Directory environments.
 
-  commentary_note: The probe did not create files.
+  commentary_note: |
+    Access to the ADMIN$ share indicates local administrator access, but does not
+    conclusively establish group membership because share permissions and
+    remote-access restrictions can vary. No files were created or modified,
+    and no administrative functionality was exercised.
 
   remediation: |
     To reduce the risks associated with excessive local administrative

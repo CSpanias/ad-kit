@@ -175,7 +175,7 @@ def asreproast_privileged_check(
         finding.evidence_table = EvidenceTable(
             "The following privileged accounts were configured without Kerberos "
             "pre-authentication:",
-            ("Account", "Monitored Privileged Group(s)"),
+            ("Account", "Privileged Group(s)"),
             [
                 (account, ", ".join(groups[account.casefold()]))
                 for account in privileged_accounts

@@ -19,15 +19,14 @@ LDAP-001:
     clients and access directory information in Active Directory environments.
     LDAP signing protects the integrity of supported LDAP communications by
     allowing clients and servers to detect changes to messages in transit.
-    Signing does not encrypt the contents of those messages.
 
     A domain controller (DC) that does not require signing can accept unsigned
     authenticated binds and simple binds over unencrypted connections. An
     attacker positioned on the network may be able to tamper with unsigned
     traffic or relay another user's authentication to the directory service.
     Depending on the account's privileges and other security controls,
-    successful exploitation could lead to unauthorised access or changes to
-    directory information.
+    successful exploitation could lead to unauthorised access, changes to
+    directory information, or privilege escalation.
 
     The operator used Impacket's `LDAPConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
@@ -41,13 +40,13 @@ LDAP-001:
 
   remediation: |
     Require Lightweight Directory Access Protocol (LDAP) signing on affected
-    domain controllers and, where appropriate, across the environment:
+    domain controllers (DCs) and, where appropriate, across the environment:
 
     - Identify applications, services, and devices that use unsigned LDAP
       binds or unencrypted simple binds, and assess their compatibility.
     - Update clients to use signed authentication or appropriately secured
       LDAP connections before enforcing the setting.
-    - Configure domain controllers to require LDAP signing, using Group
+    - Configure DCs to require LDAP signing, using Group
       Policy where appropriate.
     - Validate the effective configuration and test dependent services after
       changes. Review directory service events to identify remaining
@@ -73,8 +72,8 @@ LDAP-002:
     When channel binding is not enforced, an attacker who can obtain or
     intercept suitable authentication may be able to relay it to an LDAP
     service over TLS. Depending on the account's privileges and other security
-    controls, successful relay could lead to unauthorised access or changes
-    to directory information.
+    controls, successful relay could lead to unauthorised access, changes
+    to directory information, or privilege escalation.
 
     The operator used Impacket's `LDAPConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
@@ -134,13 +133,7 @@ LDAP-003:
     to establish NTLM/SASL LDAP sessions with an empty username and password
     and perform paged searches for user accounts. During the assessment,
     {count} {subject} permitted anonymous LDAP binds and returned user
-    accounts:
-
-  commentary_note: |
-    The returned user entries confirmed that anonymous access extended beyond
-    bind acceptance to user-account enumeration. These searches were read-only:
-    no directory objects or attribute values were modified, and access to
-    other object types or the ability to modify directory data was not assessed.
+    accounts, confirming that anonymous access extended to user enumeration:
 
   remediation: |
     Restrict anonymous Lightweight Directory Access Protocol (LDAP) access to

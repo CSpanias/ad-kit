@@ -64,7 +64,8 @@ ad-kit:
   The findings report the observed account names, and Administrator guidance
   depends on whether its name matches the English default. This comparison does not establish whether
   an account was renamed from a localised default name.
-  When both accounts are enabled, the HTML report and screenshot combine them;
+  When both accounts are enabled, the HTML report and screenshot combine them
+  with Administrator first;
   JSON and SureFormat retain their separate finding IDs.
 - Reads the domain DACL with
   [`dacledit.py`](https://github.com/fortra/impacket/blob/master/examples/dacledit.py)
@@ -72,8 +73,11 @@ ad-kit:
   `GenericAll` on the domain object. Each trustee is looked up by SID, and
   confirmed disabled user and computer accounts are excluded. Group trustees
   remain included because groups do not have an enabled/disabled account
-  status. Failed or unreadable status lookups are recorded as incomplete;
+  status. DCSync abuses replication rights to request directory secrets.
+  Failed or unreadable status lookups are recorded as incomplete;
   those trustees remain visible with an unknown status.
+  Long DACL evidence lines wrap within the report card so that their contents
+  remain visible.
 
 Previously saved expected trustee SIDs remain excluded for resolved trustees
 other than `Cisco_Connector`; the check no longer prompts for selections.

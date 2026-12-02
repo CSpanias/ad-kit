@@ -49,7 +49,7 @@ _DETAILS = {
         "offline password cracking",
     ),
     "ASREP-002": (
-        "affected accounts in monitored privileged groups",
+        "affected accounts in privileged groups",
         "unauthorised access if privileged credentials are recovered",
     ),
     "KERB-001": ("accounts associated with service principal names", "offline password cracking"),
@@ -77,8 +77,8 @@ _DETAILS = {
     "PRIV-003": ("an enabled built-in Guest account", "unattributed access where permitted"),
     "PRIV-004": ("an enabled built-in Administrator account", "high-impact account compromise"),
     "PRIV-003-004": (
-        "enabled built-in Guest and Administrator accounts",
-        "unattributed access or high-impact account compromise",
+        "enabled built-in Administrator and Guest accounts",
+        "high-impact account compromise or unattributed access",
     ),
     "PRIV-005": ("unexpected directory replication rights", "exposure of directory credentials"),
     "LA-001": (
@@ -115,7 +115,7 @@ _ACTIONS = {
     "PRIV-001": "review privileged group membership",
     "PRIV-003": "restrict unnecessary Guest access",
     "PRIV-004": "protect the built-in Administrator account",
-    "PRIV-003-004": "restrict unnecessary Guest access and protect the built-in Administrator",
+    "PRIV-003-004": "protect the built-in Administrator and restrict unnecessary Guest access",
     "PRIV-005": "review and restrict unnecessary directory replication rights",
     "LA-001": "restrict unnecessary administrative access to affected systems",
     "LA-002": "restrict unnecessary administrative access to domain controllers",
@@ -148,19 +148,31 @@ def group_introduction(topic: str, findings: list[Finding]) -> str:
     """Summarise related findings without assuming unobserved evidence."""
     observations = []
     impacts = []
+    combine_ldap_controls = topic == "LDAP" and {
+        "LDAP-001", "LDAP-002",
+    }.issubset({finding.id for finding in findings})
     for finding in findings:
         observation, impact = _DETAILS.get(
             finding.id,
             (f"the finding '{finding.title}'", "risks to systems, accounts, or data"),
         )
+        if combine_ldap_controls and finding.id in {"LDAP-001", "LDAP-002"}:
+            observation = "LDAP signing and channel binding not being enforced"
+            impact = "authentication relay or traffic tampering"
         if observation not in observations:
             observations.append(observation)
         if impact not in impacts:
             impacts.append(impact)
     topic_name = _TOPICS.get(topic, (topic, topic))[1]
+    observation_text = (
+        " as well as ".join(observations)
+        if combine_ldap_controls and len(observations) == 2
+        and "anonymous LDAP binds" in observations
+        else _join(observations)
+    )
     return (
         f"The assessment identified multiple {topic_name} observations, including "
-        f"{_join(observations)}.\n\n"
+        f"{observation_text}.\n\n"
         f"Depending on the circumstances, these observations could contribute to "
         f"{_join(impacts)}."
     )
@@ -168,8 +180,14 @@ def group_introduction(topic: str, findings: list[Finding]) -> str:
 
 def group_remediation_introduction(topic: str, findings: list[Finding]) -> str:
     """Introduce actions relevant to the findings in a topic."""
+    combine_ldap_controls = topic == "LDAP" and {
+        "LDAP-001", "LDAP-002",
+    }.issubset({finding.id for finding in findings})
     actions = list(dict.fromkeys(
-        _ACTIONS.get(finding.id, "address the identified findings") for finding in findings
+        "enforce LDAP signing and channel binding"
+        if combine_ldap_controls and finding.id in {"LDAP-001", "LDAP-002"}
+        else _ACTIONS.get(finding.id, "address the identified findings")
+        for finding in findings
     ))
     topic_name = _TOPICS.get(topic, (topic, "security"))[1]
     return (

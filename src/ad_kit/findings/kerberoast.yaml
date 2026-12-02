@@ -81,8 +81,8 @@ KERB-002:
     ([https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py](https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py))
     to enumerate Service Principal Names (SPNs) in Active Directory (AD) over
     the Lightweight Directory Access Protocol (LDAP). Correlation of the
-    returned accounts with monitored privileged group memberships identified
-    {count} privileged {subject} with registered SPNs.
+    returned accounts with membership in selected privileged Active Directory
+    groups identified {count} privileged {subject} with registered SPNs.
 
     SPNs are typically assigned to dedicated service accounts and facilitate 
     Kerberos authentication for applications and services. Assigning SPNs to 
@@ -97,7 +97,7 @@ KERB-002:
     Where an SPN is associated with an account holding elevated privileges, 
     successful password recovery may provide an attacker with the permissions
     assigned to that account and a path towards further compromise of the
-    environment. Membership in a monitored group does not by itself establish
+    environment. Privileged-group membership does not by itself establish
     domain-wide administrative access.
 
     SPNs may become associated with privileged accounts through historical 
@@ -107,8 +107,7 @@ KERB-002:
 
   commentary_note: |
     SPN discovery does not confirm that a service ticket was obtained for every
-    listed account. Captured hash values are redacted in screenshot evidence.
-    Offline password cracking was not performed.
+    listed account, and offline password cracking was not performed.
 
   remediation: |
     To reduce the risk of privileged account compromise through Kerberoasting

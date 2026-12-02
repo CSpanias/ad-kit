@@ -186,7 +186,9 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert "successfully added" in preview and "successfully removed" in preview
     assert "standard-secret" not in preview and "admin-secret" not in preview
     creation = recorded[0].screenshot_steps[0]
-    assert all(step.table is None and step.wrap for step in recorded[0].screenshot_steps)
+    assert all(step.table is None for step in recorded[0].screenshot_steps)
+    assert not creation.wrap
+    assert all(step.wrap for step in recorded[0].screenshot_steps[1:])
     assert "$ bloodyAD" in creation.output
     assert "successfully added" in creation.output
     step = next(step for step in recorded[0].screenshot_steps if step.title.startswith("2."))
@@ -735,7 +737,7 @@ def test_screenshot_identifies_resultant_policy_only_for_testing_account(monkeyp
     assert "Resultant evidence:" not in output
     commentary = findings[0].commentary
     assert (
-        "Fine-grained password policy `Strong policy` was the resultant policy "
+        "A fine-grained password policy (FGPP) named `Strong policy` was the resultant policy "
         "for testing account `user`, although no assigned users or groups were reported."
     ) in commentary
     assert "\n\nThe policy contained the following " in commentary

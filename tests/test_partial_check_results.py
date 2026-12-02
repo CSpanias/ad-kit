@@ -125,7 +125,7 @@ def test_builtin_account_findings_combine_only_in_html_and_screenshots(monkeypat
     definition = load_finding_definition("privileged_excessive", "PRIV-004")
     method = definition["account_method"].format(
         operator="tester", account_status=(
-            "the accounts `Guest` (RID 501) and `RenamedAdmin` (RID 500), "
+            "the accounts `RenamedAdmin` (RID 500) and `Guest` (RID 501), "
             "confirming that both were enabled"
         ),
     )
@@ -157,10 +157,22 @@ def test_builtin_account_findings_combine_only_in_html_and_screenshots(monkeypat
     assert "For the Guest account:" not in combined.remediation
     assert "For the Administrator account:" not in combined.remediation
     assert "| Account |" not in format_finding_sections(combined)["Commentary"]
-    assert combined.references == list(dict.fromkeys([*guest.references, *admin.references]))
+    assert combined.references == list(dict.fromkeys([*admin.references, *guest.references]))
+    assert combined.commentary.index("`RenamedAdmin` (RID 500)") < (
+        combined.commentary.index("`Guest` (RID 501)")
+    )
+    assert combined.commentary.index("Compromise of the built-in `Administrator`") < (
+        combined.commentary.index("An enabled `Guest`")
+    )
+    assert combined.remediation.index("Administrator account with") < (
+        combined.remediation.index("Guest account status")
+    )
+    assert combined.remediation.index("Consider disabling the Administrator") < (
+        combined.remediation.index("Guest account status")
+    )
     pages = screenshot_card_image_pages(combined)
     assert len(pages) == 1
-    assert "RID: 501" in pages[0] and "RID: 500" in pages[0]
+    assert pages[0].index("RID: 500") < pages[0].index("RID: 501")
     assert results._fold_builtin_accounts([guest]) == [guest]
     assert results._fold_builtin_accounts([admin]) == [admin]
 
@@ -179,7 +191,7 @@ def test_builtin_account_findings_combine_only_in_html_and_screenshots(monkeypat
         json_output = json.loads(
             (tmp_path / "ad-kit_findings_json.json").read_text(encoding="utf-8")
         )
-        assert "PRIV-003-004 - Built-in Guest and Administrator Accounts Enabled" in report
+        assert "PRIV-003-004 - Built-in Administrator and Guest Accounts Enabled" in report
         assert "SC-10676" in xml and "SC-4958" in xml
         assert [finding["id"] for finding in json_report.get_findings()] == [
             "PRIV-003", "PRIV-004",

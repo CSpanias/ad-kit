@@ -33,7 +33,7 @@ ad-kit scans the domain user list for accounts with the
 flag set (the "Do not require Kerberos pre-authentication" option), extracts the
 affected account names from the returned AS-REP hashes, and, when a Standard
 User password is available, checks whether any affected account belongs to a
-monitored privileged group. The monitored groups are queried together.
+selected privileged group. These groups are queried together.
 
 The results table lists each affected account once and adds a Privileged Group
 column when direct, nested, or primary-group membership is identified. If

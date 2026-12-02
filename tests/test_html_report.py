@@ -147,6 +147,14 @@ def test_fixed_width_screenshot_table_can_expand_in_image_capture():
     assert 'style="width:900px;max-width:none;min-width:min-content"' in page
 
 
+def test_unwrapped_screenshot_expands_only_in_image_capture():
+    finding = Finding("T-001", "T", "", "", screenshot_steps=[
+        ScreenshotStep("Command", "long command", wrap=False),
+    ])
+    assert 'style="max-width:100%"' in html._screenshot_preview(finding)
+    assert 'style="max-width:none"' in html.screenshot_card_image_pages(finding)[0]
+
+
 def test_screenshot_highlight_marks_only_named_part_of_line():
     finding = Finding("T-001", "T", "", "")
     finding.screenshot_steps.append(ScreenshotStep(
@@ -409,6 +417,7 @@ def test_probe_method_context_and_references_render_as_links(category, finding_i
         count="one", subject="system", dc_summary="",
         operator="`tester`" if category == "ldap_info" else "tester",
         share_description="one share",
+        cleanup_description="The account was removed using the standard user account.",
         **presentation,
     )
     paragraphs = finding.commentary.strip().split("\n\n")
@@ -466,6 +475,8 @@ def test_remaining_findings_have_operator_method_notes_and_action_bullets(catego
     finding.commentary = finding.commentary.format(
         operator="`tester`" if finding_id in {"TOMB-001", "PASS-001"} else "tester",
         count="one", subject="template",
+        successful_count="one", successful_subject="account",
+        writable_count="one", writable_subject="assignment",
         affected_objects="the certificate template `TestTemplate`",
         dc_summary="The `DC1` DC returned one deleted object.",
     )
@@ -473,7 +484,7 @@ def test_remaining_findings_have_operator_method_notes_and_action_bullets(catego
     assert "The operator" not in paragraphs[0]
     assert finding.commentary.count("The operator authenticated") == 1
     assert "authenticated as `tester` (standard user)" in finding.commentary
-    assert finding.commentary_note
+    assert bool(finding.commentary_note) == (finding_id != "PRE2K-001")
     assert "\n\n- " in finding.remediation
     assert "the following actions are recommended" not in finding.remediation
     assert all(markdown.parse_reference_link(reference) for reference in finding.references)
@@ -666,6 +677,37 @@ def test_group_introductions_are_copyable_and_describe_only_present_findings():
     assert report.index("SMB-004") < report.index(ldap_heading)
     assert report.index(ldap_heading) < report.index("LDAP-003") < report.index("LDAP-001")
     assert 'introduction.hidden = Boolean(query)' in report
+
+
+@pytest.mark.parametrize("ids", [
+    ["LDAP-001", "LDAP-002"],
+    ["LDAP-001", "LDAP-002", "LDAP-003"],
+    ["LDAP-002", "LDAP-003", "LDAP-001"],
+])
+def test_ldap_overview_combines_signing_and_channel_binding(ids):
+    findings = [load_finding("ldap", finding_id) for finding_id in ids]
+    intro = introductions.group_introduction("LDAP", findings)
+    remediation = introductions.group_remediation_introduction("LDAP", findings)
+    assert intro.count("LDAP signing and channel binding not being enforced") == 1
+    assert intro.count("not being enforced") == 1
+    assert intro.count("authentication relay") == 1
+    assert remediation.count("enforce LDAP signing and channel binding") == 1
+    assert ("anonymous LDAP binds" in intro) == ("LDAP-003" in ids)
+    assert ("review anonymous LDAP binds and directory access" in remediation) == (
+        "LDAP-003" in ids
+    )
+    if "LDAP-003" in ids:
+        assert " as well as " in intro
+
+
+@pytest.mark.parametrize("control", ["LDAP-001", "LDAP-002"])
+def test_ldap_overview_does_not_invent_missing_control(control):
+    findings = [load_finding("ldap", control), load_finding("ldap", "LDAP-003")]
+    intro = introductions.group_introduction("LDAP", findings)
+    remediation = introductions.group_remediation_introduction("LDAP", findings)
+    missing = "channel binding" if control == "LDAP-001" else "LDAP signing"
+    assert missing not in intro and missing not in remediation
+    assert "anonymous LDAP binds" in intro
 
 
 def test_group_introduction_omitted_for_single_findings_and_escapes_unknown_titles():

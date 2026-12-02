@@ -443,7 +443,7 @@ def run_tombstone_checks(
                         r"^Deleted objects returned: (?P<hl>\d+)$",
                         r"^  sAMAccountName: (?P<hl>.+)$",
                     ),
-                    wide=True, wrap=False,
+                    wide=True,
                 ))
         findings.append(finding)
 

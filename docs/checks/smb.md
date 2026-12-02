@@ -59,7 +59,9 @@ ad-kit records:
 - **Share access** - readable and write-related share permissions reported for
   the Standard User by listing directories and opening existing share roots
   with write-related access masks, without creating or changing files. Only
-  write-related permissions generate a finding. Its evidence table groups
+  write-related permissions generate a finding. Its commentary also explains
+  the potential exposure from excessive read access without claiming sensitive
+  content was discovered. Its evidence table groups
   shares by host and reported permissions; write-related permissions alone do
   not prove direct file-write access.
 

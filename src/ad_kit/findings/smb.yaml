@@ -65,7 +65,7 @@ SMB-002:
   title: SMBv1 Enabled
 
   commentary: |
-    Server Message Block (SMB) version one (SMBv1) is a legacy file-sharing
+    Server Message Block version one (SMBv1) is a legacy file-sharing
     protocol that Microsoft has deprecated in favour of newer versions. It
     lacks security protections available in SMB version two (SMBv2) and version
     three (SMBv3), and implementations have been affected by vulnerabilities
@@ -87,7 +87,7 @@ SMB-002:
     limitations.
 
   remediation: |
-    Disable Server Message Block (SMB) version one (SMBv1) on affected systems and
+    Disable Server Message Block version one (SMBv1) on affected systems and
     migrate dependent services to supported protocol versions:
 
     - Identify legacy applications, devices, and services that depend on SMBv1,
@@ -156,11 +156,13 @@ SMB-004:
     which users can read, create, or modify content, while write-related rights
     can also allow changes to permissions or ownership.
 
-    Where effective file-write access is available, an attacker could place or
-    modify files to trigger NTLM authentication from other users. Depending on
-    client behaviour and security controls, authentication attempts could be
-    relayed, or captured challenge-response material could be used for offline
-    password cracking.
+    Excessive read access can expose sensitive or personally identifiable
+    information (PII) to users without a business need, contrary to the
+    principle of least privilege. Where effective file-write access is available,
+    an attacker could place or modify files to trigger NTLM authentication
+    from other users. Depending on client behaviour and security controls,
+    authentication attempts could be relayed, or captured challenge-response
+    material could be used for offline password cracking.
 
     The operator authenticated as `{operator}` (standard user) over SMB and used
     Impacket's `SMBConnection`
@@ -185,8 +187,8 @@ SMB-004:
     Review access to the affected shares and apply the principle of least
     privilege:
 
-    - Review both share and filesystem permissions. Remove unnecessary
-      write-related access and replace overly broad assignments with
+    - Review both share and filesystem permissions, removing unnecessary
+      write-related access and replacing overly broad assignments with
       well-defined groups that have a documented business need.
     - Identify sensitive data, including personal information and
       configuration files, and store it in appropriately restricted locations.

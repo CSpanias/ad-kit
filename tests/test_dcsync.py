@@ -423,9 +423,10 @@ def test_generic_all_is_not_suppressed_by_expected_dcsync_exclusions(monkeypatch
     assert all("(GenericAll)" in row[0] for row in finding.evidence_table.rows)
     assert len(finding.screenshot_steps) == 1
     assert finding.screenshot_steps[0].table is None
-    assert not finding.screenshot_steps[0].wrap
+    assert finding.screenshot_steps[0].wrap
     assert finding.screenshot_steps[0].wide
     assert "`dacledit.py`" in finding.commentary
+    assert "DCSync is an attack technique" in finding.commentary
     assert "authenticated as `user` (standard user)" in finding.commentary
     assert "not an effective-permissions calculation" in finding.commentary_note
     assert "Domain-wide `GenericAll`" in finding.commentary

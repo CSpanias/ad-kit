@@ -40,8 +40,7 @@ saved in the evidence directory. Report screenshots use compact captured-output
 cards rather than account tables, with a bounded candidate sample, explicit
 omission counts, and highlighted account names and successful results.
 LDAP validation output and failures remain visible separately. The first card
-is labelled as enumeration and TGT requests; the closing note only clarifies
-that the acquired tickets were not used to attempt privilege escalation.
+is labelled as enumeration and TGT requests.
 
 Ticket caches are also saved to the existing NetExec-compatible
 `~/.nxc/modules/pre2k/ccache` location, or under `NXC_PATH` when configured.
@@ -74,11 +73,11 @@ domain authentication through predictable machine-account credentials.
 
 The finding explains the legacy credential convention, the authenticated
 operator's discovery and ticket requests, and the demonstrated impact.
-Candidate counts include accounts whose requests failed; only confirmed
-TGT acquisition raises the finding. The report does not infer recent logon
-activity or password changes from candidate configuration.
-Limitations follow the evidence as a closing note, and remediation uses a
-direct introduction followed by action bullets.
+Candidate counts include accounts whose requests failed; the report separately
+counts successful TGT requests, and only successful acquisition raises the
+finding. The report does not infer recent logon activity or password changes
+from candidate configuration. Remediation uses a direct introduction followed
+by action bullets.
 
 ## Tooling
 

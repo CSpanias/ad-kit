@@ -28,8 +28,11 @@ nested, and primary-group membership in monitored privileged groups.
 ad-kit lists accounts with the
 [`PASSWD_NOTREQD`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)
 flag set and reports enabled
-user accounts. Machine accounts (names ending in `$`) are excluded because this
-flag is expected on them and does not indicate a weak or blank password.
+accounts. Accounts with names ending in `$` are excluded as a convention
+for machine and trust accounts, whose credentials are managed differently
+from ordinary user passwords. The flag alone does not establish a weak or
+blank machine-account password. This name-based exclusion is not a definitive
+account-type check and can also omit other accounts whose names end in `$`.
 
 When accounts are found, ad-kit queries the monitored privileged groups together
 and shows direct, nested, and primary-group memberships in an additional
@@ -40,7 +43,8 @@ The finding introduces the account flag before describing the authenticated
 operator's LDAP search and observed accounts. Its closing note distinguishes
 configuration from demonstrated passwordless authentication and confirms that
 accounts were not modified. Remediation uses an introduction followed by
-direct actions, with a Microsoft reference explaining the flag.
+direct actions, with references explaining the flag and its potential effect
+on minimum password length.
 
 Screenshot evidence shows the target, query source, flag result, and up to
 five account names with available privileged-group context in a captured-output
@@ -54,16 +58,17 @@ The full account list and saved LDAP output remain available.
 
 The
 [`PASSWD_NOTREQD`](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties)
-flag indicates that Active Directory does not require the account to have a
-password. Its presence does not prove the account currently has a blank
-password, but it permits the account to exist without one where the domain
-configuration allows, weakening the assurance the account is protected.
+flag can allow a password shorter than the configured minimum, or even a blank
+password, depending on how the password is set and other applicable controls.
+It does not prove the current password's length or that blank-password
+authentication will succeed, and it should not be treated as bypassing every
+password or authentication control.
 
 ## Why it matters
 
-An account that can exist without a password is easier to compromise if the
-domain configuration allows it. Reviewing flagged accounts confirms whether
-the setting is still required.
+Short or blank passwords can make accounts easier to compromise where they are
+permitted. Reviewing flagged accounts confirms whether the setting is still
+required.
 
 ## Findings
 

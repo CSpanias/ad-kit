@@ -37,7 +37,7 @@ Screenshots use bounded captured-output samples rather than object tables,
 showing object identifiers, available account names, and last-known parents.
 Account names and returned counts are highlighted; descriptions are omitted
 from the screenshot, while query errors remain visible. Long evidence lines
-remain unwrapped. Full LDAP evidence is unchanged.
+wrap within the report card. Full LDAP evidence is unchanged.
 
 A closing note distinguishes read access from restore rights without repeating
 the console's conditional account-name explanation. Remediation uses an

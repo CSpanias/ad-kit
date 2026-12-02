@@ -154,14 +154,19 @@ PRIV-004:
       domain controller.
 
   combined_note: >-
-    Enabled status does not establish that Guest logons were permitted or
-    resources were accessible, and the Administrator account may be required
-    for administration or recovery. No authentication as either account was attempted.
+    The Administrator account may be required for administration or recovery,
+    and enabled status does not establish that Guest logons were permitted or
+    resources were accessible. No authentication as either account was attempted.
 
   combined_remediation: |
-    Remove unnecessary Guest access while protecting the built-in Administrator
-    account and preserving approved administration and recovery processes:
+    Protect the built-in Administrator account and remove unnecessary Guest
+    access while preserving approved administration and recovery processes:
 
+    - Protect the Administrator account with a long, unique password,
+      restricted administrative logons, and monitoring of its use.
+    - Preserve strong credential protection even when Administrator is
+      disabled, because recovery-mode access paths may remain.
+    {admin_guidance}
     - Disable `Accounts: Guest account status` unless Guest access has a
       documented business need.
     - Before disabling Guest, review `Network access: Sharing and security
@@ -170,10 +175,6 @@ PRIV-004:
     - Where temporary Guest access is necessary, use a strong password,
       restrict permissions and network exposure, and monitor activity.
       Disable the account and change or remove its password when the need ends.
-    - Protect the Administrator account with a long, unique password,
-      restricted administrative logons, and monitoring of its use.
-    - Preserve strong credential protection even when Administrator is
-      disabled, because recovery-mode access paths may remain.
 
   name_guidance:
     administrator:
@@ -200,11 +201,11 @@ PRIV-005:
     extended rights form the core DCSync right set. Domain-wide `GenericAll`
     also grants these capabilities as part of broader control over the domain object.
 
-    An attacker with effective replication rights can impersonate a
-    replication service to request sensitive directory data, including
-    password material, without an interactive logon to a DC. Assigning these
-    rights to an unnecessary principal can therefore expose credentials
-    and support domain compromise.
+    DCSync is an attack technique that abuses effective replication rights to
+    request sensitive directory data, including password material, by
+    impersonating a replication service without an interactive logon to a DC.
+    Assigning these rights to an unnecessary principal can therefore expose
+    credentials and support domain compromise.
 
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `dacledit.py`

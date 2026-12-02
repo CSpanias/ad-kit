@@ -40,6 +40,9 @@ def test_maq_proof_marks_attribute_group_and_cleanup_result(monkeypatch, cleanup
     monkeypatch.setattr(policy, "maq_check", check)
     policy.run_maq_checks("password")
     finding, = findings
+    assert "The account was removed using the standard user account." in finding.commentary
+    assert not finding.screenshot_steps[0].wrap
+    assert all(step.wrap for step in finding.screenshot_steps[1:])
     page, = screenshot_card_image_pages(finding)
     assert '<mark class="screenshot-proof">ms-DS-MachineAccountQuota: 10</mark>' in page
     assert '<mark class="screenshot-proof">Result: Authenticated Users</mark>' in page
@@ -49,6 +52,34 @@ def test_maq_proof_marks_attribute_group_and_cleanup_result(monkeypatch, cleanup
     assert finding.commentary_note.strip() == (
         "No delegation or privilege-escalation attack was attempted."
     )
+
+
+@pytest.mark.parametrize(("created", "deleted", "method", "expected"), [
+    (False, False, "None", "Account creation was not confirmed"),
+    (True, False, "Domain Admin Required", "required manual cleanup"),
+    (True, True, "Standard User", "removed using the standard user account"),
+    (True, True, "Domain Administrator", "removed using a Domain Administrator account"),
+])
+def test_maq_commentary_describes_actual_cleanup(monkeypatch, created, deleted, method, expected):
+    results = {
+        "machine_account_quota": "10", "machine_join_group": "Unknown",
+        "machine_created": created, "machine_authenticated": False,
+        "machine_deleted": deleted, "cleanup_method": method, "machine_name": "ADKIT-TEST",
+    }
+    findings = []
+    monkeypatch.setattr(policy, "console", Console(file=io.StringIO()))
+    monkeypatch.setattr(policy, "print_section", lambda *_args: None)
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "user",
+    })
+    monkeypatch.setattr(policy, "maq_check", lambda *_args: results)
+    monkeypatch.setattr(policy, "domain_admin_available", lambda: False)
+    monkeypatch.setattr(policy, "warn_test_artifact_remaining", lambda *_args: None)
+    monkeypatch.setattr(policy, "record_findings", findings.extend)
+
+    policy.run_maq_checks("password")
+
+    assert expected in " ".join(findings[0].commentary.split())
 
 
 @pytest.mark.parametrize(

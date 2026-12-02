@@ -55,6 +55,8 @@ def test_scriptpath_check_reports_paths_and_writable_scripts(monkeypatch):
     )
     assert results[0]["standard_user_writable"] == "Yes"
     assert [finding.id for finding in findings] == ["SCRIPT-001"]
+    assert "`NETLOGON`" in findings[0].commentary
+    assert "for one script assignment" in findings[0].commentary
     assert findings[0].evidence == []
     assert findings[0].evidence_in_commentary
     table = findings[0].evidence_table
@@ -74,6 +76,26 @@ def test_scriptpath_check_reports_paths_and_writable_scripts(monkeypatch):
         "get-scriptpath", "192.0.2.1", "example.test", "poppy", "Password123!",
         "(scriptPath=*)", ["sAMAccountName", "scriptPath"],
     )]
+
+
+def test_scriptpath_commentary_counts_writable_assignments_not_distinct_paths(monkeypatch):
+    rows = [
+        {"samaccountname": [name.encode()], "scriptpath": [path.encode()]}
+        for name, path in (("alice", "shared.bat"), ("bob", "shared.bat"), ("eve", "denied.bat"))
+    ]
+    monkeypatch.setattr(scriptpath, "authenticated_ldap_search", lambda *_args: (rows, "dc"))
+    monkeypatch.setattr(scriptpath, "ldap_attributes", lambda row: row)
+    monkeypatch.setattr(
+        scriptpath, "_inspect_resolved_path",
+        lambda _server, _share, path, *_args: {
+            "acl_entries": [], "standard_user_writable": "No" if path == "denied.bat" else "Yes",
+            "error": None,
+        },
+    )
+    _, findings = scriptpath.scriptpath_check(
+        "dc", ["dc"], ["dc.example.test"], "example.test", "user", "password",
+    )
+    assert "for two script assignments" in findings[0].commentary
 
 
 def test_scriptpath_rejects_missing_path_before_smb_checks(monkeypatch):

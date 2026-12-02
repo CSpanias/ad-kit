@@ -46,9 +46,10 @@ fields, with affected-object sampling and explicit omission counts. Soft-grey
 cards and amber proof highlights match the other report findings. Long
 configuration lines remain unwrapped, and each card is labelled with its
 affected object names and ESC classification. Version banners and transient
-remote-registry retry messages are omitted. Genuine errors and timeouts are
-retained in the closing note rather than the proof screenshot; full captured
-output remains unchanged.
+remote-registry retry messages are omitted. Web-enrolment check errors are
+recorded as assessment coverage gaps rather than repeated in each finding.
+Other diagnostics remain in the closing note; full captured output remains
+unchanged.
 Remediation uses a direct introduction followed by action bullets.
 
 ## How it works

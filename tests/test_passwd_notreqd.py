@@ -106,6 +106,14 @@ def test_direct_password_queries_preserve_findings_and_evidence(
 
     assert result == {"accounts": ["alice", "zoe"], "account_count": 2}
     assert [item.id for item in findings] == [finding]
+    commentary = " ".join(findings[0].commentary.split())
+    note = " ".join(findings[0].commentary_note.split())
+    assert "`userAccountControl` (UAC)" in commentary
+    assert "shorter than the configured minimum, or even a blank password" in commentary
+    assert "Accounts with names ending in `$`" in commentary
+    assert "machine account passwords are typically managed by the operating system" in commentary
+    assert "does not establish the length of an account's current password" in note
+    assert "whether it can authenticate with a blank password" in note
     assert findings[0].evidence_in_commentary
     assert findings[0].evidence_table is not None
     assert findings[0].evidence_table.rows == [("alice",), ("zoe",)]
