@@ -956,6 +956,7 @@ def run_maq_checks(
     maq_results = None
     progress_finished = False
     admin_cleanup_attempted = False
+    da_pass = None
     try:
         with capture_check_evidence() as evidence, tracker:
             maq_results = maq_check(
@@ -1060,107 +1061,113 @@ def run_maq_checks(
         finding = load_finding("maq", "MAQ-001")
         if maq_results["machine_created"]:
             finding.title = "Machine Account Creation by Standard User"
-            authentication_outcome = (
-                "The machine account authenticated successfully"
-                if maq_results["machine_authenticated"]
-                else "Authentication of the machine account was attempted but not confirmed"
-            )
-            authentication_outcome += (
-                " over Server Message Block (SMB) using Impacket's `SMBConnection` "
-                "([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py]"
-                "(https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))."
-            )
-        else:
-            authentication_outcome = (
-                "Machine-account creation was not confirmed, so machine authentication "
-                "was not attempted."
-            )
-        finding.commentary = finding.commentary.format(
-            operator=session_data["standard_user"], authentication_outcome=authentication_outcome,
-        )
         finding.commentary_note_after_evidence = True
         finding.evidence_in_commentary = True
         finding.show_evidence_heading = False
+
+        def captured_maq_output(name: str) -> str:
+            record = next((item for item in evidence if item.name == name), None)
+            if record is None:
+                return ""
+            lines = [
+                line for line in record.stdout.splitlines()
+                if line.startswith((
+                    "Target: ", "Method: ", "Account: ", "LDAP result: ", "Result: ",
+                    "Error: ", "Diagnostic: ",
+                ))
+            ]
+            output = "\n".join(lines)
+            for secret in (std_pass, maq_results.get("machine_password"), da_pass):
+                if secret:
+                    output = output.replace(secret, "[REDACTED]")
+            return output
+
+        ldap = (
+            "[LDAPConnection]"
+            "(https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)"
+        )
+        smb = (
+            "[SMBConnection]"
+            "(https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py)"
+        )
+        operator = escape_evidence_value(session_data["standard_user"])
+        dc = escape_evidence_value(session_data["dc_ip"])
+        machine = escape_evidence_value(f"{maq_results['machine_name']}$")
         finding.commentary_excerpts = [
             CommentaryExcerpt(
-                "",
+                f"First, the standard user account `{operator}` queried "
+                f"`ms-DS-MachineAccountQuota` on domain controller `{dc}` using Impacket's "
+                f"{ldap} over Lightweight Directory Access Protocol (LDAP). The quota "
+                f"was configured as `{maq}`:",
                 f"Target DC: {session_data['dc_ip']}\n"
                 "Method: authenticated LDAP query\n"
                 f"ms-DS-MachineAccountQuota: {maq_value}",
+                "text",
             )
         ]
-        creation = next(
-            (record for record in evidence if record.name == "maq-create-machine"), None
-        )
-        if creation:
-            lines = [
-                line for line in creation.stdout.splitlines()
-                if line.startswith(
-                    ("Target: ", "Method: ", "Account: ", "LDAP result: ", "Error: ")
-                )
-            ]
-            if lines:
-                finding.commentary_excerpts.append(CommentaryExcerpt("", "\n".join(lines)))
-        finding.commentary_excerpts_introduction = (
-            "The following excerpts show the LDAP query and machine-account creation results:"
-            if len(finding.commentary_excerpts) > 1
-            else "The following excerpt shows the LDAP query result:"
-        )
-
-        finding.evidence.append(
-            f"On domain controller `{session_data['dc_ip']}`, "
-            f"`ms-DS-MachineAccountQuota` was configured as `{maq}`."
-        )
-
         if maq_results["machine_created"]:
-
-            finding.evidence.append(
-                f"Authenticated user `{session_data['standard_user']}` "
-                f"successfully created machine account "
-                f"`{maq_results['machine_name']}$`."
+            creation_text = (
+                f"Then, the standard user account `{operator}` created the machine account "
+                f"`{machine}` over LDAP:"
             )
-
         else:
-
-            finding.evidence.append(
-                f"Creation of test machine account `{maq_results['machine_name']}$` "
-                "was not confirmed."
+            creation_text = (
+                f"Then, creation of the test machine account `{machine}` using the standard "
+                "user account over LDAP was not confirmed. Machine authentication "
+                "was not attempted:"
             )
+        finding.commentary_excerpts.append(CommentaryExcerpt(
+            creation_text, captured_maq_output("maq-create-machine"), "text",
+        ))
 
         if maq_results["machine_created"]:
             if maq_results["machine_authenticated"]:
-                finding.evidence.append(
-                    f"The machine account `{maq_results['machine_name']}$` "
-                    "authenticated successfully over SMB."
+                authentication_text = (
+                    f"Next, the machine account `{machine}` authenticated successfully over "
+                    f"Server Message Block (SMB) using Impacket's {smb}:"
                 )
             else:
-                finding.evidence.append(
-                    f"SMB authentication as `{maq_results['machine_name']}$` "
-                    "was not confirmed."
+                authentication_text = (
+                    f"Next, authentication as `{machine}` over Server Message Block (SMB) "
+                    f"using Impacket's {smb} was attempted but not confirmed:"
                 )
+            finding.commentary_excerpts.append(CommentaryExcerpt(
+                authentication_text, captured_maq_output("maq-auth-machine"), "text",
+            ))
 
-            if maq_results["cleanup_method"] != "Standard User":
-                finding.evidence.append(
-                    "Removal using the standard user account was not confirmed."
-                )
-            if maq_results["machine_deleted"]:
-                cleanup_account = (
-                    "a Domain Administrator account"
-                    if maq_results["cleanup_method"] == "Domain Administrator"
-                    else "the standard user account"
-                )
-                finding.evidence.append(
-                    f"The machine account was removed using {cleanup_account}."
+            if maq_results["cleanup_method"] == "Standard User":
+                cleanup_text = (
+                    "Finally, the machine account was removed using the standard user "
+                    "account over LDAP:"
                 )
             else:
-                if admin_cleanup_attempted:
-                    finding.evidence.append(
-                        "Removal using a Domain Administrator account was not confirmed."
-                    )
-                finding.evidence.append(
-                    f"Manual verification and cleanup of `{maq_results['machine_name']}$` "
-                    "are required."
+                cleanup_text = (
+                    "Removal of the machine account using the standard user account "
+                    "over LDAP was not confirmed:"
                 )
+            finding.commentary_excerpts.append(CommentaryExcerpt(
+                cleanup_text, captured_maq_output("maq-delete-machine"), "text",
+            ))
+            if admin_cleanup_attempted or maq_results["cleanup_method"] == "Domain Administrator":
+                if maq_results["machine_deleted"]:
+                    admin_text = (
+                        "Finally, the machine account was removed using a Domain Administrator "
+                        "account over LDAP:"
+                    )
+                else:
+                    admin_text = (
+                        "Removal using a Domain Administrator account over LDAP was not confirmed:"
+                    )
+                finding.commentary_excerpts.append(CommentaryExcerpt(
+                    admin_text, captured_maq_output("maq-delete-machine-da"), "text",
+                ))
+            if not maq_results["machine_deleted"]:
+                finding.commentary_excerpts.append(CommentaryExcerpt(
+                    f"Manual verification and cleanup of `{machine}` are required."
+                ))
+        for excerpt in finding.commentary_excerpts:
+            if not excerpt.output and excerpt.introduction.endswith(":"):
+                excerpt.introduction = excerpt.introduction[:-1] + "."
 
         generated_findings.append(finding)
 

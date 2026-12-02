@@ -1721,13 +1721,10 @@ def test_admin_cleanup_failure_warns(monkeypatch, kind, cleanup):
         run("password")
         assert results["cleanup_method"] == "Manual Intervention Required"
         if kind == "machine":
-            assert "Removal using the standard user account was not confirmed." in (
-                findings[0].evidence
-            )
-            assert "Removal using a Domain Administrator account was not confirmed." in (
-                findings[0].evidence
-            )
-            assert "Manual verification and cleanup of `ADKIT-TEST$` are required." in (
-                findings[0].evidence
-            )
+            paragraphs = [item.introduction for item in findings[0].commentary_excerpts]
+            assert any("using the standard user account over LDAP was not confirmed" in p
+                       for p in paragraphs)
+            assert any("using a Domain Administrator account over LDAP was not confirmed" in p
+                       for p in paragraphs)
+            assert "Manual verification and cleanup of `ADKIT-TEST$` are required." in paragraphs
     assert warnings == [expected]

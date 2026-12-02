@@ -29,13 +29,6 @@ MAQ-001:
     attack paths require additional permissions or weaknesses, but unnecessary
     account-creation rights can make them easier to pursue.
 
-    The operator authenticated as `{operator}` (standard user) over
-    Lightweight Directory Access Protocol (LDAP) and used Impacket's
-    `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
-    to perform the following validation. {authentication_outcome}
-    The validation and cleanup outcomes are summarised below.
-
   commentary_note: |
     No delegation or privilege-escalation attack was attempted.
 

@@ -9,6 +9,7 @@ from rich.table import Table
 from ad_kit.commands.checks import policy
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence
 from ad_kit.core.exceptions import CheckExecutionError
+from ad_kit.reporting import json as json_report
 from ad_kit.reporting.html import render_html, screenshot_card_image_pages
 from ad_kit.reporting.markdown import format_finding_sections
 
@@ -42,27 +43,30 @@ def test_maq_proof_marks_attribute_group_and_cleanup_result(monkeypatch, cleanup
     policy.run_maq_checks("password")
     finding, = findings
     assert finding.title == "Machine Account Creation by Standard User"
-    assert "The machine account authenticated successfully over Server Message Block" in (
-        finding.commentary
-    )
-    assert finding.evidence == [
-        "On domain controller `dc`, `ms-DS-MachineAccountQuota` was configured as `10`.",
-        "Authenticated user `user` successfully created machine account `ADKIT-TEST$`.",
-        "The machine account `ADKIT-TEST$` authenticated successfully over SMB.",
-        "The machine account was removed using the standard user account.",
-    ]
+    assert not finding.evidence
     commentary = format_finding_sections(finding)["Commentary"]
-    assert "The following excerpts show the LDAP query and machine-account creation results:" in (
-        commentary
-    )
     assert "Target DC: dc\nMethod: authenticated LDAP query\nms-DS-MachineAccountQuota: 10" in (
         commentary
     )
-    assert "```\nLDAP result: success\n```" in commentary
-    assert commentary.index("```") < commentary.index("1. On domain controller")
-    assert "1. On domain controller `dc`, `ms-DS-MachineAccountQuota`" in commentary
-    assert "4. The machine account was removed" in commentary
-    assert "<ol>" in render_html([finding])
+    assert "```text\nLDAP result: success\n```" in commentary
+    assert commentary.index("First, the standard user") < commentary.index(
+        "ms-DS-MachineAccountQuota: 10"
+    ) < commentary.index("Then, the standard user") < commentary.index(
+        "LDAP result: success"
+    ) < commentary.index("Next, the machine account") < commentary.index(
+        "Result: authenticated"
+    ) < commentary.index("Finally, the machine account") < commentary.rindex(
+        f"LDAP result: {cleanup_result}"
+    )
+    assert "authenticated successfully over Server Message Block" in commentary
+    assert "1. On domain controller" not in commentary
+    html = render_html([finding])
+    assert '<pre class="commentary-excerpt"><code>LDAP result: success</code></pre>' in html
+    assert 'rel="noopener noreferrer">LDAPConnection</a>' in html
+    assert 'rel="noopener noreferrer">SMBConnection</a>' in html
+    assert "```text\nLDAP result: success\n```" in json_report.integration_finding(finding)[
+        "description"
+    ]
     assert not finding.screenshot_steps[0].wrap
     assert all(step.wrap for step in finding.screenshot_steps[1:])
     page, = screenshot_card_image_pages(finding)
@@ -78,13 +82,13 @@ def test_maq_proof_marks_attribute_group_and_cleanup_result(monkeypatch, cleanup
 
 @pytest.mark.parametrize(("created", "deleted", "method", "title", "expected"), [
     (False, False, "None", "Non-Zero Machine Account Quota",
-     "Creation of test machine account `ADKIT-TEST$` was not confirmed."),
+     "creation of the test machine account `ADKIT-TEST$`"),
     (True, False, "Domain Admin Required", "Machine Account Creation by Standard User",
      "Manual verification and cleanup of `ADKIT-TEST$` are required."),
     (True, True, "Standard User", "Machine Account Creation by Standard User",
-     "The machine account was removed using the standard user account."),
+     "the machine account was removed using the standard user account"),
     (True, True, "Domain Administrator", "Machine Account Creation by Standard User",
-     "The machine account was removed using a Domain Administrator account."),
+     "the machine account was removed using a Domain Administrator account"),
 ])
 def test_maq_reports_observed_outcomes(monkeypatch, created, deleted, method, title, expected):
     results = {
@@ -107,20 +111,70 @@ def test_maq_reports_observed_outcomes(monkeypatch, created, deleted, method, ti
 
     finding, = findings
     assert finding.title == title
-    assert expected in finding.evidence
-    assert [excerpt.output for excerpt in finding.commentary_excerpts] == [
+    commentary = format_finding_sections(finding)["Commentary"]
+    assert expected in commentary
+    assert finding.commentary_excerpts[0].output == (
         "Target DC: dc\nMethod: authenticated LDAP query\nms-DS-MachineAccountQuota: 10"
-    ]
-    assert "machine-account creation results" not in finding.commentary_excerpts_introduction
-    assert ("SMB authentication as `ADKIT-TEST$` was not confirmed." in finding.evidence) == created
+    )
+    assert not finding.evidence
     if not created:
-        assert not any("Removal" in item or "authenticated" in item for item in finding.evidence)
-        assert "machine authentication was not attempted" in finding.commentary
-        assert "SMBConnection" not in finding.commentary
+        assert "Removal" not in commentary
+        assert "Machine authentication was not attempted" in commentary
+        assert "SMBConnection" not in commentary
     else:
-        assert "attempted but not confirmed" in finding.commentary
+        assert "attempted but not confirmed" in commentary
     if method == "Domain Administrator":
-        assert "Removal using the standard user account was not confirmed." in finding.evidence
+        assert "using the standard user account over LDAP was not confirmed" in commentary
+
+
+def test_maq_steps_show_failed_authentication_and_cleanup(monkeypatch):
+    findings = []
+    monkeypatch.setattr(policy, "console", Console(file=io.StringIO()))
+    monkeypatch.setattr(policy, "print_section", lambda *_args: None)
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+    })
+    monkeypatch.setattr(policy, "record_findings", findings.extend)
+    monkeypatch.setattr(policy, "domain_admin_available", lambda: True)
+    monkeypatch.setattr(policy, "authenticate_domain_admin", lambda: ("admin", "admin-secret"))
+    monkeypatch.setattr(policy, "warn_test_artifact_remaining", lambda *_args: None)
+
+    def check(*_args):
+        append_captured_evidence([
+            CheckEvidence("maq-create-machine", [], "LDAP result: success", ""),
+            CheckEvidence("maq-auth-machine", [], "Error: authentication failed", ""),
+            CheckEvidence("maq-delete-machine", [], "LDAP result: insufficientAccessRights", ""),
+        ])
+        return {
+            "machine_account_quota": "10", "machine_join_group": "Unknown",
+            "machine_name": "ADKIT-TEST", "machine_password": "machine-secret",
+            "machine_created": True, "machine_authenticated": False, "machine_deleted": False,
+            "cleanup_method": "Domain Admin Required",
+        }
+
+    def delete(*_args):
+        append_captured_evidence([
+            CheckEvidence("maq-delete-machine-da", [], "LDAP result: insufficientAccessRights", ""),
+        ])
+        return False
+
+    monkeypatch.setattr(policy, "maq_check", check)
+    monkeypatch.setattr(policy, "delete_machine_account", delete)
+    policy.run_maq_checks("standard-secret")
+
+    finding, = findings
+    commentary = format_finding_sections(finding)["Commentary"]
+    assert commentary.index("attempted but not confirmed") < commentary.index(
+        "Error: authentication failed"
+    ) < commentary.index("using the standard user account over LDAP was not confirmed")
+    assert commentary.index("using a Domain Administrator account over LDAP was not confirmed") < (
+        commentary.index("Manual verification and cleanup of `ADKIT-TEST$`")
+    )
+    assert commentary.count("LDAP result: insufficientAccessRights") == 2
+    assert "authenticated successfully" not in commentary
+    assert all(secret not in commentary for secret in (
+        "standard-secret", "machine-secret", "admin-secret",
+    ))
 
 
 @pytest.mark.parametrize(
@@ -256,7 +310,10 @@ def test_maq_admin_cleanup_can_be_declined(monkeypatch):
     assert results["cleanup_method"] == "Manual Intervention Required"
     assert warnings == [("machine account", "ADKIT-TEST$", "maq-create-machine")]
     assert len(findings) == 1
-    assert any("Manual verification and cleanup" in item for item in findings[0].evidence)
+    assert any(
+        "Manual verification and cleanup" in item.introduction
+        for item in findings[0].commentary_excerpts
+    )
 
 
 @pytest.mark.parametrize("retry", [True, False])
@@ -368,9 +425,12 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     ) in text
     assert "Result: Unknown" in text
     assert len(text.splitlines()) < 30
-    assert not any("manual verification and cleanup" in item for item in findings[0].evidence)
-    assert "Creation of test machine account `ADKIT-TEST$` was not confirmed." in (
-        findings[0].evidence
+    assert not any(
+        "manual verification and cleanup" in item.introduction.casefold()
+        for item in findings[0].commentary_excerpts
+    )
+    assert "creation of the test machine account `ADKIT-TEST$`" in (
+        findings[0].commentary_excerpts[1].introduction
     )
     assert findings[0].evidence_in_commentary
     assert findings[0].commentary_note_after_evidence

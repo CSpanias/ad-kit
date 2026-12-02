@@ -439,7 +439,9 @@ def test_maq_admin_retry_uses_direct_ldap_and_captures_evidence(monkeypatch, tmp
     assert "AAAAAAAA" not in output.getvalue()
     evidence = (tmp_path / "maq-delete-machine-da.txt").read_text(encoding="utf-8")
     assert "success" in evidence and "Distinguished name:" in evidence and "Target: dc" in evidence
-    assert any("Domain Administrator" in item for item in findings[0].evidence)
+    assert any(
+        "Domain Administrator" in item.introduction for item in findings[0].commentary_excerpts
+    )
 
 
 @pytest.mark.parametrize("delete", [50, OSError("connection lost")])

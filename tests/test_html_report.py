@@ -440,7 +440,6 @@ def test_privileged_roasting_commentary_links_the_script_and_reads_independently
     ("ldap", "LDAP-002", "LDAPConnection"),
     ("ldap", "LDAP-003", "LDAPConnection"),
     ("ldap_info", "LDAPINFO-001", "LDAPConnection"),
-    ("maq", "MAQ-001", "LDAPConnection"),
     ("nopac", "NOPAC-001", "getKerberosTGT"),
     ("privileged_excessive", "PRIV-001", "LDAPConnection"),
     ("privileged_excessive", "PRIV-003", "LDAPConnection"),
