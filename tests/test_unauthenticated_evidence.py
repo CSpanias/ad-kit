@@ -273,8 +273,10 @@ def test_asrep_findings_show_only_redacted_responses_for_relevant_accounts(monke
     assert "without authentication. The captured command was:" in combined
     assert combined.index("$ GetNPUsers.py") < combined.index("$krb5asrep$23$bob@")
     assert combined.index("$krb5asrep$23$bob@") < combined.index("Their privileged")
-    assert combined.index("Their privileged") < combined.index("All affected accounts:")
-    assert "Correlation identified one privileged account" in combined
+    assert combined.index("Their privileged") < combined.index(
+        "The following seven accounts, including one privileged"
+    )
+    assert "Correlation identified" not in combined
     assert "- user4" in combined and "(+2 more responses)" in combined
     assert "456789" not in combined
     html = render_html([folded])

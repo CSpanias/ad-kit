@@ -13,6 +13,7 @@ from ad_kit.reporting.introductions import (
     group_title,
 )
 from ad_kit.reporting.markdown import (
+    format_commentary,
     format_finding_sections,
     format_findings,
     format_paragraphs,
@@ -357,7 +358,7 @@ def _render_finding(finding: Finding) -> str:
     for label, markdown in sections.items():
         if label == "Commentary":
             body = (
-                _commentary_html(finding.commentary)
+                _commentary_html(format_commentary(finding))
                 + (
                     f'<p><strong>Note</strong>: '
                     f'{escape(format_paragraphs(finding.commentary_note))}</p>'

@@ -111,6 +111,15 @@ def format_commentary_excerpts(finding: Finding) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
+def format_commentary(finding: Finding) -> str:
+    commentary = format_paragraphs(finding.commentary).strip()
+    if finding.commentary_excerpts and (
+        finding.show_evidence or finding.show_excerpts_when_evidence_hidden
+    ) and finding.commentary_evidence_intro:
+        commentary = " ".join(filter(None, (commentary, finding.commentary_evidence_intro)))
+    return commentary
+
+
 def format_evidence(finding: Finding, heading: str) -> str:
     if finding.show_evidence and (
         finding.evidence or finding.evidence_table or finding.additional_evidence_tables
@@ -155,7 +164,7 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
         finding.commentary_excerpts
         and (finding.show_evidence or finding.show_excerpts_when_evidence_hidden)
     ):
-        parts = [f"{heading} Commentary", format_paragraphs(finding.commentary)]
+        parts = [f"{heading} Commentary", format_commentary(finding)]
         if finding.commentary_note and not finding.commentary_note_after_evidence:
             parts.append(f"**Note**: {format_paragraphs(finding.commentary_note)}")
         if finding.show_affected_assets and finding.affected_assets:

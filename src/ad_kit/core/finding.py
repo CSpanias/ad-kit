@@ -114,6 +114,9 @@ class Finding:
         commentary_excerpts_introduction:
             Introduction displayed before commentary excerpts when present.
 
+        commentary_evidence_intro:
+            Sentence appended to the commentary before its captured excerpts.
+
         commentary_after_excerpts:
             Narrative displayed after commentary excerpts and before evidence lists.
 
@@ -169,3 +172,4 @@ class Finding:
     commentary_excerpts_introduction: str = ""
     show_excerpts_when_evidence_hidden: bool = False
     commentary_after_excerpts: str = ""
+    commentary_evidence_intro: str = ""

@@ -13,7 +13,7 @@ from ad_kit.core.evidence_view import redact_roast_hashes
 from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
 from ad_kit.core.privileged import get_account_privileged_groups
-from ad_kit.core.util import get_artefacts_dir
+from ad_kit.core.util import count_form, count_text, get_artefacts_dir
 
 
 def _parse_asrep_account(
@@ -173,8 +173,9 @@ def asreproast_privileged_check(
             finding, len(privileged_accounts), "account", "accounts", operator=username
         )
         finding.evidence_table = EvidenceTable(
-            "The following privileged accounts were configured without Kerberos "
-            "pre-authentication:",
+            f"The following {count_text(len(privileged_accounts))} privileged "
+            f"{count_form(len(privileged_accounts), 'account was', 'accounts were')} "
+            "configured without Kerberos pre-authentication:",
             ("Account", "Privileged Group(s)"),
             [
                 (account, ", ".join(groups[account.casefold()]))

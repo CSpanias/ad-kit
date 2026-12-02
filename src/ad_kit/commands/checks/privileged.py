@@ -220,7 +220,7 @@ def _kerberoast_screenshot_output(text: str) -> str:
     )
 
 
-def _kerberoast_screenshot_sample(text: str, names: list[str], limit: int = 5) -> str:
+def _kerberoast_spn_rows(text: str, names: list[str]) -> list[tuple[str, str]]:
     lines = _kerberoast_screenshot_output(text).splitlines()
     header = next((
         re.match(r"^ServicePrincipalName\s+(?P<name>Name)\s+(?P<member>MemberOf)\s", line)
@@ -247,12 +247,43 @@ def _kerberoast_screenshot_sample(text: str, names: list[str], limit: int = 5) -
                 continue
             spn = match.group("spn")
             account = line[match.end("spn"):match.end()].strip()
-        rows.append(f"Account: {account}\nSPN: {spn}")
+        rows.append((account, spn))
+    return rows
+
+
+def _kerberoast_screenshot_sample(text: str, names: list[str], limit: int = 5) -> str:
+    lines = _kerberoast_screenshot_output(text).splitlines()
+    rows = [f"Account: {account}\nSPN: {spn}" for account, spn in (
+        _kerberoast_spn_rows(text, names)
+    )]
     shown = rows[:limit]
     if len(rows) > limit:
         shown.append(f"(+{len(rows) - limit} more SPN rows)")
     shown.extend(line for line in lines if line.startswith(("[-]", "Error:")))
     return "\n\n".join(shown)
+
+
+def _kerberoast_commentary_sample(text: str, names: list[str]) -> tuple[str, bool]:
+    rows = _kerberoast_spn_rows(text, names)
+    available = {account.casefold() for account, _ in rows}
+    shown = [name.casefold() for name in names if name.casefold() in available]
+    if len(names) > 5:
+        shown = shown[:4]
+    selected = set(shown)
+    blocks = [
+        f"Account: {account}\nSPN: {spn}"
+        for account, spn in rows if account.casefold() in selected
+    ]
+    if not blocks:
+        return "", False
+    omitted = len(names) - len(selected)
+    if omitted:
+        blocks.append(f"(+{omitted} more {count_form(omitted, 'account', 'accounts')})")
+    blocks.extend(
+        line for line in _kerberoast_screenshot_output(text).splitlines()
+        if line.startswith(("[-]", "Error:"))
+    )
+    return "\n\n".join(blocks), bool(omitted)
 
 
 def _adcs_proof_excerpt(text: str, finding_id: str) -> str:
@@ -756,14 +787,15 @@ def run_kerberoast_checks(
                     )
                 names = _table_names(finding)
                 sample = _kerberoast_screenshot_sample(safe_record.stdout, names)
-                if any(line.startswith("Account: ") for line in sample.splitlines()):
-                    summary = "Selected SPN entries (summarised):\n" + sample
+                inline_sample, partial = _kerberoast_commentary_sample(safe_record.stdout, names)
+                if inline_sample:
+                    summary = "SPN entries (summarised):\n" + inline_sample
                     inline_output = format_check_evidence(safe_record, summary)
                     if std_pass:
                         inline_output = inline_output.replace(std_pass, "[REDACTED]")
-                    finding.commentary = (
-                        finding.commentary.rstrip()
-                        + " The captured command and a sample of selected SPN entries were:"
+                    finding.commentary_evidence_intro = (
+                        "The captured command and a sample of SPN entries were:"
+                        if partial else "The captured command and the SPN entries were:"
                     )
                     finding.commentary_excerpts.append(CommentaryExcerpt(
                         "",
@@ -956,8 +988,11 @@ def run_adcs_checks(
             output = format_check_evidence(quiet, proof)
             if std_pass:
                 output = output.replace(std_pass, "[REDACTED]")
+            finding.commentary_evidence_intro = (
+                "The captured command and related Certipy results were:"
+            )
             finding.commentary_excerpts.append(CommentaryExcerpt(
-                "The captured command and selected Certipy results were:",
+                "",
                 output,
                 "bash",
             ))

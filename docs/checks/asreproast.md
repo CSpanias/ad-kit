@@ -46,6 +46,7 @@ list remains in the finding, and privileged group membership comes from
 separate LDAP searches described after the excerpt. The privileged finding
 retains the general AS-REP context, and its combined HTML report samples
 responses from all affected accounts rather than only privileged accounts.
+Its full account list identifies how many accounts are privileged.
 
 Screenshot evidence shows a bounded excerpt of captured response records,
 with account principals and correlated privileged groups rather than a table.

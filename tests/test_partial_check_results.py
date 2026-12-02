@@ -91,8 +91,12 @@ def test_html_folds_base_finding_into_privileged_variant(tmp_path):
 
 
 def test_folding_keeps_only_privileged_screenshot():
+    from ad_kit.core.finding import CommentaryExcerpt
+
     base = Finding("KERB-001", "Kerberoast", "", "")
     variant = Finding("KERB-002", "Kerberoast", "", "")
+    base.commentary_evidence_intro = "The captured entries were:"
+    base.commentary_excerpts = [CommentaryExcerpt("", "SPN: HTTP/server", "text")]
     base.technical_details = "All accounts query."
     variant.technical_details = "Privileged accounts query."
     base.screenshot_steps = [ScreenshotStep(
@@ -108,6 +112,8 @@ def test_folding_keeps_only_privileged_screenshot():
 
     assert folded[0].screenshot_steps == variant.screenshot_steps
     assert folded[0].technical_details == "Privileged accounts query."
+    assert folded[0].commentary_excerpts == base.commentary_excerpts
+    assert folded[0].commentary_evidence_intro == base.commentary_evidence_intro
     variant.screenshot_steps = list(base.screenshot_steps)
     assert results._fold_base_findings([base, variant])[0].screenshot_steps == base.screenshot_steps
 

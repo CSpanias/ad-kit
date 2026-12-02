@@ -211,6 +211,14 @@ def test_kerberoast_excerpt_matches_complete_account_names_without_a_header():
     ) == "Account: SQL Service\nSPN: HTTP/server"
 
 
+def test_kerberoast_partial_captured_output_is_not_described_as_complete():
+    sample, partial = privileged._kerberoast_commentary_sample(
+        "HTTP/server alice group date", ["alice", "bob"],
+    )
+    assert partial
+    assert "Account: alice" in sample and "(+1 more account)" in sample
+
+
 @pytest.mark.parametrize(("captured", "redacted"), [
     (
         "$krb5asrep$23$alice@example.test:secret-checksum$secret-ciphertext",
@@ -296,26 +304,83 @@ def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(
     assert "could not be fully assessed" in finding.commentary_note
     assert not finding.technical_details
     commentary = format_finding_sections(finding)["Commentary"]
-    assert "Selected SPN entries (summarised):" in commentary
+    assert "SPN entries (summarised):" in commentary
     assert "Account: freya\nSPN: HTTP/server" in commentary
     assert "HTTP/other" not in commentary and "secret-material" not in commentary
     assert "example.test/tester:[REDACTED]" in commentary
     assert "password" not in finding.commentary_excerpts[0].output
-    assert "Selected SPN entries" in integration_finding(finding)["description"]
+    assert "SPN entries (summarised)" in integration_finding(finding)["description"]
     folded, = results._fold_base_findings([base, finding])
     combined = format_finding_sections(folded)["Commentary"]
     assert "password-derived cryptographic material" in combined
-    assert "The captured command and a sample of selected SPN entries were:" in combined
+    assert "The captured command and the SPN entries were:" in combined
     assert combined.index("Account: bob\nSPN: HTTP/other") < combined.index(
-        "Correlation of the returned accounts"
-    ) < combined.index("A full list of accounts associated with SPNs")
+        "The following three accounts associated with SPNs, including two privileged"
+    )
     assert "- bob" in combined and "secret-material" not in combined
-    assert "Correlation of the returned accounts" in integration_finding(finding)["description"]
     report = render_html([finding])
     assert 'class="screenshot-card screenshot-card--wide screenshot-card--probe"' in report
     for highlighted in ("ADKIT.TEST\\freya", "ADKIT.TEST\\poppy",
                         "Domain Admins", "Enterprise Admins"):
         assert f'<mark class="screenshot-proof">{highlighted}</mark>' in report
+
+
+@pytest.mark.parametrize("account_count", [1, 4, 5, 6, 9])
+def test_kerberoast_inline_sample_counts_distinct_accounts(monkeypatch, account_count):
+    names = [f"user{index}" for index in range(account_count)]
+    base = Finding(
+        "KERB-001", "SPNs", "Base method.", "Remediation",
+        evidence_table=EvidenceTable("", ("Account",), [(name,) for name in names]),
+        evidence_in_commentary=True,
+    )
+    variant = Finding(
+        "KERB-002", "Privileged SPNs", "Privileged method.", "Remediation",
+        evidence_table=EvidenceTable(
+            "", ("Account", "Group"), [("user0", "Domain Admins")]
+        ),
+        evidence_in_commentary=True,
+    )
+    output = "\n".join(
+        [f"HTTP/service{index} {name} group date" for index, name in enumerate(names)]
+        + ["HTTP/extra user0 group date", "HTTP/another user0 group date"]
+        + ["$krb5tgs$23$*user0$EXAMPLE$HTTP/server*$secret-material"]
+    )
+    monkeypatch.setattr(privileged, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "tester",
+    })
+    monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
+    monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(privileged, "record_findings", lambda *_args: None)
+
+    def check(*_args):
+        append_captured_evidence([CheckEvidence(
+            "kerberoast", ["GetUserSPNs.py", "example/tester:password"], output, "",
+        )])
+        return {"accounts": names, "privileged_groups": {"user0": ["Domain Admins"]}}, [
+            base, variant,
+        ]
+
+    monkeypatch.setattr(privileged, "kerberoast_check", check)
+    privileged.run_kerberoast_checks("password")
+    folded, = results._fold_base_findings([base, variant])
+    commentary = format_finding_sections(folded)["Commentary"]
+    excerpt = folded.commentary_excerpts[0].output
+    expected_shown = account_count if account_count <= 5 else 4
+    assert excerpt.count("Account: user") == expected_shown + 2
+    for index in range(account_count):
+        assert (f"SPN: HTTP/service{index}" in excerpt) == (index < expected_shown)
+    assert "SPN: HTTP/extra" in excerpt and "SPN: HTTP/another" in excerpt
+    if account_count > 5:
+        assert "a sample of SPN entries were:" in commentary
+        assert f"(+{account_count - 4} more accounts)" in excerpt
+    else:
+        assert "the SPN entries were:" in commentary
+        assert "more account" not in excerpt
+    assert "selected" not in commentary
+    assert "secret-material" not in commentary and "password" not in excerpt
+    assert "including one privileged" in commentary
+    assert "the SPN entries were:" in integration_finding(variant)["description"]
+    assert "SPN: HTTP/extra" in render_html([folded])
 
 
 def test_adcs_excerpt_keeps_only_esc_specific_proof_fields():
@@ -419,6 +484,11 @@ def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
     assert commentary.index("Certipy classified") < commentary.index("```bash")
     assert "used [Certipy](https://github.com/ly4k/Certipy) to enumerate" in commentary
     assert "Certipy's `find` command" not in commentary
+    assert "The captured command and related Certipy results were:" in commentary
+    assert ". The captured command and related Certipy results were:" in commentary
+    assert ". The captured command and related Certipy results were:" in (
+        integration_finding(finding)["description"]
+    )
     assert commentary.index(f"{esc} :") < commentary.index("**Note**:")
     assert "login-secret" not in commentary
     assert "The following certificate" not in commentary

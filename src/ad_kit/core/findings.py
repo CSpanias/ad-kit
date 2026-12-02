@@ -71,7 +71,7 @@ def load_finding(category: str, finding_id: str) -> Finding:
     return Finding(
         id=finding["id"],
         title=finding["title"],
-        commentary=finding["commentary"].replace("{context}", finding.get("context", "")),
+        commentary=finding["commentary"].replace("{context}", finding.get("context", "").rstrip()),
         commentary_after_excerpts=finding.get("commentary_after_excerpts", ""),
         commentary_note=finding.get("commentary_note", ""),
         remediation=finding["remediation"],

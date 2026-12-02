@@ -1247,7 +1247,7 @@ def run_asreproast_checks(
     def add_asrep_evidence(finding: Finding) -> None:
         command = next((record for record in asrep_evidence if record.name == "asreproast"), None)
         if command and command.command:
-            finding.commentary = finding.commentary.rstrip() + " The captured command was:"
+            finding.commentary_evidence_intro = "The captured command was:"
             finding.commentary_excerpts.append(CommentaryExcerpt(
                 "",
                 format_check_evidence(CheckEvidence(command.name, command.command, "", "")),

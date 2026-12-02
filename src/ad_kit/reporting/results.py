@@ -6,7 +6,7 @@ from pathlib import Path
 from ad_kit.core.console import console, print_success, print_warning
 from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import load_finding_definition
-from ad_kit.core.util import count_form
+from ad_kit.core.util import count_form, count_text
 from ad_kit.reporting import html, json, screenshots, sureformat
 
 _findings: list[Finding] = []
@@ -91,14 +91,31 @@ def _fold_base_findings(findings: list[Finding]) -> list[Finding]:
         if variant is None or base is None:
             continue
         merged = replace(variant)
-        if base.commentary_excerpts and variant.commentary_excerpts:
+        if base.commentary_excerpts:
             merged.commentary_excerpts = list(base.commentary_excerpts)
+            merged.commentary_evidence_intro = base.commentary_evidence_intro
         if base.evidence_table and variant.evidence_table:
             groups = {
                 row[0].casefold(): row[1] for row in variant.evidence_table.rows
             }
+            total = len(base.evidence_table.rows)
+            privileged = sum(
+                row[0].casefold() in groups for row in base.evidence_table.rows
+            )
+            account_count = f"{count_text(total)} {count_form(total, 'account', 'accounts')}"
+            if variant_id == "ASREP-002":
+                introduction = (
+                    f"The following {account_count}, including {count_text(privileged)} "
+                    f"privileged, {count_form(total, 'was', 'were')} configured without "
+                    "Kerberos pre-authentication:"
+                )
+            else:
+                introduction = (
+                    f"The following {account_count} associated with SPNs, including "
+                    f"{count_text(privileged)} privileged, can be found below:"
+                )
             merged.evidence_table = EvidenceTable(
-                base.evidence_table.introduction,
+                introduction,
                 ("Account", "Privileged Group"),
                 [
                     (row[0], groups.get(row[0].casefold(), "-"))

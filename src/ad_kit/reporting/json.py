@@ -13,6 +13,7 @@ from pathlib import Path
 from ad_kit.core.finding import Finding
 from ad_kit.reporting.markdown import (
     _format_table,
+    format_commentary,
     format_commentary_excerpts,
     format_evidence,
     format_paragraphs,
@@ -23,7 +24,7 @@ _findings: list[dict[str, str]] = []
 
 def integration_finding(finding: Finding) -> dict[str, str]:
     """Convert a finding to the integration export format."""
-    description = format_paragraphs(finding.commentary).strip()
+    description = format_commentary(finding)
     if finding.show_affected_assets and not finding.show_assets_introduction:
         assets = _format_table(("Asset",), [(asset,) for asset in finding.affected_assets])
         description = "\n\n".join(part for part in (description, assets) if part)

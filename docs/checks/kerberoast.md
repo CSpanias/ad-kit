@@ -35,11 +35,13 @@ Group column when direct, nested, or primary-group membership is identified.
 If membership cannot be assessed, it is shown as unknown and recorded as
 incomplete; the account finding is retained.
 
-Finding commentary includes the redacted captured command and a bounded
-summary of selected SPN entries. The complete account list remains in the
-finding, with privileged group membership correlated after the excerpt. The
-privileged finding retains the general Kerberoasting context, and its combined
-HTML report samples SPN entries from all affected accounts.
+Finding commentary includes the redacted captured command and a summary of SPN
+entries. Up to five affected accounts are shown in full; for more than five,
+entries for four accounts are shown with the number of omitted accounts. The
+complete account list remains in the finding, including the privileged
+account count when applicable. The privileged finding retains the general
+Kerberoasting context, and its combined HTML report samples entries from all
+affected accounts.
 
 Screenshot evidence presents a bounded excerpt of captured SPN rows as labeled
 account/SPN blocks, with any correlated privileged groups and captured errors.

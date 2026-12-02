@@ -68,6 +68,28 @@ def test_roasting_report_text_distinguishes_capture_and_discovery(category, find
     assert all(" - " in parse_reference_link(ref)[0] for ref in finding.references)
 
 
+@pytest.mark.parametrize(("category", "finding_id"), [
+    ("asreproast", "ASREP-002"), ("kerberoast", "KERB-002"),
+])
+def test_roasting_context_has_no_unwanted_indentation_or_detection_prose(category, finding_id):
+    from ad_kit.core.findings import load_finding
+
+    finding = load_finding(category, finding_id)
+    format_counted_commentary(finding, 1, "account", "accounts", operator="tester")
+    commentary = format_finding_sections(finding)["Commentary"]
+    assert "\n\n Where" not in commentary and "\n\n SPNs" not in commentary
+    assert "\n\n Where" not in integration_finding(finding)["description"]
+    assert "\n\n Where" not in render_html([finding])
+    assert "The initial requests can be logged" not in commentary
+    assert "may therefore be difficult to detect" not in commentary
+    if category == "asreproast":
+        assert "affected account. The returned AS-REP response" in commentary
+    else:
+        assert "that service. The returned service ticket" in commentary
+        assert "SPNs are typically assigned to dedicated service accounts" not in commentary
+        assert "provisioned. Where an SPN is associated" in commentary
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
@@ -118,13 +140,7 @@ def test_kerberoast_parses_names_not_spns_and_ignores_other_output(monkeypatch, 
     assert result["privileged_groups"] == {"websvc": ["Domain Admins", "DNSAdmins"]}
     assert [finding.id for finding in findings] == ["KERB-001", "KERB-002"]
     assert "identified\ntwo accounts associated" in findings[0].commentary_after_excerpts
-    assert "identified one privileged account with registered SPNs" in (
-        " ".join(findings[1].commentary_after_excerpts.split())
-    )
-    assert "monitored" not in findings[1].commentary_after_excerpts
-    assert "privileged Active Directory groups" in " ".join(
-        findings[1].commentary_after_excerpts.split()
-    )
+    assert "one privileged account associated with SPNs" in findings[1].evidence_table.introduction
     assert "Captured hash values" not in findings[1].commentary_note
     assert findings[0].evidence_in_commentary
     assert findings[0].evidence_table is not None
@@ -215,9 +231,7 @@ def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, co
     assert "<summary>Evidence</summary>" not in report
     assert "<h3>Evidence</h3>" not in report
     assert "<li>user0 (Domain Admins)</li>" in report
-    assert f"Correlation identified {count_word} privileged {account_word} configured" in (
-        " ".join(privileged_findings[0].commentary_after_excerpts.split())
-    )
+    assert f"{count_word} privileged {account_word}" in privileged_findings[0].evidence_table.introduction
     assert "monitored" not in privileged_findings[0].commentary
     assert "privileged Active Directory groups" in " ".join(
         privileged_findings[0].commentary.split()
