@@ -47,7 +47,9 @@ repeating state-changing commands.
 The console shows the decoded A values; the LDAP response is retained in the
 evidence directory. The finding describes the authenticated operator,
 linked tooling, and validation method in its commentary rather than a
-separate Technical details section. Limitations follow the recorded outcomes
+separate Technical details section. It also shows the captured creation result
+and, when available, the LDAP confirmation summary as in-text excerpts.
+Limitations follow the recorded outcomes
 as a closing note, distinguishing record creation from existing-record
 modification and directory confirmation from DNS resolution.
 

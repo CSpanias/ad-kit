@@ -101,6 +101,12 @@ class Finding:
         commentary_note_after_evidence:
             Whether the commentary note follows evidence displayed in commentary.
 
+        commentary_excerpts:
+            Captured or summarised output displayed before commentary evidence.
+
+        commentary_excerpts_introduction:
+            Introduction displayed before commentary excerpts when present.
+
         technical_details:
             Optional technical details displayed at the end of the commentary.
 
@@ -146,3 +152,5 @@ class Finding:
     additional_evidence_tables: list[EvidenceTable] = field(default_factory=list)
     technical_details: str = ""
     commentary_note_after_evidence: bool = False
+    commentary_excerpts: list[str] = field(default_factory=list)
+    commentary_excerpts_introduction: str = ""

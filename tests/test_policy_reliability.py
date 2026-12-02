@@ -10,8 +10,9 @@ from rich.console import Console
 from ad_kit.checks import dns, maq, passwords
 from ad_kit.commands.checks import policy, unauthenticated
 from ad_kit.core import checks
-from ad_kit.core.checks import duration_to_minutes
+from ad_kit.core.checks import CheckEvidence, append_captured_evidence, duration_to_minutes
 from ad_kit.core.exceptions import CheckExecutionError
+from ad_kit.core.findings import load_finding
 from ad_kit.reporting.html import render_html
 from ad_kit.reporting.markdown import format_finding_sections
 
@@ -171,11 +172,19 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert text.endswith("\n") and not text.endswith("\n\n")
     assert len(recorded) == 1
     sections = format_finding_sections(recorded[0])
-    assert "The validation and cleanup outcomes were as follows:" in sections["Commentary"]
+    assert "The validation and cleanup outcomes are summarised below." in sections["Commentary"]
+    assert "The following excerpts show the DNS validation results:" in sections["Commentary"]
+    assert "```\nsuccessfully added\n```" in sections["Commentary"]
+    assert "Record: ad-kit-ffff.example.test\nA values: 192.0.2.1\nResult: confirmed" in (
+        sections["Commentary"]
+    )
+    assert sections["Commentary"].index("```") < sections["Commentary"].index("1. DNS record")
+    assert "standard-secret" not in sections["Commentary"]
+    assert "admin-secret" not in sections["Commentary"]
     assert "Evidence" not in sections["Commentary"]
     assert "Evidence" not in sections
     html = render_html(recorded)
-    assert "The validation and cleanup outcomes were as" in html
+    assert '<pre class="commentary-excerpt"><code>successfully added</code></pre>' in html
     assert "<h3>Evidence</h3>" not in html
     preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
     preview = preview.split("</details>")[0]
@@ -253,6 +262,40 @@ def test_dns_without_finding_does_not_display_evidence(monkeypatch, tmp_path):
     assert "DNS Record Creation - Command Evidence" not in output.getvalue()
     assert "Standard User can create DNS records" not in output.getvalue()
     assert "access denied" in (tmp_path / "evidence" / "dns-record-create.txt").read_text()
+
+
+def test_dns_commentary_omits_unavailable_confirmation(monkeypatch):
+    findings = []
+    finding = load_finding("dns_records", "DNS-001")
+    finding.commentary = finding.commentary.format(operator="user")
+    finding.evidence_in_commentary = True
+    finding.evidence.append("LDAP confirmation was not completed.")
+    monkeypatch.setattr(policy, "console", Console(file=io.StringIO()))
+    monkeypatch.setattr(policy, "print_section", lambda *_args: None)
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+    })
+    monkeypatch.setattr(policy, "progress", no_progress)
+    monkeypatch.setattr(policy, "record_findings", findings.extend)
+
+    def check(*_args):
+        append_captured_evidence([
+            CheckEvidence("dns-record-create", [], "successfully added", ""),
+        ])
+        return {
+            "dns_record_creation": True, "record_name": "test.example.test",
+            "record_ip": "192.0.2.1", "record_deleted": True,
+            "cleanup_method": "Standard User",
+        }, [finding]
+
+    monkeypatch.setattr(policy, "dns_record_creation_check", check)
+    policy.run_dns_checks("secret")
+    assert findings == [finding]
+    assert finding.commentary_excerpts == ["successfully added"]
+    assert finding.commentary_excerpts_introduction == (
+        "The following excerpt shows a DNS validation result:"
+    )
+    assert "LDAP confirmation was not completed." in finding.evidence
 
 
 @pytest.mark.parametrize("confirmation", ["missing", "wrong address", "error", "malformed"])

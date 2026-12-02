@@ -1064,6 +1064,28 @@ def run_maq_checks(
         finding.commentary_note_after_evidence = True
         finding.evidence_in_commentary = True
         finding.show_evidence_heading = False
+        finding.commentary_excerpts = [
+            f"Target DC: {session_data['dc_ip']}\n"
+            "Method: authenticated LDAP query\n"
+            f"ms-DS-MachineAccountQuota: {maq_value}"
+        ]
+        creation = next(
+            (record for record in evidence if record.name == "maq-create-machine"), None
+        )
+        if creation:
+            lines = [
+                line for line in creation.stdout.splitlines()
+                if line.startswith(
+                    ("Target: ", "Method: ", "Account: ", "LDAP result: ", "Error: ")
+                )
+            ]
+            if lines:
+                finding.commentary_excerpts.append("\n".join(lines))
+        finding.commentary_excerpts_introduction = (
+            "The following excerpts show the LDAP query and machine-account creation results:"
+            if len(finding.commentary_excerpts) > 1
+            else "The following excerpt shows the LDAP query result:"
+        )
 
         finding.evidence.append(
             f"On domain controller `{session_data['dc_ip']}`, "
@@ -1300,6 +1322,25 @@ def run_dns_checks(
     table.add_row("Record Cleanup", dns_results["cleanup_method"])
 
     console.print(table)
+    if findings:
+        excerpts = []
+        for record in evidence:
+            if record.name == "dns-record-create":
+                lines = [
+                    line for line in record.stdout.splitlines()
+                    if "successfully added" in line.lower()
+                ]
+                if lines:
+                    excerpts.append("\n".join(lines))
+            elif record.name == "dns-record-confirm" and record.stdout.strip():
+                excerpts.append(record.stdout.strip())
+        if excerpts:
+            findings[0].commentary_excerpts_introduction = (
+                "The following excerpts show the DNS validation results:"
+                if len(excerpts) > 1
+                else "The following excerpt shows a DNS validation result:"
+            )
+            findings[0].commentary_excerpts = excerpts
     if findings and evidence:
         print_section("DNS Record Creation - Command Evidence")
         screenshot_steps = []

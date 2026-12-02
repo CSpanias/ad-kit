@@ -16,10 +16,6 @@ LA-001:
   title: Indicated Standard User Local Administrator Access
 
   commentary: |
-    The operator authenticated as `{standard_user}` (standard user) over SMB and
-    connected to the `ADMIN$` share on {count} domain-joined {subject},
-    indicating local administrator access.
-
     Local administrator access provides extensive control over a system and
     permits actions including software installation, service modification,
     security control configuration, access to sensitive local data, and
@@ -33,6 +29,10 @@ LA-001:
     Excessive distribution of local administrator privileges increases the
     attack surface available to adversaries and commonly contributes to
     privilege escalation paths within Active Directory environments.
+
+    The operator authenticated as `{standard_user}` (standard user) over SMB and
+    connected to the `ADMIN$` share on {count} domain-joined {subject},
+    indicating local administrator access.
 
   commentary_note: |
     Access to the ADMIN$ share indicates local administrator access, but does not

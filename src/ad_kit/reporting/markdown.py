@@ -94,6 +94,16 @@ def _format_table(columns: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
     )
 
 
+def format_commentary_excerpts(finding: Finding) -> str:
+    if not finding.show_evidence or not finding.commentary_excerpts:
+        return ""
+    parts = [finding.commentary_excerpts_introduction]
+    for excerpt in finding.commentary_excerpts:
+        fence = "`" * max(3, max((len(m) for m in re.findall(r"`+", excerpt)), default=0) + 1)
+        parts.append(f"{fence}\n{excerpt}\n{fence}")
+    return "\n\n".join(part for part in parts if part)
+
+
 def format_evidence(finding: Finding, heading: str) -> str:
     if finding.show_evidence and (
         finding.evidence or finding.evidence_table or finding.additional_evidence_tables
@@ -132,7 +142,9 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
     )
     if finding.commentary or finding.commentary_note or finding.technical_details or (
         finding.show_affected_assets and finding.affected_assets
-    ) or (finding.evidence_in_commentary and evidence):
+    ) or (finding.evidence_in_commentary and evidence) or (
+        finding.show_evidence and finding.commentary_excerpts
+    ):
         parts = [f"{heading} Commentary", format_paragraphs(finding.commentary)]
         if finding.commentary_note and not finding.commentary_note_after_evidence:
             parts.append(f"**Note**: {format_paragraphs(finding.commentary_note)}")
@@ -144,6 +156,9 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
                 ),
                 _format_table(("Asset",), [(asset,) for asset in finding.affected_assets]),
             ])
+        excerpts = format_commentary_excerpts(finding)
+        if excerpts:
+            parts.append(excerpts)
         if finding.evidence_in_commentary and evidence:
             parts.append(evidence)
         if finding.commentary_note and finding.commentary_note_after_evidence:

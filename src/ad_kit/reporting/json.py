@@ -11,7 +11,12 @@ import json
 from pathlib import Path
 
 from ad_kit.core.finding import Finding
-from ad_kit.reporting.markdown import _format_table, format_evidence, format_paragraphs
+from ad_kit.reporting.markdown import (
+    _format_table,
+    format_commentary_excerpts,
+    format_evidence,
+    format_paragraphs,
+)
 
 _findings: list[dict[str, str]] = []
 
@@ -25,6 +30,8 @@ def integration_finding(finding: Finding) -> dict[str, str]:
     if finding.commentary_note and not finding.commentary_note_after_evidence:
         note = "Note: " + format_paragraphs(finding.commentary_note).strip()
         description = "\n\n".join(part for part in (description, note) if part)
+    excerpts = format_commentary_excerpts(finding)
+    description = "\n\n".join(part for part in (description, excerpts) if part)
     if finding.evidence_in_commentary:
         evidence = format_evidence(finding, "")
         description = "\n\n".join(part for part in (description, evidence) if part)

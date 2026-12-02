@@ -49,6 +49,14 @@ def test_maq_proof_marks_attribute_group_and_cleanup_result(monkeypatch, cleanup
         "The machine account was removed using the standard user account.",
     ]
     commentary = format_finding_sections(finding)["Commentary"]
+    assert "The following excerpts show the LDAP query and machine-account creation results:" in (
+        commentary
+    )
+    assert "Target DC: dc\nMethod: authenticated LDAP query\nms-DS-MachineAccountQuota: 10" in (
+        commentary
+    )
+    assert "```\nLDAP result: success\n```" in commentary
+    assert commentary.index("```") < commentary.index("1. On domain controller")
     assert "1. On domain controller `dc`, `ms-DS-MachineAccountQuota`" in commentary
     assert "4. The machine account was removed" in commentary
     assert "<ol>" in render_html([finding])
@@ -97,6 +105,10 @@ def test_maq_reports_observed_outcomes(monkeypatch, created, deleted, method, ti
     finding, = findings
     assert finding.title == title
     assert expected in finding.evidence
+    assert finding.commentary_excerpts == [
+        "Target DC: dc\nMethod: authenticated LDAP query\nms-DS-MachineAccountQuota: 10"
+    ]
+    assert "machine-account creation results" not in finding.commentary_excerpts_introduction
     assert ("SMB authentication as `ADKIT-TEST$` was not confirmed." in finding.evidence) == created
     if not created:
         assert not any("Removal" in item or "authenticated" in item for item in finding.evidence)
@@ -365,6 +377,8 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     assert "Method: authenticated SMB read of linked policy templates" in steps[0].output
     assert "LDAP result: insufficientAccessRights" in steps[1].output
     assert "Object: container" not in "".join(step.output for step in steps)
+    assert "LDAP result: insufficientAccessRights" in findings[0].commentary_excerpts[1]
+    assert "LDAP result: success" not in findings[0].commentary_excerpts[1]
 
 
 @pytest.mark.parametrize("retry", [True, False])

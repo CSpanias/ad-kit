@@ -57,8 +57,9 @@ operations. Full computer-container search results and other evidence are
 retained in evidence files.
 
 The report presents protocol context and risk before the operator's method,
-then records the quota and outcomes of each attempted validation step in a
-numbered list. The finding title distinguishes a non-zero quota from confirmed
+then shows a quota summary and an excerpt of the machine creation response when
+available. A numbered list records the outcomes of each attempted validation
+step. The finding title distinguishes a non-zero quota from confirmed
 machine-account creation, without attributing creation to the quota rather than
 separately delegated permissions. Unconfirmed authentication or cleanup is identified
 without implying success. Limitations follow the evidence as a closing note.

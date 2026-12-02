@@ -36,8 +36,8 @@ DNS-001:
     ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     was then used to attempt confirmation of the exact directory record and
     its address through an authenticated Lightweight Directory Access
-    Protocol (LDAP) base search. The validation and cleanup outcomes were as
-    follows:
+    Protocol (LDAP) base search. The validation and cleanup outcomes are
+    summarised below.
 
   commentary_note: |
     Successful creation of a new record does not establish permission to

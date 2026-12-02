@@ -37,7 +37,8 @@ MAQ-001:
     authentication was attempted using
     `SMBConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
-    over Server Message Block (SMB):
+    over Server Message Block (SMB). The validation and cleanup outcomes are
+    summarised below.
 
   commentary_note: |
     No delegation or privilege-escalation attack was attempted.

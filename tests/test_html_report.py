@@ -19,6 +19,31 @@ def skip_scp_prompt(monkeypatch):
     monkeypatch.setattr(cli, "_offer_scp_retrieval", lambda: None)
 
 
+def test_commentary_excerpts_are_escaped_and_preserved_across_exports():
+    finding = Finding("TEST-001", "Test", "The operator performed a check.", "")
+    finding.commentary_excerpts_introduction = "The result was:"
+    finding.commentary_excerpts = ["<host>\n```\nvalue"]
+    finding.evidence_in_commentary = True
+    finding.evidence = ["The result was recorded."]
+    finding.commentary_note = "A limitation."
+    finding.commentary_note_after_evidence = True
+
+    commentary = markdown.format_finding_sections(finding)["Commentary"]
+    assert "````\n<host>\n```\nvalue\n````" in commentary
+    assert commentary.index("````") < commentary.index("1. The result")
+    assert json_report.integration_finding(finding)["description"].find("````") != -1
+    report = html.render_html([finding])
+    assert '<pre class="commentary-excerpt"><code>&lt;host&gt;\n```\nvalue</code></pre>' in report
+    assert report.index('commentary-excerpt"><code>') < report.index(
+        "<li>The result was recorded.</li>"
+    )
+
+    finding.show_evidence = False
+    assert "````" not in markdown.format_finding_sections(finding)["Commentary"]
+    assert "&lt;host&gt;\n```" not in html.render_html([finding])
+    assert "````" not in json_report.integration_finding(finding)["description"]
+
+
 class ReportParser(HTMLParser):
     def __init__(self):
         super().__init__()

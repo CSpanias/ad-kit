@@ -372,6 +372,17 @@ def _render_finding(finding: Finding) -> str:
                     if finding.show_affected_assets and finding.affected_assets else ""
                 )
                 + (
+                    (
+                        f"<p>{escape(finding.commentary_excerpts_introduction)}</p>"
+                        if finding.commentary_excerpts_introduction else ""
+                    )
+                    + "".join(
+                        f'<pre class="commentary-excerpt"><code>{escape(excerpt)}</code></pre>'
+                        for excerpt in finding.commentary_excerpts
+                    )
+                    if finding.show_evidence and finding.commentary_excerpts else ""
+                )
+                + (
                     _evidence_body(finding)
                     if finding.evidence_in_commentary and finding.show_evidence
                     and (
@@ -532,6 +543,10 @@ def render_html(findings: list[Finding], incomplete: list[str] | None = None) ->
     {_SCREENSHOT_CSS}
     .copy-controls {{ margin: .75rem 0; }}
     .text {{ white-space: pre-wrap; line-height: 1.55; }}
+    .commentary-excerpt {{
+      background: #f3f5f8; padding: .8rem; border-radius: .35rem;
+      white-space: pre-wrap; overflow-wrap: anywhere;
+    }}
     .technical-details code {{ overflow-wrap: anywhere; }}
     .table-container {{ overflow-x: auto; margin-top: 1rem; }}
     table {{ border-collapse: collapse; width: 100%; }}
