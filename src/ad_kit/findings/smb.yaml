@@ -107,7 +107,7 @@ SMB-002:
 
 SMB-003:
   id: SMB-003
-  title: Anonymous SMB Enumeration Permitted
+  title: SMB Enumeration Permitted with Empty Credentials
 
   commentary: |
     A Server Message Block (SMB) null session is a connection established without an
@@ -148,7 +148,7 @@ SMB-003:
 
 SMB-004:
   id: SMB-004
-  title: SMB Shares Writable by Standard User
+  title: Write-Related SMB Share Permissions Granted to Standard User
 
   commentary: |
     Server Message Block (SMB) shares provide network access to files and

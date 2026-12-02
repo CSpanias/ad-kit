@@ -57,9 +57,11 @@ operations. Full computer-container search results and other evidence are
 retained in evidence files.
 
 The report presents protocol context and risk before the operator's method,
-then records the quota and the outcomes of each attempted validation step.
-A non-zero quota is not presented as proof of successful account creation.
-Limitations follow the evidence as a closing note.
+then records the quota and outcomes of each attempted validation step in a
+numbered list. The finding title distinguishes a non-zero quota from confirmed
+machine-account creation, without attributing creation to the quota rather than
+separately delegated permissions. Unconfirmed authentication or cleanup is identified
+without implying success. Limitations follow the evidence as a closing note.
 
 Screenshot evidence uses the captured, redacted output for the numbered
 quota, creation, authentication, and cleanup steps rather than tables.
@@ -70,7 +72,7 @@ account or states when cleanup was not confirmed.
 
 ## How it works
 
-By default Active Directory allows any authenticated user to create up to 10
+By default Active Directory allows any authenticated user to create up to ten
 computer accounts. This simplifies workstation provisioning but is often
 unnecessary in mature environments. A non-zero quota can permit machine-account
 creation, subject to permissions and policy. This capability can be combined
@@ -86,7 +88,7 @@ represents a deviation from least privilege when left at its default.
 
 | Finding ID | Title |
 |------------|-------|
-| MAQ-001 | Machine Account Quota Permits Machine Creation |
+| MAQ-001 | Non-Zero Machine Account Quota; Machine Account Creation by Standard User when creation is confirmed |
 
 ## Tooling
 

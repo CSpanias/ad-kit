@@ -1085,7 +1085,7 @@ def run_ldap_info_checks(
         )
         if attributes & {"userPassword", "unixUserPassword"}:
             finding.remediation = (
-                finding.remediation.strip() + " " + definition["password_remediation"]
+                finding.remediation.strip() + "\n- " + definition["password_remediation"]
             )
         finding.references = list(dict.fromkeys(references))
         finding.evidence_table = EvidenceTable(

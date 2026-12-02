@@ -2,7 +2,7 @@ import re
 
 from rich.table import Table
 
-from ad_kit.checks.nopac import nopac_check
+from ad_kit.checks.nopac import nopac_check, nopac_status_label
 from ad_kit.checks.scriptpath import scriptpath_check
 from ad_kit.core.checks import capture_check_evidence, format_check_evidence, get_evidence_dir
 from ad_kit.core.console import console, print_info, print_section
@@ -73,7 +73,7 @@ def run_nopac_checks(
                 if result["without_pac_size"] is not None
                 else "N/A"
             ),
-            f"[{status_style}]{result['status']}[/{status_style}]",
+            f"[{status_style}]{nopac_status_label(result['status'])}[/{status_style}]",
         )
 
     console.print(table)
@@ -101,7 +101,7 @@ def run_nopac_checks(
                 highlights=(
                     r"^TGT with PAC size (?P<hl>\d+)$",
                     r"^TGT without PAC size (?P<hl>\d+)$",
-                    r"^Result: (?P<hl>Vulnerable)$",
+                    r"^Result: (?P<hl>Indicator observed)$",
                 ),
             ))
             break

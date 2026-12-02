@@ -192,7 +192,7 @@ PRIV-004:
 PRIV-005:
   id: PRIV-005
 
-  title: Unexpected DCSync-Related Replication Rights
+  title: DCSync-Related Permissions Require Review
 
   commentary: |
     Active Directory replication allows authorised services to synchronise

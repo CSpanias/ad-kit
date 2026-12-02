@@ -138,14 +138,10 @@ def dns_record_creation_check(
         finding.commentary = finding.commentary.format(operator=username)
         finding.commentary_note_after_evidence = True
         finding.evidence_in_commentary = True
-        finding.evidence_introduction = (
-            "The following steps were performed to test DNS record creation and cleanup:"
-        )
         finding.show_evidence_heading = False
 
         finding.evidence.append(
-            f"The operator authenticated as `{username}` (standard user) and created "
-            f"DNS record `{record_name}.{domain}`."
+            f"DNS record `{record_name}.{domain}` was created."
         )
 
         findings.append(finding)
@@ -157,6 +153,9 @@ def dns_record_creation_check(
                 )
             except (CheckExecutionError, ValueError) as exc:
                 record_incomplete("DNS record confirmation", results["record_name"], str(exc))
+                finding.evidence.append(
+                    f"LDAP confirmation of `{results['record_name']}` was not completed."
+                )
             else:
                 if confirmed:
                     finding.evidence.append(
@@ -164,6 +163,10 @@ def dns_record_creation_check(
                         f"with address `{record_ip}`."
                     )
                 else:
+                    finding.evidence.append(
+                        f"LDAP did not confirm the expected A record for "
+                        f"`{results['record_name']}`."
+                    )
                     record_incomplete(
                         "DNS record confirmation", results["record_name"],
                         "The expected A record was not confirmed; see dns-record-confirm.txt.",
@@ -201,7 +204,8 @@ def dns_record_creation_check(
                     "DNS record", results["record_name"], "dns-record-create"
                 )
                 finding.evidence.append(
-                    "The temporary DNS record could not be removed using the standard user account."
+                    "Removal of the temporary DNS record using the standard user account "
+                    "was not confirmed."
                 )
                 results["cleanup_method"] = "Domain Admin Required"
 

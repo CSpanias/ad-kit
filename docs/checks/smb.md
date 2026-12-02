@@ -187,8 +187,8 @@ should be disabled.
 |------------|-------|
 | SMB-001 | SMB Signing Not Enforced |
 | SMB-002 | SMBv1 Enabled |
-| SMB-003 | Anonymous SMB Enumeration Permitted |
-| SMB-004 | SMB Shares Writable by Standard User |
+| SMB-003 | SMB Enumeration Permitted with Empty Credentials |
+| SMB-004 | Write-Related SMB Share Permissions Granted to Standard User |
 
 ## Tooling
 

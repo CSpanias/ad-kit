@@ -12,7 +12,7 @@
 KERB-001:
   id: KERB-001
 
-  title: Kerberoastable Accounts Identified
+  title: Accounts with Service Principal Names Identified
 
   commentary: |
     The operator authenticated as `{operator}` (standard user) and used

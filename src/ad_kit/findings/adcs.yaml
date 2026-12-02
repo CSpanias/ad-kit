@@ -18,7 +18,7 @@
 ADCS-ESC1:
   id: ADCS-ESC1
 
-  title: Vulnerable Certificate Template (ESC1)
+  title: Certificate Templates Flagged for ESC1
 
   commentary: |
     Active Directory Certificate Services (AD CS) uses certificate templates
@@ -74,7 +74,7 @@ ADCS-ESC1:
 ADCS-ESC8:
   id: ADCS-ESC8
 
-  title: NTLM Relay to AD CS Web Enrollment (ESC8)
+  title: AD CS Web Enrolment Flagged for NTLM Relay (ESC8)
 
   commentary: |
     Active Directory Certificate Services (AD CS) can expose web enrolment
@@ -134,7 +134,7 @@ ADCS-ESC8:
 ADCS-ESC15:
   id: ADCS-ESC15
 
-  title: Vulnerable Certificate Template (ESC15)
+  title: Certificate Templates Flagged for ESC15
 
   commentary: |
     Active Directory Certificate Services (AD CS) supports legacy version-one

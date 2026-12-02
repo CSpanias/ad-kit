@@ -171,13 +171,11 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert text.endswith("\n") and not text.endswith("\n\n")
     assert len(recorded) == 1
     sections = format_finding_sections(recorded[0])
-    assert "The following steps were performed to test DNS record creation and cleanup" in (
-        sections["Commentary"]
-    )
+    assert "The validation and cleanup outcomes were as follows:" in sections["Commentary"]
     assert "Evidence" not in sections["Commentary"]
     assert "Evidence" not in sections
     html = render_html(recorded)
-    assert "The following steps were performed to test DNS record creation and cleanup" in html
+    assert "The validation and cleanup outcomes were as" in html
     assert "<h3>Evidence</h3>" not in html
     preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
     preview = preview.split("</details>")[0]
@@ -281,6 +279,12 @@ def test_unconfirmed_dns_record_still_gets_cleaned_up(monkeypatch, confirmation)
     assert calls == ["dns-record-create", "dns-record-confirm", "dns-record-remove"]
     assert result["record_deleted"] and findings
     assert len(incomplete) == 1
+    assert any(
+        "LDAP confirmation of `ad-kit-abcd.example.test` was not completed." == entry
+        if confirmation in {"error", "malformed"}
+        else "LDAP did not confirm the expected A record for `ad-kit-abcd.example.test`." == entry
+        for entry in findings[0].evidence
+    )
     assert not any("DNS dump confirmed" in entry or "resolved to" in entry
                    for entry in findings[0].evidence)
 
@@ -1554,10 +1558,11 @@ def test_warning_contains_evidence_without_password(monkeypatch):
 @pytest.mark.parametrize("cleanup", ["error", "unconfirmed"])
 def test_admin_cleanup_failure_warns(monkeypatch, kind, cleanup):
     session = {"dc_ip": "dc", "domain": "example.test", "standard_user": "user"}
+    findings = []
     monkeypatch.setattr(policy, "require_session", lambda: session)
     monkeypatch.setattr(policy, "progress", no_progress)
     monkeypatch.setattr(policy, "authenticate_domain_admin", lambda: ("admin", "secret"))
-    monkeypatch.setattr(policy, "record_findings", lambda _findings: None)
+    monkeypatch.setattr(policy, "record_findings", findings.extend)
     monkeypatch.setattr(
         policy, "load_finding", lambda *_args: SimpleNamespace(commentary="", evidence=[])
     )
@@ -1597,4 +1602,14 @@ def test_admin_cleanup_failure_warns(monkeypatch, kind, cleanup):
     else:
         run("password")
         assert results["cleanup_method"] == "Manual Intervention Required"
+        if kind == "machine":
+            assert "Removal using the standard user account was not confirmed." in (
+                findings[0].evidence
+            )
+            assert "Removal using a Domain Administrator account was not confirmed." in (
+                findings[0].evidence
+            )
+            assert "Manual verification and cleanup of `ADKIT-TEST$` are required." in (
+                findings[0].evidence
+            )
     assert warnings == [expected]

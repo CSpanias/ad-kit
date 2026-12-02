@@ -26,7 +26,7 @@ from ad_kit.checks.ldap import (
 )
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence, get_evidence_dir
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import Finding
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
 from ad_kit.core.util import count_form, count_text
 from ad_kit.reporting.results import record_incomplete
@@ -211,20 +211,17 @@ def pre2k_check(
             successful_count=count_text(successful_count),
             successful_subject=count_form(successful_count, "account", "accounts"),
         )
-        if len(accounts) == 1:
-            finding.evidence.append(f"Pre-created computer account `{accounts[0]}` was identified.")
-        elif len(accounts) > 1:
-            finding.evidence.append("Multiple pre-created computer accounts were identified.")
-        finding.evidence.append(
-            "A Kerberos TGT was successfully obtained using the default machine account "
-            "password convention."
+        finding.evidence_table = EvidenceTable(
+            "The following computer accounts returned a TGT using the legacy password convention:",
+            ("Computer account",),
+            [
+                (account,)
+                for account in accounts
+                if results["account_tgts"].get(account[:-1].lower()) == "Successful"
+            ],
         )
         finding.evidence_in_commentary = True
         finding.show_evidence_heading = False
-        finding.evidence_introduction = (
-            "The following steps were performed to validate that the pre-created computer "
-            "account could authenticate using the default machine account password convention:"
-        )
         findings.append(finding)
     return results, findings
 

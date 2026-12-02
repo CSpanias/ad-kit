@@ -50,6 +50,7 @@ def test_nopac_check_compares_ticket_sizes_and_finds_vulnerable_dc(monkeypatch, 
         "Unable to assess",
     ]
     assert [finding.id for finding in findings] == ["NOPAC-001"]
+    assert findings[0].title == "NoPAC Vulnerability Indicators Identified"
     assert findings[0].affected_assets == ["192.0.2.1"]
     assert findings[0].evidence[0] == (
         "192.0.2.1 returned a TGT of 1800 bytes with a PAC and 1700 bytes without a PAC."
@@ -74,6 +75,12 @@ def test_nopac_check_compares_ticket_sizes_and_finds_vulnerable_dc(monkeypatch, 
         ("192.0.2.3", False, "example.test"),
     ]
     assert "Password123!" not in (tmp_path / "nopac-192.0.2.1.txt").read_text(
+        encoding="utf-8"
+    )
+    assert "Result: Indicator observed" in (tmp_path / "nopac-192.0.2.1.txt").read_text(
+        encoding="utf-8"
+    )
+    assert "Result: Indicator not observed" in (tmp_path / "nopac-192.0.2.2.txt").read_text(
         encoding="utf-8"
     )
 
@@ -123,7 +130,7 @@ def test_nopac_screenshot_preserves_sizes_and_samples_one_controller(monkeypatch
             CheckEvidence(
                 f"nopac-{address}", [], f"Target DC: {address}\n"
                 "Method: Kerberos AS-REQ with and without a requested PAC\n"
-                "TGT with PAC size 1800\nTGT without PAC size 1700\nResult: Vulnerable", "",
+                "TGT with PAC size 1800\nTGT without PAC size 1700\nResult: Indicator observed", "",
             )
             for address in addresses
         ])
@@ -138,7 +145,7 @@ def test_nopac_screenshot_preserves_sizes_and_samples_one_controller(monkeypatch
     assert step.table is None
     assert len(recorded[0].screenshot_steps) == 1
     assert "TGT with PAC size 1800\nTGT without PAC size 1700" in step.output
-    assert "Result: Vulnerable" in step.output
+    assert "Result: Indicator observed" in step.output
     assert not recorded[0].technical_details
     assert finding.affected_assets == addresses
     if controller_count > 1:
@@ -148,4 +155,4 @@ def test_nopac_screenshot_preserves_sizes_and_samples_one_controller(monkeypatch
     assert 'class="screenshot-card screenshot-card--probe"' in page
     assert '<mark class="screenshot-proof">1800</mark>' in page
     assert '<mark class="screenshot-proof">1700</mark>' in page
-    assert '<mark class="screenshot-proof">Vulnerable</mark>' in page
+    assert '<mark class="screenshot-proof">Indicator observed</mark>' in page

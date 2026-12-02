@@ -29,6 +29,8 @@ without it. A "without PAC" TGT smaller than the "with PAC" TGT is reported as
 a NoPAC indicator. This comparison does not establish that the complete
 privilege-escalation chain is exploitable or that the user can create or
 modify a suitable machine account.
+The console and captured output identify whether this indicator was observed;
+neither result alone confirms patch status or exploitability.
 
 The report explains Kerberos ticket context and the attack prerequisites
 before describing the operator's authenticated requests. Ticket sizes for
@@ -73,7 +75,7 @@ the only complete fix.
 
 | Finding ID | Title |
 |------------|-------|
-| NOPAC-001 | NoPAC Vulnerability Detected |
+| NOPAC-001 | NoPAC Vulnerability Indicators Identified |
 
 ## Tooling
 

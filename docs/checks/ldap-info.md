@@ -84,7 +84,7 @@ exposed directly.
 
 | Finding ID | Title |
 |------------|-------|
-| LDAPINFO-001 | Sensitive Information Stored in LDAP Attributes |
+| LDAPINFO-001 | Potentially Sensitive Information in LDAP Attributes |
 
 The single finding identifies the attributes returned by the check and
 provides additional guidance when password attributes are returned.

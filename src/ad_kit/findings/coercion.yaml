@@ -16,7 +16,7 @@
 COERCE-001:
   id: COERCE-001
 
-  title: Domain Controllers Susceptible to Authentication Coercion
+  title: Authentication Coercion Interfaces Reachable on Domain Controllers
 
   commentary: |
     Authentication coercion techniques abuse legitimate Windows services and

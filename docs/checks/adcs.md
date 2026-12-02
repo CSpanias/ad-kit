@@ -77,9 +77,9 @@ and a path to domain compromise.
 
 | Finding ID | Title |
 |------------|-------|
-| ADCS-ESC1 | Vulnerable Certificate Template (ESC1) |
-| ADCS-ESC8 | NTLM Relay to AD CS Web Enrollment (ESC8) |
-| ADCS-ESC15 | Vulnerable Certificate Template (ESC15) |
+| ADCS-ESC1 | Certificate Templates Flagged for ESC1 |
+| ADCS-ESC8 | AD CS Web Enrolment Flagged for NTLM Relay (ESC8) |
+| ADCS-ESC15 | Certificate Templates Flagged for ESC15 |
 
 ## Tooling
 

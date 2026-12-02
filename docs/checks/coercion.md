@@ -73,7 +73,7 @@ on DCs.
 
 | Finding ID | Title |
 |------------|-------|
-| COERCE-001 | Domain Controllers Susceptible to Authentication Coercion |
+| COERCE-001 | Authentication Coercion Interfaces Reachable on Domain Controllers |
 
 ## Tooling
 

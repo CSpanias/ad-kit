@@ -74,10 +74,10 @@ domain authentication through predictable machine-account credentials.
 The finding explains the legacy credential convention, the authenticated
 operator's discovery and ticket requests, and the demonstrated impact.
 Candidate counts include accounts whose requests failed; the report separately
-counts successful TGT requests, and only successful acquisition raises the
-finding. The report does not infer recent logon activity or password changes
-from candidate configuration. Remediation uses a direct introduction followed
-by action bullets.
+counts successful TGT requests and lists only the accounts for which a TGT
+was obtained. Only successful acquisition raises the finding. The report does
+not infer recent logon activity or password changes from candidate
+configuration. Remediation uses a direct introduction followed by action bullets.
 
 ## Tooling
 

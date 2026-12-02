@@ -332,7 +332,7 @@ def test_pre2k_commentary_counts_identified_accounts(
     assert "Ticket Granting Ticket (TGT)" in findings[0].commentary
     assert f"for {count_word} computer {noun}" in findings[0].commentary
     assert not findings[0].commentary_note
-    assert "A Kerberos TGT was successfully" in findings[0].evidence[-1]
+    assert findings[0].evidence_table.rows == [(f"PC{i}$",) for i in range(count)]
 
 
 def test_pre2k_counts_accounts_when_tgt_request_is_denied(monkeypatch, tmp_path):
@@ -364,6 +364,7 @@ def test_pre2k_attributes_ticket_results_to_each_account(monkeypatch, tmp_path):
     }
     assert results["accounts"] == ["FIRST$", "SECOND$", "THIRD$"]
     assert "for two computer accounts" in findings[0].commentary
+    assert findings[0].evidence_table.rows == [("FIRST$",), ("THIRD$",)]
     assert requests[0] == ("first", "first", "example.test", {"kdcHost": "dc"})
     assert len(requests) == 3 and incomplete[0][0] == "Pre2K TGT acquisition"
 

@@ -143,7 +143,7 @@ def nopac_check(
                 "NoPAC", dc_ip, "; ".join(errors) or "Unable to assess ticket responses"
             )
 
-        details.append(f"Result: {status}")
+        details.append(f"Result: {nopac_status_label(status)}")
         _evidence(f"nopac-{dc_ip.replace(':', '-')}", details, password)
         results.append({
             "dc_ip": dc_ip,
@@ -174,3 +174,11 @@ def nopac_check(
         findings.append(finding)
 
     return results, findings
+
+
+def nopac_status_label(status: Literal["Vulnerable", "Not vulnerable", "Unable to assess"]) -> str:
+    return {
+        "Vulnerable": "Indicator observed",
+        "Not vulnerable": "Indicator not observed",
+        "Unable to assess": "Unable to assess",
+    }[status]

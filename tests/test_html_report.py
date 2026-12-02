@@ -94,6 +94,22 @@ def test_screenshot_cards_render_structured_evidence_and_escape_values():
     assert "background: #ffffcc; border: 1px solid #a52b26" in report
 
 
+def test_remediation_renders_bullets_and_preserves_copyable_markdown():
+    finding = Finding(
+        "TEST-001", "Test", "", "Review settings:\n\n- Set `<attribute>` to zero.\n"
+        "- Verify the result.",
+    )
+    report = html.render_html([finding])
+    assert '<div class="text">Review settings:</div>' in report
+    assert "<ul><li>Set <code>&lt;attribute&gt;</code> to zero.</li>" in report
+    assert "<li>Verify the result.</li></ul>" in report
+    parser = ReportParser()
+    parser.feed(report)
+    assert "Review settings:\n\n- Set `<attribute>` to zero.\n- Verify the result." in (
+        parser.copy_texts
+    )
+
+
 def test_screenshot_step_marks_only_proof_lines_and_escapes_them():
     finding = Finding("T-001", "T", "", "")
     finding.screenshot_steps.append(ScreenshotStep(

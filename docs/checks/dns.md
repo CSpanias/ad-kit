@@ -74,7 +74,7 @@ as Web Proxy Auto-Discovery (WPAD), or availability disruption.
 
 | Finding ID | Title |
 |------------|-------|
-| DNS-001 | Authenticated Users Can Create DNS Records |
+| DNS-001 | Standard User Can Create DNS Records |
 
 ## Tooling
 

@@ -4,7 +4,7 @@
 
 LDAPINFO-001:
   id: LDAPINFO-001
-  title: Sensitive Information Stored in LDAP Attributes
+  title: Potentially Sensitive Information in LDAP Attributes
 
   commentary: |
     Lightweight Directory Access Protocol (LDAP) provides access to attributes

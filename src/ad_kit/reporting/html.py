@@ -311,7 +311,7 @@ def _inline_html(value: str, *, format_markup: bool = True) -> str:
     return "".join(parts)
 
 
-def _technical_details_html(text: str) -> str:
+def _text_blocks_html(text: str) -> str:
     blocks = []
     for paragraph in text.strip().split("\n\n"):
         lines = paragraph.splitlines()
@@ -321,7 +321,11 @@ def _technical_details_html(text: str) -> str:
             )
         elif paragraph:
             blocks.append(f'<div class="text">{_inline_html(paragraph)}</div>')
-    return '<div class="technical-details">' + "".join(blocks) + "</div>"
+    return "".join(blocks)
+
+
+def _technical_details_html(text: str) -> str:
+    return '<div class="technical-details">' + _text_blocks_html(text) + "</div>"
 
 
 def _commentary_html(commentary: str) -> str:
@@ -390,7 +394,7 @@ def _render_finding(finding: Finding) -> str:
             body = _evidence_body(finding)
         else:
             body = (
-                f'<div class="text">{escape(format_paragraphs(finding.remediation))}</div>'
+                _text_blocks_html(format_paragraphs(finding.remediation))
                 + _references_section(finding.references)
             )
         markdown = markdown.partition("\n\n")[2]

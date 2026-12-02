@@ -72,7 +72,7 @@ for the full attack flow.
 
 | Finding ID | Title |
 |------------|-------|
-| KERB-001 | Kerberoastable Accounts Identified |
+| KERB-001 | Accounts with Service Principal Names Identified |
 | KERB-002 | Service Principal Names Assigned to Privileged Accounts |
 
 ## Tooling

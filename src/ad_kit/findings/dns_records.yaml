@@ -11,7 +11,7 @@
 
 DNS-001:
   id: DNS-001
-  title: Authenticated Users Can Create DNS Records
+  title: Standard User Can Create DNS Records
 
   commentary: |
     Active Directory-integrated Domain Name System (DNS) provides name
@@ -36,8 +36,8 @@ DNS-001:
     ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     was then used to attempt confirmation of the exact directory record and
     its address through an authenticated Lightweight Directory Access
-    Protocol (LDAP) base search. Removal of the temporary record was attempted
-    afterwards, with the creation, confirmation, and cleanup outcomes recorded below.
+    Protocol (LDAP) base search. The validation and cleanup outcomes were as
+    follows:
 
   commentary_note: |
     Successful creation of a new record does not establish permission to

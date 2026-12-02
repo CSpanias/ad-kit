@@ -955,6 +955,7 @@ def run_maq_checks(
 
     maq_results = None
     progress_finished = False
+    admin_cleanup_attempted = False
     try:
         with capture_check_evidence() as evidence, tracker:
             maq_results = maq_check(
@@ -1022,6 +1023,7 @@ def run_maq_checks(
             console.print()
 
             if retry_cleanup:
+                admin_cleanup_attempted = True
                 da_user, da_pass = authenticate_domain_admin()
                 with capture_check_evidence() as cleanup_evidence, tracker:
                     show_step(5)
@@ -1056,35 +1058,16 @@ def run_maq_checks(
     if maq > 0:
 
         finding = load_finding("maq", "MAQ-001")
-        if not maq_results["machine_created"]:
-            cleanup_description = (
-                "Account creation was not confirmed, so authentication and cleanup "
-                "were not attempted."
-            )
-        elif not maq_results["machine_deleted"]:
-            cleanup_description = (
-                "The account was not removed using the standard user account and "
-                "required manual cleanup."
-            )
-        elif maq_results["cleanup_method"] == "Domain Administrator":
-            cleanup_description = (
-                "The account was removed using a Domain Administrator account "
-                "after standard user cleanup failed."
-            )
-        else:
-            cleanup_description = "The account was removed using the standard user account."
-        finding.commentary = finding.commentary.format(
-            operator=session_data["standard_user"], cleanup_description=cleanup_description,
-        )
+        if maq_results["machine_created"]:
+            finding.title = "Machine Account Creation by Standard User"
+        finding.commentary = finding.commentary.format(operator=session_data["standard_user"])
         finding.commentary_note_after_evidence = True
         finding.evidence_in_commentary = True
-        finding.evidence_introduction = (
-            "The quota and outcomes of the attempted validation steps were as follows:"
-        )
         finding.show_evidence_heading = False
 
         finding.evidence.append(
-            f"MAQ was configured as `{maq}`."
+            f"On domain controller `{session_data['dc_ip']}`, "
+            f"`ms-DS-MachineAccountQuota` was configured as `{maq}`."
         )
 
         if maq_results["machine_created"]:
@@ -1098,38 +1081,44 @@ def run_maq_checks(
         else:
 
             finding.evidence.append(
-                "Creation of a test machine account was not confirmed."
+                f"Creation of test machine account `{maq_results['machine_name']}$` "
+                "was not confirmed."
             )
 
-        if maq_results["machine_authenticated"]:
-
-            finding.evidence.append(
-                f"The created machine account `{maq_results['machine_name']}$` "
-                "authenticated successfully."
-            )
-
-        if maq_results["machine_deleted"]:
-
-            if maq_results["cleanup_method"] == "Domain Administrator":
-
+        if maq_results["machine_created"]:
+            if maq_results["machine_authenticated"]:
                 finding.evidence.append(
-                    "The machine account was removed using a Domain "
-                    "Administrator account."
+                    f"The machine account `{maq_results['machine_name']}$` "
+                    "authenticated successfully over SMB."
                 )
-
             else:
-
                 finding.evidence.append(
-                    "The machine account was successfully removed using the "
-                    "standard user account."
+                    f"SMB authentication as `{maq_results['machine_name']}$` "
+                    "was not confirmed."
                 )
 
-        elif maq_results["machine_created"]:
-
-            finding.evidence.append(
-                "The machine account could not be removed following "
-                "testing and requires manual remediation."
-            )
+            if maq_results["cleanup_method"] != "Standard User":
+                finding.evidence.append(
+                    "Removal using the standard user account was not confirmed."
+                )
+            if maq_results["machine_deleted"]:
+                cleanup_account = (
+                    "a Domain Administrator account"
+                    if maq_results["cleanup_method"] == "Domain Administrator"
+                    else "the standard user account"
+                )
+                finding.evidence.append(
+                    f"The machine account was removed using {cleanup_account}."
+                )
+            else:
+                if admin_cleanup_attempted:
+                    finding.evidence.append(
+                        "Removal using a Domain Administrator account was not confirmed."
+                    )
+                finding.evidence.append(
+                    f"Manual verification and cleanup of `{maq_results['machine_name']}$` "
+                    "are required."
+                )
 
         generated_findings.append(finding)
 
@@ -1238,8 +1227,7 @@ def run_dns_checks(
         )
         if findings:
             findings[0].evidence.append(
-                "The temporary DNS record could not be removed following "
-                "testing and requires manual remediation."
+                f"Manual verification and cleanup of `{dns_results['record_name']}` are required."
             )
     elif dns_results["cleanup_method"] == "Domain Admin Required":
 
@@ -1290,8 +1278,9 @@ def run_dns_checks(
             if findings:
 
                 findings[0].evidence.append(
-                    "The temporary DNS record could not be removed following "
-                    "testing and requires manual remediation."
+                    "Removal using a Domain Administrator account was not confirmed; "
+                    f"manual verification and cleanup of `{dns_results['record_name']}` "
+                    "are required."
                 )
 
     table = Table()

@@ -9,7 +9,8 @@ from rich.table import Table
 from ad_kit.commands.checks import policy
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.reporting.html import screenshot_card_image_pages
+from ad_kit.reporting.html import render_html, screenshot_card_image_pages
+from ad_kit.reporting.markdown import format_finding_sections
 
 
 @pytest.mark.parametrize("cleanup_result", ["success", "success (0)"])
@@ -40,7 +41,17 @@ def test_maq_proof_marks_attribute_group_and_cleanup_result(monkeypatch, cleanup
     monkeypatch.setattr(policy, "maq_check", check)
     policy.run_maq_checks("password")
     finding, = findings
-    assert "The account was removed using the standard user account." in finding.commentary
+    assert finding.title == "Machine Account Creation by Standard User"
+    assert finding.evidence == [
+        "On domain controller `dc`, `ms-DS-MachineAccountQuota` was configured as `10`.",
+        "Authenticated user `user` successfully created machine account `ADKIT-TEST$`.",
+        "The machine account `ADKIT-TEST$` authenticated successfully over SMB.",
+        "The machine account was removed using the standard user account.",
+    ]
+    commentary = format_finding_sections(finding)["Commentary"]
+    assert "1. On domain controller `dc`, `ms-DS-MachineAccountQuota`" in commentary
+    assert "4. The machine account was removed" in commentary
+    assert "<ol>" in render_html([finding])
     assert not finding.screenshot_steps[0].wrap
     assert all(step.wrap for step in finding.screenshot_steps[1:])
     page, = screenshot_card_image_pages(finding)
@@ -54,13 +65,17 @@ def test_maq_proof_marks_attribute_group_and_cleanup_result(monkeypatch, cleanup
     )
 
 
-@pytest.mark.parametrize(("created", "deleted", "method", "expected"), [
-    (False, False, "None", "Account creation was not confirmed"),
-    (True, False, "Domain Admin Required", "required manual cleanup"),
-    (True, True, "Standard User", "removed using the standard user account"),
-    (True, True, "Domain Administrator", "removed using a Domain Administrator account"),
+@pytest.mark.parametrize(("created", "deleted", "method", "title", "expected"), [
+    (False, False, "None", "Non-Zero Machine Account Quota",
+     "Creation of test machine account `ADKIT-TEST$` was not confirmed."),
+    (True, False, "Domain Admin Required", "Machine Account Creation by Standard User",
+     "Manual verification and cleanup of `ADKIT-TEST$` are required."),
+    (True, True, "Standard User", "Machine Account Creation by Standard User",
+     "The machine account was removed using the standard user account."),
+    (True, True, "Domain Administrator", "Machine Account Creation by Standard User",
+     "The machine account was removed using a Domain Administrator account."),
 ])
-def test_maq_commentary_describes_actual_cleanup(monkeypatch, created, deleted, method, expected):
+def test_maq_reports_observed_outcomes(monkeypatch, created, deleted, method, title, expected):
     results = {
         "machine_account_quota": "10", "machine_join_group": "Unknown",
         "machine_created": created, "machine_authenticated": False,
@@ -79,7 +94,14 @@ def test_maq_commentary_describes_actual_cleanup(monkeypatch, created, deleted, 
 
     policy.run_maq_checks("password")
 
-    assert expected in " ".join(findings[0].commentary.split())
+    finding, = findings
+    assert finding.title == title
+    assert expected in finding.evidence
+    assert ("SMB authentication as `ADKIT-TEST$` was not confirmed." in finding.evidence) == created
+    if not created:
+        assert not any("Removal" in item or "authenticated" in item for item in finding.evidence)
+    if method == "Domain Administrator":
+        assert "Removal using the standard user account was not confirmed." in finding.evidence
 
 
 @pytest.mark.parametrize(
@@ -215,7 +237,7 @@ def test_maq_admin_cleanup_can_be_declined(monkeypatch):
     assert results["cleanup_method"] == "Manual Intervention Required"
     assert warnings == [("machine account", "ADKIT-TEST$", "maq-create-machine")]
     assert len(findings) == 1
-    assert any("manual remediation" in item for item in findings[0].evidence)
+    assert any("Manual verification and cleanup" in item for item in findings[0].evidence)
 
 
 @pytest.mark.parametrize("retry", [True, False])
@@ -327,12 +349,11 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     ) in text
     assert "Result: Unknown" in text
     assert len(text.splitlines()) < 30
-    assert not any("manual remediation" in item for item in findings[0].evidence)
-    assert "Creation of a test machine account was not confirmed." in findings[0].evidence
-    assert findings[0].evidence_in_commentary
-    assert findings[0].evidence_introduction.startswith(
-        "The quota and outcomes of the attempted validation steps"
+    assert not any("manual verification and cleanup" in item for item in findings[0].evidence)
+    assert "Creation of test machine account `ADKIT-TEST$` was not confirmed." in (
+        findings[0].evidence
     )
+    assert findings[0].evidence_in_commentary
     assert findings[0].commentary_note_after_evidence
     assert not findings[0].show_evidence_heading
     steps = findings[0].screenshot_steps

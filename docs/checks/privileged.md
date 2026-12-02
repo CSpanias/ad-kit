@@ -151,7 +151,7 @@ attacker administrative control, directory data, or credential material.
 | PRIV-001 | Privileged Active Directory Group Membership Requires Review |
 | PRIV-003 | Built-in Guest Account Enabled |
 | PRIV-004 | Built-in Administrator Account Enabled |
-| PRIV-005 | Unexpected DCSync-Related Replication Rights |
+| PRIV-005 | DCSync-Related Permissions Require Review |
 
 The findings explain context, the authenticated operator's method, and the
 significance of the observations. Built-in account findings present the
