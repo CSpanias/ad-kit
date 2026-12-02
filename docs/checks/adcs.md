@@ -31,11 +31,12 @@ detects ESC classes. It detects the common ESC classes (ESC1, ESC2, ESC3, ESC4,
 ESC6, ESC8, ESC9, ESC10, ESC13, ESC15, ESC16, ESC17) and reports findings for
 the supported set of ESC1, ESC8, and ESC15.
 
-Each finding introduces AD CS and ESC attack vectors, then describes the
-authenticated operator's Certipy enumeration and observed classification.
-Affected templates or authorities are named in that sentence rather than
-repeated in a separate report list. The vector-specific explanation and
-conditional impact follow the observation.
+Each finding introduces AD CS and ESC attack vectors and explains their
+conditional impact before describing the authenticated operator's Certipy
+enumeration and observed classification. Affected templates or authorities
+are named in that sentence rather than repeated in a separate report list.
+The redacted command and a bounded excerpt of the relevant Certipy results
+follow the observation.
 Closing notes distinguish configuration indicators from exploitation:
 no certificate requests, impersonation, or relay are performed. In
 particular, the ESC15 classification does not independently establish the

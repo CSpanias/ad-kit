@@ -1141,7 +1141,17 @@ def run_maq_checks(
                     "account over LDAP:"
                 )
             else:
+                cleanup_record = next(
+                    (item for item in evidence if item.name == "maq-delete-machine"), None
+                )
+                denied = cleanup_record is not None and bool(re.search(
+                    r"(?im)^LDAP result:\s*insufficientAccessRights(?:\s*\(50\))?\s*$",
+                    cleanup_record.stdout,
+                ))
                 cleanup_text = (
+                    "Removal of the machine account using the standard user account over LDAP "
+                    "could not be achieved due to insufficient permissions:"
+                    if denied else
                     "Removal of the machine account using the standard user account "
                     "over LDAP was not confirmed:"
                 )
@@ -1151,7 +1161,7 @@ def run_maq_checks(
             if admin_cleanup_attempted or maq_results["cleanup_method"] == "Domain Administrator":
                 if maq_results["machine_deleted"]:
                     admin_text = (
-                        "Finally, the machine account was removed using a Domain Administrator "
+                        "Therefore, the machine account was removed using a Domain Administrator "
                         "account over LDAP:"
                     )
                 else:

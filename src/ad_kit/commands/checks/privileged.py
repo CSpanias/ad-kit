@@ -37,7 +37,7 @@ from ad_kit.core.evidence_view import (
     select_ldap_objects,
 )
 from ad_kit.core.exceptions import ADKitError
-from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
+from ad_kit.core.finding import CommentaryExcerpt, EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.findings import (
     format_counted_commentary,
     load_finding,
@@ -451,6 +451,12 @@ def run_privileged_group_checks(
             output = format_check_evidence(record, view)
             if std_pass:
                 output = output.replace(std_pass, "[REDACTED]")
+            finding.commentary_excerpts.append(CommentaryExcerpt(
+                "The following command and selected matching ACEs were captured:",
+                output,
+                "bash",
+            ))
+            finding.commentary_note_after_evidence = True
             finding.screenshot_steps.append(ScreenshotStep(
                 "DCSync access control", output,
                 (
@@ -750,6 +756,16 @@ def run_kerberoast_checks(
                     )
                 names = _table_names(finding)
                 sample = _kerberoast_screenshot_sample(safe_record.stdout, names)
+                if sample:
+                    summary = "Selected SPN entries (summarised):\n" + sample
+                    inline_output = format_check_evidence(safe_record, summary)
+                    if std_pass:
+                        inline_output = inline_output.replace(std_pass, "[REDACTED]")
+                    finding.commentary_excerpts.append(CommentaryExcerpt(
+                        "The captured command and a summary of selected SPN entries were:",
+                        inline_output,
+                        "bash",
+                    ))
                 group_rows = [
                     row
                     for row in finding.evidence_table.rows
@@ -923,22 +939,28 @@ def run_adcs_checks(
                 stdout = stdout.replace(std_pass, "[REDACTED]")
                 stderr = stderr.replace(std_pass, "[REDACTED]")
             quiet = CheckEvidence(record.name, record.command, stdout, "")
+            proof = (
+                _adcs_proof_excerpt(
+                    select_certipy_blocks(quiet.stdout, screenshot_assets),
+                    finding.id,
+                )
+                + (
+                    f"\n(+{omitted_assets} more affected objects; listed in the commentary)"
+                    if omitted_assets else ""
+                )
+            )
+            output = format_check_evidence(quiet, proof)
+            if std_pass:
+                output = output.replace(std_pass, "[REDACTED]")
+            finding.commentary_excerpts.append(CommentaryExcerpt(
+                "The captured command and selected Certipy results were:",
+                output,
+                "bash",
+            ))
+            finding.show_excerpts_when_evidence_hidden = True
             finding.screenshot_steps.append(ScreenshotStep(
                 f"{', '.join(screenshot_assets)}: {finding.id.removeprefix('ADCS-')}",
-                format_check_evidence(
-                    quiet,
-                    (
-                        _adcs_proof_excerpt(
-                            select_certipy_blocks(quiet.stdout, screenshot_assets),
-                            finding.id,
-                        )
-                        + (
-                            f"\n(+{omitted_assets} more affected objects; "
-                            "listed in the commentary)"
-                            if omitted_assets else ""
-                        )
-                    ),
-                ),
+                output,
                 esc_proof.get(finding.id, ()),
                 wide=True,
                 wrap=False,

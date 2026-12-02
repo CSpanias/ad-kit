@@ -440,7 +440,12 @@ def test_maq_admin_retry_uses_direct_ldap_and_captures_evidence(monkeypatch, tmp
     evidence = (tmp_path / "maq-delete-machine-da.txt").read_text(encoding="utf-8")
     assert "success" in evidence and "Distinguished name:" in evidence and "Target: dc" in evidence
     assert any(
-        "Domain Administrator" in item.introduction for item in findings[0].commentary_excerpts
+        "could not be achieved due to insufficient permissions" in item.introduction
+        for item in findings[0].commentary_excerpts
+    )
+    assert any(
+        "Therefore, the machine account was removed using a Domain Administrator"
+        in item.introduction for item in findings[0].commentary_excerpts
     )
 
 

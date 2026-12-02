@@ -525,7 +525,16 @@ def test_dcsync_output_and_findings(monkeypatch, unknown_count, cisco_complete, 
         "guest": {"enabled": False, "account_name": "guest"},
     }, []))
     monkeypatch.setattr(privileged, "load_dc_hostnames", lambda: [])
-    monkeypatch.setattr(privileged, "dcsync_check", lambda *_args: trustees)
+    def check_dcsync(*_args):
+        append_captured_evidence([CheckEvidence(
+            "dcsync-rights", ["dacledit.py", "example/user:pw"],
+            _full_control_ace(0, "unexpected", f"{DOMAIN_SID}-1002", "0xf01ff")
+            + _full_control_ace(1, "expected", f"{DOMAIN_SID}-1001", "0xf01ff"),
+            "",
+        )])
+        return trustees
+
+    monkeypatch.setattr(privileged, "dcsync_check", check_dcsync)
     privileged.run_privileged_group_checks("pw")
     text = output.getvalue()
     assert f"{DOMAIN_SID}-1001" not in text
@@ -551,5 +560,12 @@ def test_dcsync_output_and_findings(monkeypatch, unknown_count, cisco_complete, 
             assert f"`{DOMAIN_SID}-{1010 + i}`" in finding.commentary_note
         assert any(row[0].startswith("Cisco_Connector (") for row in rows) is cisco_complete
         assert all("mSoL_connector" not in row[0] and "partial" not in row[0] for row in rows)
+        if include_resolved:
+            commentary = format_finding_sections(finding)["Commentary"]
+            assert "$ dacledit.py" in commentary and "[REDACTED]" in commentary
+            assert "Trustee (SID)             : unexpected" in commentary
+            assert "Trustee (SID)             : expected" not in commentary
+            assert commentary.index("ACE[0]") < commentary.index("**Note**:")
+            assert 'class="commentary-excerpt"' in render_html([finding])
     else:
         assert not findings

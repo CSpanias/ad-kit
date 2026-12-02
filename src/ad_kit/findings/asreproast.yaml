@@ -15,11 +15,6 @@ ASREP-001:
   title: Accounts Susceptible to AS-REP Roasting
 
   commentary: |
-    The operator used Impacket's `GetNPUsers.py` with the enumerated domain
-    user list to request Authentication Service Responses (AS-REPs) without
-    authentication. The responses identified
-    {count} user {subject} configured without Kerberos pre-authentication.
-
     Accounts configured with the setting 'Do not require Kerberos
     pre-authentication' are susceptible to Authentication Service Response
     (AS-REP) roasting attacks.
@@ -45,6 +40,12 @@ ASREP-001:
     primary factor determining exploitability is password strength. Weak 
     passwords significantly increase the likelihood of successful credential 
     recovery.
+
+    The operator used Impacket's `GetNPUsers.py`
+    ([https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py](https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py))
+    with the enumerated domain user list to request Authentication Service
+    Responses (AS-REPs) without authentication. The responses identified
+    {count} user {subject} configured without Kerberos pre-authentication.
 
   commentary_note: |
     Offline password cracking was not performed, so password recovery was not
@@ -87,19 +88,19 @@ ASREP-002:
     The assessment identified {count} {subject} configured without Kerberos
     pre-authentication and belonging to privileged Active Directory groups.
 
-    The operator used Impacket's `GetNPUsers.py`
-    ([https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py](https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py))
-    to request Authentication Service Responses (AS-REPs) for the affected
-    accounts without authentication. Their privileged group memberships were
-    established separately through Lightweight Directory Access Protocol (LDAP)
-    searches, for which the operator authenticated as `{operator}` (standard user).
-
     This combination increases the potential impact of AS-REP roasting:
     authentication material may be obtained without authenticating as the
     affected account, and a recovered password could provide access to
     permissions assigned through the account's group memberships. Membership
     in a privileged group does not necessarily mean the account has domain-wide
     administrative rights; the effective permissions should be reviewed.
+
+    The operator used Impacket's `GetNPUsers.py`
+    ([https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py](https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py))
+    to request Authentication Service Responses (AS-REPs) for the affected
+    accounts without authentication. Their privileged group memberships were
+    established separately through Lightweight Directory Access Protocol (LDAP)
+    searches, for which the operator authenticated as `{operator}` (standard user).
 
   commentary_note: |
     Offline password cracking was not performed, so password recovery was not

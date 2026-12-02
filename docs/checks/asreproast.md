@@ -40,6 +40,11 @@ column when direct, nested, or primary-group membership is identified. If
 membership cannot be assessed, it is shown as unknown and recorded as
 incomplete.
 
+Finding commentary includes the captured command followed separately by a
+bounded excerpt of the redacted output-file responses. The complete account
+list remains in the finding, and privileged group membership comes from
+separate LDAP searches.
+
 Screenshot evidence shows a bounded excerpt of captured response records,
 with account principals and correlated privileged groups rather than a table.
 The hash format and first three hash characters remain visible; the rest of

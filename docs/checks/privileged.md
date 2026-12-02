@@ -76,6 +76,8 @@ ad-kit:
   status. DCSync abuses replication rights to request directory secrets.
   Failed or unreadable status lookups are recorded as incomplete;
   those trustees remain visible with an unknown status.
+  Finding commentary includes the redacted command and a bounded selection of
+  matching ACEs alongside the complete reported trustee list.
   Long DACL evidence lines wrap within the report card so that their contents
   remain visible.
 

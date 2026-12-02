@@ -388,7 +388,9 @@ def _render_finding(finding: Finding) -> str:
                         )
                         for excerpt in finding.commentary_excerpts
                     )
-                    if finding.show_evidence and finding.commentary_excerpts else ""
+                    if finding.commentary_excerpts
+                    and (finding.show_evidence or finding.show_excerpts_when_evidence_hidden)
+                    else ""
                 )
                 + (
                     _evidence_body(finding)

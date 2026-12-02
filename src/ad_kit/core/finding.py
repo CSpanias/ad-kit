@@ -114,6 +114,9 @@ class Finding:
         commentary_excerpts_introduction:
             Introduction displayed before commentary excerpts when present.
 
+        show_excerpts_when_evidence_hidden:
+            Whether commentary excerpts are shown when other evidence is hidden.
+
         technical_details:
             Optional technical details displayed at the end of the commentary.
 
@@ -161,3 +164,4 @@ class Finding:
     commentary_note_after_evidence: bool = False
     commentary_excerpts: list[CommentaryExcerpt] = field(default_factory=list)
     commentary_excerpts_introduction: str = ""
+    show_excerpts_when_evidence_hidden: bool = False

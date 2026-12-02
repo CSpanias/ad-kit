@@ -62,7 +62,10 @@ its captured result when available. The finding title distinguishes a non-zero
 quota from confirmed machine-account creation, without attributing creation to
 the quota rather than separately delegated permissions. The steps reflect
 whether machine authentication succeeded, was not confirmed, or was not
-attempted. Unconfirmed cleanup is identified without implying success.
+attempted. An insufficient-permissions explanation is used only when the
+standard-user cleanup response confirms that result; otherwise cleanup is
+described as unconfirmed. Successful administrator cleanup is reported
+separately.
 Limitations follow the evidence as a closing note.
 
 Screenshot evidence uses the captured, redacted output for the numbered

@@ -14,6 +14,8 @@ from ad_kit.core.checks import CheckEvidence, append_captured_evidence
 from ad_kit.core.evidence_view import redact_roast_hashes
 from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
 from ad_kit.reporting.html import render_html
+from ad_kit.reporting.json import integration_finding
+from ad_kit.reporting.markdown import format_finding_sections
 
 
 def test_finding_presentation_adds_table_and_captured_query_details():
@@ -258,7 +260,7 @@ def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(
 
     def check(*_args):
         append_captured_evidence([CheckEvidence(
-            "kerberoast", [],
+            "kerberoast", ["GetUserSPNs.py", "example.test/tester:password"],
             "HTTP/server freya DomainAdmins 2026-01-01\n"
             "HTTP/server2 poppy EnterpriseAdmins 2026-01-01\n"
             "HTTP/other bob DomainUsers 2026-01-01\n"
@@ -285,6 +287,13 @@ def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(
     assert finding.commentary_note_after_evidence
     assert "could not be fully assessed" in finding.commentary_note
     assert not finding.technical_details
+    commentary = format_finding_sections(finding)["Commentary"]
+    assert "Selected SPN entries (summarised):" in commentary
+    assert "Account: freya\nSPN: HTTP/server" in commentary
+    assert "HTTP/other" not in commentary and "secret-material" not in commentary
+    assert "example.test/tester:[REDACTED]" in commentary
+    assert "password" not in finding.commentary_excerpts[0].output
+    assert "Selected SPN entries" in integration_finding(finding)["description"]
     report = render_html([finding])
     assert 'class="screenshot-card screenshot-card--wide screenshot-card--probe"' in report
     for highlighted in ("ADKIT.TEST\\freya", "ADKIT.TEST\\poppy",
@@ -389,7 +398,15 @@ def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
     assert records[0].stdout == output and records[0].stderr == stderr
     assert not finding.technical_details
     assert finding.commentary_note_after_evidence
-    assert "screenshot-card--probe" in render_html([finding])
+    commentary = format_finding_sections(finding)["Commentary"]
+    assert commentary.index("Certipy classified") < commentary.index("```bash")
+    assert commentary.index(f"{esc} :") < commentary.index("**Note**:")
+    assert "login-secret" not in commentary
+    assert "The following certificate" not in commentary
+    assert f"{esc} :" in integration_finding(finding)["description"]
+    html = render_html([finding])
+    assert "screenshot-card--probe" in html
+    assert '<pre class="commentary-excerpt"><code>$ certipy find' in html
 
 
 def test_adcs_web_enrollment_error_is_recorded_without_findings(monkeypatch):

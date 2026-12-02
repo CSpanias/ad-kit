@@ -95,7 +95,9 @@ def _format_table(columns: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
 
 
 def format_commentary_excerpts(finding: Finding) -> str:
-    if not finding.show_evidence or not finding.commentary_excerpts:
+    if not finding.commentary_excerpts or not (
+        finding.show_evidence or finding.show_excerpts_when_evidence_hidden
+    ):
         return ""
     parts = [finding.commentary_excerpts_introduction]
     for excerpt in finding.commentary_excerpts:
@@ -148,7 +150,8 @@ def format_finding_sections(finding: Finding, *, heading_level: int = 1) -> dict
     if finding.commentary or finding.commentary_note or finding.technical_details or (
         finding.show_affected_assets and finding.affected_assets
     ) or (finding.evidence_in_commentary and evidence) or (
-        finding.show_evidence and finding.commentary_excerpts
+        finding.commentary_excerpts
+        and (finding.show_evidence or finding.show_excerpts_when_evidence_hidden)
     ):
         parts = [f"{heading} Commentary", format_paragraphs(finding.commentary)]
         if finding.commentary_note and not finding.commentary_note_after_evidence:

@@ -127,7 +127,11 @@ def test_maq_reports_observed_outcomes(monkeypatch, created, deleted, method, ti
         assert "using the standard user account over LDAP was not confirmed" in commentary
 
 
-def test_maq_steps_show_failed_authentication_and_cleanup(monkeypatch):
+@pytest.mark.parametrize(("cleanup_response", "expected"), [
+    ("LDAP result: insufficientAccessRights", "could not be achieved due to insufficient permissions"),
+    ("Error: connection interrupted", "over LDAP was not confirmed"),
+])
+def test_maq_steps_show_failed_authentication_and_cleanup(monkeypatch, cleanup_response, expected):
     findings = []
     monkeypatch.setattr(policy, "console", Console(file=io.StringIO()))
     monkeypatch.setattr(policy, "print_section", lambda *_args: None)
@@ -143,7 +147,7 @@ def test_maq_steps_show_failed_authentication_and_cleanup(monkeypatch):
         append_captured_evidence([
             CheckEvidence("maq-create-machine", [], "LDAP result: success", ""),
             CheckEvidence("maq-auth-machine", [], "Error: authentication failed", ""),
-            CheckEvidence("maq-delete-machine", [], "LDAP result: insufficientAccessRights", ""),
+            CheckEvidence("maq-delete-machine", [], cleanup_response, ""),
         ])
         return {
             "machine_account_quota": "10", "machine_join_group": "Unknown",
@@ -166,11 +170,15 @@ def test_maq_steps_show_failed_authentication_and_cleanup(monkeypatch):
     commentary = format_finding_sections(finding)["Commentary"]
     assert commentary.index("attempted but not confirmed") < commentary.index(
         "Error: authentication failed"
-    ) < commentary.index("using the standard user account over LDAP was not confirmed")
+    ) < commentary.index(expected)
     assert commentary.index("using a Domain Administrator account over LDAP was not confirmed") < (
         commentary.index("Manual verification and cleanup of `ADKIT-TEST$`")
     )
-    assert commentary.count("LDAP result: insufficientAccessRights") == 2
+    assert cleanup_response in commentary
+    assert "LDAP result: insufficientAccessRights" in commentary
+    assert ("could not be achieved due to insufficient permissions" in commentary) == (
+        cleanup_response == "LDAP result: insufficientAccessRights"
+    )
     assert "authenticated successfully" not in commentary
     assert all(secret not in commentary for secret in (
         "standard-secret", "machine-secret", "admin-secret",

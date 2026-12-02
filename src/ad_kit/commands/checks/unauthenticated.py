@@ -39,7 +39,7 @@ from ad_kit.core.evidence_view import (
     redact_roast_hashes,
 )
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
+from ad_kit.core.finding import CommentaryExcerpt, EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.findings import load_finding
 from ad_kit.core.util import (
     count_form,
@@ -1245,6 +1245,13 @@ def run_asreproast_checks(
         )
 
     def add_asrep_evidence(finding: Finding) -> None:
+        command = next((record for record in asrep_evidence if record.name == "asreproast"), None)
+        if command and command.command:
+            finding.commentary_excerpts.append(CommentaryExcerpt(
+                "The captured command was:",
+                format_check_evidence(CheckEvidence(command.name, command.command, "", "")),
+                "bash",
+            ))
         for record in asrep_evidence:
             if record.name != "asreproast-hashes":
                 continue
@@ -1255,6 +1262,14 @@ def run_asreproast_checks(
             } if finding.evidence_table else {}
             if not rows:
                 continue
+            responses = [response for _, response in rows[:_SCREENSHOT_LIMIT]]
+            if len(rows) > _SCREENSHOT_LIMIT:
+                responses.append(f"(+{len(rows) - _SCREENSHOT_LIMIT} more responses)")
+            finding.commentary_excerpts.append(CommentaryExcerpt(
+                "The output file contained the following redacted AS-REP responses:",
+                "\n".join(responses),
+                "text",
+            ))
             blocks = []
             for account, response in rows[:_SCREENSHOT_LIMIT]:
                 block = f"Account: {account}\nAS-REP response: {response}"

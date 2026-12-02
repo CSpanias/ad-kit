@@ -31,18 +31,18 @@ ADCS-ESC1:
     ESC attack vectors. These can allow certificates to be obtained or used
     beyond the requester's intended permissions.
 
-    The operator authenticated as `{operator}` (standard user) and used
-    Certipy's `find` command
-    ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
-    to enumerate certification authorities and certificate templates.
-    Certipy classified {affected_objects} as affected by ESC1.
-
     ESC1 arises when a low-privileged enrollee can supply another account's
     identity in an authentication-capable certificate request without effective
     approval or signature requirements. Where issuance and account mapping
     permit impersonation, this could allow authentication as the target
     account without its password, with impact extending to domain compromise
     if a sufficiently privileged identity can be impersonated.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    Certipy's `find` command
+    ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
+    to enumerate certification authorities and certificate templates.
+    Certipy classified {affected_objects} as affected by ESC1.
 
   commentary_note: |
     The classification is based on enumerated configuration and enrolment
@@ -85,12 +85,6 @@ ADCS-ESC8:
     commonly classified as ESC attack vectors. These include template
     misconfigurations and enrolment services that accept relayed authentication.
 
-    The operator authenticated as `{operator}` (standard user) and used
-    Certipy's `find` command
-    ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
-    to enumerate certification authorities and their enrolment configuration.
-    Certipy classified {affected_objects} as affected by ESC8.
-
     ESC8 describes the relay risk when enrolment services lack effective
     protections against relayed authentication, including Extended Protection
     for Authentication (EPA). An attacker who obtains suitable inbound NTLM
@@ -98,6 +92,12 @@ ADCS-ESC8:
     certificate for that identity. If issuance and authentication succeed,
     this could provide access as the relayed account, potentially including
     a privileged computer or Domain Controller (DC) account.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    Certipy's `find` command
+    ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
+    to enumerate certification authorities and their enrolment configuration.
+    Certipy classified {affected_objects} as affected by ESC8.
 
   commentary_note: |
     This finding records Certipy's configuration assessment, not a demonstrated
@@ -145,12 +145,6 @@ ADCS-ESC15:
     classified as ESC attack vectors. A template's configuration and the
     issuing authority's behaviour both influence whether a path is exploitable.
 
-    The operator authenticated as `{operator}` (standard user) and used
-    Certipy's `find` command
-    ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
-    to enumerate certification authorities and certificate templates.
-    Certipy classified {affected_objects} as potentially affected by ESC15.
-
     ESC15 concerns arbitrary application policy injection through affected
     templates, as described in CVE-2024-49019. On an unpatched certification
     authority, an enrollee may be able to obtain a certificate with
@@ -159,6 +153,12 @@ ADCS-ESC15:
     impersonation without that account's password. The impact depends on
     enrolment rights, the issued certificate, and the target service's
     authentication and mapping rules.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    Certipy's `find` command
+    ([https://github.com/ly4k/Certipy](https://github.com/ly4k/Certipy))
+    to enumerate certification authorities and certificate templates.
+    Certipy classified {affected_objects} as potentially affected by ESC15.
 
   commentary_note: |
     Template configuration alone does not establish that the certification

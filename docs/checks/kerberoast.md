@@ -35,6 +35,10 @@ Group column when direct, nested, or primary-group membership is identified.
 If membership cannot be assessed, it is shown as unknown and recorded as
 incomplete; the account finding is retained.
 
+Finding commentary includes the redacted captured command and a bounded
+summary of selected SPN entries. The complete account list remains in the
+finding, with privileged group membership correlated separately.
+
 Screenshot evidence presents a bounded excerpt of captured SPN rows as labeled
 account/SPN blocks, with any correlated privileged groups and captured errors.
 Group names and principals in request errors are highlighted. The informational

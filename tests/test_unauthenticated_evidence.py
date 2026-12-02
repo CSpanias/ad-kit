@@ -8,6 +8,7 @@ from ad_kit.commands.checks import unauthenticated
 from ad_kit.core.checks import CheckEvidence
 from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.reporting.html import render_html
+from ad_kit.reporting.json import integration_finding
 from ad_kit.reporting.markdown import format_finding_sections
 
 
@@ -190,7 +191,10 @@ def test_asrep_details_only_include_relevant_accounts_and_redacted_response():
 def test_asrep_findings_show_only_redacted_responses_for_relevant_accounts(monkeypatch):
     base = Finding(
         "ASREP-001", "AS-REP", "commentary", "remediation",
-        evidence_table=EvidenceTable("", ("Account",), [("alice",), ("bob",)]),
+        evidence_table=EvidenceTable(
+            "", ("Account",), [("alice",), ("bob",), *((f"user{i}",) for i in range(5))]
+        ),
+        evidence_in_commentary=True,
     )
     privileged = Finding(
         "ASREP-002", "Privileged AS-REP", "commentary", "remediation",
@@ -199,11 +203,12 @@ def test_asrep_findings_show_only_redacted_responses_for_relevant_accounts(monke
         ),
     )
     captured_findings = []
-    records = [CheckEvidence(
+    records = [CheckEvidence("asreproast", ["GetNPUsers.py", "example.test/"], "", ""), CheckEvidence(
         "asreproast-hashes",
         [],
         "$krb5asrep$23$alice@example.test:abc[REDACTED]\n"
-        "$krb5asrep$23$bob@example.test:def456789",
+        "$krb5asrep$23$bob@example.test:def456789\n"
+        + "\n".join(f"$krb5asrep$23$user{i}@example.test:xyz456789" for i in range(5)),
         "",
     )]
     monkeypatch.setattr(unauthenticated, "print_section", lambda *_args: None)
@@ -246,6 +251,20 @@ def test_asrep_findings_show_only_redacted_responses_for_relevant_accounts(monke
     assert "GetNPUsers.py" in privileged_step.output
     assert not privileged.technical_details
     assert privileged.commentary_note_after_evidence
+    for finding in (base, privileged):
+        commentary = format_finding_sections(finding)["Commentary"]
+        assert commentary.index("$ GetNPUsers.py") < commentary.index("output file contained")
+        assert "```text\n$krb5asrep$23$alice@example.test:abc[REDACTED]" in commentary
+        assert "456789" not in commentary
+        assert "$krb5asrep$23$alice@example.test:abc[REDACTED]" in (
+            integration_finding(finding)["description"]
+        )
+    assert "bob@example.test" not in format_finding_sections(privileged)["Commentary"]
+    base_commentary = format_finding_sections(base)["Commentary"]
+    assert "(+2 more responses)" in base_commentary
+    assert "$krb5asrep$23$user4@" not in base_commentary
+    assert "- user4" in base_commentary
+    assert '<pre class="commentary-excerpt"><code>$ GetNPUsers.py' in render_html([privileged])
     assert (
         '<mark class="screenshot-proof">Domain Admins</mark>'
     ) in render_html([privileged])
