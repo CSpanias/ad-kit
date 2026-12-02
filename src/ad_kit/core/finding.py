@@ -33,6 +33,13 @@ class ScreenshotEvidence:
 
 
 @dataclass
+class CommentaryExcerpt:
+    introduction: str
+    output: str = ""
+    language: str = ""
+
+
+@dataclass
 class ScreenshotStep:
     title: str
     output: str = ""
@@ -152,5 +159,5 @@ class Finding:
     additional_evidence_tables: list[EvidenceTable] = field(default_factory=list)
     technical_details: str = ""
     commentary_note_after_evidence: bool = False
-    commentary_excerpts: list[str] = field(default_factory=list)
+    commentary_excerpts: list[CommentaryExcerpt] = field(default_factory=list)
     commentary_excerpts_introduction: str = ""

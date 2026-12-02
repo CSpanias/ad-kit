@@ -45,12 +45,11 @@ When a finding is generated, the console shows the redacted commands and
 output under numbered creation, confirmation, and cleanup headings, without
 repeating state-changing commands.
 The console shows the decoded A values; the LDAP response is retained in the
-evidence directory. The finding describes the authenticated operator,
-linked tooling, and validation method in its commentary rather than a
-separate Technical details section. It also shows the captured creation result
-and, when available, the LDAP confirmation summary as in-text excerpts.
-Limitations follow the recorded outcomes
-as a closing note, distinguishing record creation from existing-record
+evidence directory. The finding describes the creation, LDAP confirmation,
+and cleanup as sequential steps, with the corresponding redacted command output
+or LDAP summary after each step when available. It identifies failed or
+incomplete confirmation and cleanup without implying success. Limitations
+follow as a closing note, distinguishing record creation from existing-record
 modification and directory confirmation from DNS resolution.
 
 Screenshot evidence retains the redacted commands and captured responses in

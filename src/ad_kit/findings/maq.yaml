@@ -33,12 +33,8 @@ MAQ-001:
     Lightweight Directory Access Protocol (LDAP) and used Impacket's
     `LDAPConnection`
     ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
-    to perform the following validation. Where creation was confirmed, machine
-    authentication was attempted using
-    `SMBConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
-    over Server Message Block (SMB). The validation and cleanup outcomes are
-    summarised below.
+    to perform the following validation. {authentication_outcome}
+    The validation and cleanup outcomes are summarised below.
 
   commentary_note: |
     No delegation or privilege-escalation attack was attempted.

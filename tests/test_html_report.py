@@ -8,7 +8,13 @@ from ad_kit import cli
 from ad_kit.cli import app
 from ad_kit.commands import check
 from ad_kit.core.checks import ANSI_ESCAPE_PATTERN
-from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotEvidence, ScreenshotStep
+from ad_kit.core.finding import (
+    CommentaryExcerpt,
+    EvidenceTable,
+    Finding,
+    ScreenshotEvidence,
+    ScreenshotStep,
+)
 from ad_kit.core.findings import load_finding, load_finding_definition
 from ad_kit.reporting import html, introductions, markdown, results
 from ad_kit.reporting import json as json_report
@@ -22,7 +28,7 @@ def skip_scp_prompt(monkeypatch):
 def test_commentary_excerpts_are_escaped_and_preserved_across_exports():
     finding = Finding("TEST-001", "Test", "The operator performed a check.", "")
     finding.commentary_excerpts_introduction = "The result was:"
-    finding.commentary_excerpts = ["<host>\n```\nvalue"]
+    finding.commentary_excerpts = [CommentaryExcerpt("", "<host>\n```\nvalue")]
     finding.evidence_in_commentary = True
     finding.evidence = ["The result was recorded."]
     finding.commentary_note = "A limitation."
@@ -435,7 +441,6 @@ def test_privileged_roasting_commentary_links_the_script_and_reads_independently
     ("ldap", "LDAP-003", "LDAPConnection"),
     ("ldap_info", "LDAPINFO-001", "LDAPConnection"),
     ("maq", "MAQ-001", "LDAPConnection"),
-    ("dns_records", "DNS-001", "LDAPConnection"),
     ("nopac", "NOPAC-001", "getKerberosTGT"),
     ("privileged_excessive", "PRIV-001", "LDAPConnection"),
     ("privileged_excessive", "PRIV-003", "LDAPConnection"),
@@ -458,6 +463,7 @@ def test_probe_method_context_and_references_render_as_links(category, finding_i
         count="one", subject="system", dc_summary="",
         operator="`tester`" if category == "ldap_info" else "tester",
         share_description="one share",
+        authentication_outcome="Machine authentication was not attempted.",
         cleanup_description="The account was removed using the standard user account.",
         **presentation,
     )

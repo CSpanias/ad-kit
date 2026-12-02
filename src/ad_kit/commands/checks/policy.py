@@ -39,7 +39,7 @@ from ad_kit.core.console import (
     print_section,
 )
 from ad_kit.core.exceptions import ADKitError, CheckExecutionError
-from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
+from ad_kit.core.finding import CommentaryExcerpt, EvidenceTable, Finding, ScreenshotStep
 from ad_kit.core.findings import (
     format_counted_commentary,
     load_finding,
@@ -1060,14 +1060,34 @@ def run_maq_checks(
         finding = load_finding("maq", "MAQ-001")
         if maq_results["machine_created"]:
             finding.title = "Machine Account Creation by Standard User"
-        finding.commentary = finding.commentary.format(operator=session_data["standard_user"])
+            authentication_outcome = (
+                "The machine account authenticated successfully"
+                if maq_results["machine_authenticated"]
+                else "Authentication of the machine account was attempted but not confirmed"
+            )
+            authentication_outcome += (
+                " over Server Message Block (SMB) using Impacket's `SMBConnection` "
+                "([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py]"
+                "(https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))."
+            )
+        else:
+            authentication_outcome = (
+                "Machine-account creation was not confirmed, so machine authentication "
+                "was not attempted."
+            )
+        finding.commentary = finding.commentary.format(
+            operator=session_data["standard_user"], authentication_outcome=authentication_outcome,
+        )
         finding.commentary_note_after_evidence = True
         finding.evidence_in_commentary = True
         finding.show_evidence_heading = False
         finding.commentary_excerpts = [
-            f"Target DC: {session_data['dc_ip']}\n"
-            "Method: authenticated LDAP query\n"
-            f"ms-DS-MachineAccountQuota: {maq_value}"
+            CommentaryExcerpt(
+                "",
+                f"Target DC: {session_data['dc_ip']}\n"
+                "Method: authenticated LDAP query\n"
+                f"ms-DS-MachineAccountQuota: {maq_value}",
+            )
         ]
         creation = next(
             (record for record in evidence if record.name == "maq-create-machine"), None
@@ -1080,7 +1100,7 @@ def run_maq_checks(
                 )
             ]
             if lines:
-                finding.commentary_excerpts.append("\n".join(lines))
+                finding.commentary_excerpts.append(CommentaryExcerpt("", "\n".join(lines)))
         finding.commentary_excerpts_introduction = (
             "The following excerpts show the LDAP query and machine-account creation results:"
             if len(finding.commentary_excerpts) > 1
@@ -1228,6 +1248,8 @@ def run_dns_checks(
     if std_pass is None:
         std_pass = authenticate_standard_user()
 
+    da_pass = None
+    admin_cleanup_attempted = False
     with capture_check_evidence() as evidence, progress("Checking DNS permissions..."):
 
         dns_results, findings = (
@@ -1256,6 +1278,7 @@ def run_dns_checks(
         try:
             console.print()
             da_user, da_pass = authenticate_domain_admin()
+            admin_cleanup_attempted = True
 
             with capture_check_evidence() as cleanup_evidence:
                 dns_results["record_deleted"] = cleanup_test_artifact(
@@ -1323,24 +1346,86 @@ def run_dns_checks(
 
     console.print(table)
     if findings:
-        excerpts = []
-        for record in evidence:
-            if record.name == "dns-record-create":
-                lines = [
-                    line for line in record.stdout.splitlines()
-                    if "successfully added" in line.lower()
-                ]
-                if lines:
-                    excerpts.append("\n".join(lines))
-            elif record.name == "dns-record-confirm" and record.stdout.strip():
-                excerpts.append(record.stdout.strip())
-        if excerpts:
-            findings[0].commentary_excerpts_introduction = (
-                "The following excerpts show the DNS validation results:"
-                if len(excerpts) > 1
-                else "The following excerpt shows a DNS validation result:"
+        def captured_output(name: str) -> str:
+            record = next((item for item in evidence if item.name == name), None)
+            if record is None:
+                return ""
+            output = format_check_evidence(record)
+            for secret in (std_pass, da_pass):
+                if secret:
+                    output = output.replace(secret, "[REDACTED]")
+            return output
+
+        bloody_ad = "[bloodyAD](https://github.com/CravateRouge/bloodyAD)"
+        ldap = (
+            "[LDAPConnection]"
+            "(https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)"
+        )
+        record_name = escape_evidence_value(dns_results["record_name"])
+        record_ip = escape_evidence_value(dns_results["record_ip"])
+        operator = escape_evidence_value(session_data["standard_user"])
+        confirmation = dns_results["confirmation_status"]
+        if confirmation == "confirmed":
+            confirmation_text = (
+                f"Then, the A record for `{record_name}` with address `{record_ip}` "
+                f"was confirmed via a Lightweight Directory Access Protocol (LDAP) query "
+                f"using Impacket's {ldap}:"
             )
-            findings[0].commentary_excerpts = excerpts
+        elif confirmation == "unconfirmed":
+            confirmation_text = (
+                f"Then, a Lightweight Directory Access Protocol (LDAP) query using Impacket's "
+                f"{ldap} did not confirm the expected A record for `{record_name}` "
+                f"with address `{record_ip}`:"
+            )
+        elif confirmation == "incomplete":
+            confirmation_text = (
+                f"Then, Lightweight Directory Access Protocol (LDAP) confirmation of "
+                f"`{record_name}` using Impacket's {ldap} was not completed."
+            )
+        else:
+            raise ValueError(f"Unexpected DNS confirmation status: {confirmation}")
+        finding = findings[0]
+        finding.commentary_excerpts = [
+            CommentaryExcerpt(
+                f"First, the DNS record `{record_name}` was created using the standard user "
+                f"account `{operator}` and {bloody_ad}:",
+                captured_output("dns-record-create"),
+                "bash",
+            ),
+            CommentaryExcerpt(confirmation_text, captured_output("dns-record-confirm"), "text"),
+        ]
+        if dns_results["cleanup_method"] == "Standard User":
+            cleanup_text = f"Finally, {bloody_ad} removed the temporary DNS record:"
+        else:
+            cleanup_text = (
+                f"Removal of the temporary DNS record using the standard user account and "
+                f"{bloody_ad} was not confirmed:"
+            )
+        finding.commentary_excerpts.append(CommentaryExcerpt(
+            cleanup_text, captured_output("dns-record-remove"), "bash",
+        ))
+        if admin_cleanup_attempted:
+            if dns_results["record_deleted"]:
+                admin_text = (
+                    f"Finally, the temporary DNS record was removed using a Domain "
+                    f"Administrator account and {bloody_ad}:"
+                )
+            else:
+                admin_text = (
+                    f"Removal using a Domain Administrator account and {bloody_ad} was not "
+                    f"confirmed. Manual verification and cleanup of `{record_name}` are required:"
+                )
+            finding.commentary_excerpts.append(CommentaryExcerpt(
+                admin_text, captured_output("dns-record-remove-da"), "bash",
+            ))
+        elif not dns_results["record_deleted"]:
+            finding.commentary_excerpts.append(CommentaryExcerpt(
+                f"Manual verification and cleanup of `{record_name}` are required."
+            ))
+        for excerpt in finding.commentary_excerpts:
+            if not excerpt.output and excerpt.introduction.endswith(":"):
+                excerpt.introduction = excerpt.introduction[:-1] + "."
+        finding.evidence.clear()
     if findings and evidence:
         print_section("DNS Record Creation - Command Evidence")
         screenshot_steps = []

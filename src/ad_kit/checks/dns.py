@@ -111,6 +111,7 @@ def dns_record_creation_check(
         "record_name": f"{record_name}.{domain}",
         "record_ip": record_ip,
 
+        "confirmation_status": "incomplete",
         "record_deleted": False,
         "cleanup_method": "None",
     }
@@ -135,7 +136,6 @@ def dns_record_creation_check(
         results["dns_record_creation"] = True
 
         finding = load_finding("dns_records", "DNS-001")
-        finding.commentary = finding.commentary.format(operator=username)
         finding.commentary_note_after_evidence = True
         finding.evidence_in_commentary = True
         finding.show_evidence_heading = False
@@ -158,11 +158,13 @@ def dns_record_creation_check(
                 )
             else:
                 if confirmed:
+                    results["confirmation_status"] = "confirmed"
                     finding.evidence.append(
                         f"LDAP confirmed an A record for `{results['record_name']}` "
                         f"with address `{record_ip}`."
                     )
                 else:
+                    results["confirmation_status"] = "unconfirmed"
                     finding.evidence.append(
                         f"LDAP did not confirm the expected A record for "
                         f"`{results['record_name']}`."

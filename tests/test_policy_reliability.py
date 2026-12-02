@@ -13,6 +13,7 @@ from ad_kit.core import checks
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence, duration_to_minutes
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.findings import load_finding
+from ad_kit.reporting import json as json_report
 from ad_kit.reporting.html import render_html
 from ad_kit.reporting.markdown import format_finding_sections
 
@@ -172,19 +173,26 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert text.endswith("\n") and not text.endswith("\n\n")
     assert len(recorded) == 1
     sections = format_finding_sections(recorded[0])
-    assert "The validation and cleanup outcomes are summarised below." in sections["Commentary"]
-    assert "The following excerpts show the DNS validation results:" in sections["Commentary"]
-    assert "```\nsuccessfully added\n```" in sections["Commentary"]
+    assert "First, the DNS record `ad-kit-ffff.example.test` was created" in sections["Commentary"]
+    assert "```bash\n$ bloodyAD" in sections["Commentary"]
     assert "Record: ad-kit-ffff.example.test\nA values: 192.0.2.1\nResult: confirmed" in (
         sections["Commentary"]
     )
-    assert sections["Commentary"].index("```") < sections["Commentary"].index("1. DNS record")
+    assert sections["Commentary"].index("successfully added") < (
+        sections["Commentary"].index("Then, the A record")
+    ) < sections["Commentary"].index("Result: confirmed")
+    assert sections["Commentary"].index("Result: confirmed") < (
+        sections["Commentary"].index("Removal of the temporary DNS record")
+    ) < sections["Commentary"].index("remove denied")
+    assert sections["Commentary"].index("remove denied") < (
+        sections["Commentary"].index("removed using a Domain Administrator account")
+    ) < sections["Commentary"].index("successfully removed")
     assert "standard-secret" not in sections["Commentary"]
     assert "admin-secret" not in sections["Commentary"]
     assert "Evidence" not in sections["Commentary"]
     assert "Evidence" not in sections
     html = render_html(recorded)
-    assert '<pre class="commentary-excerpt"><code>successfully added</code></pre>' in html
+    assert '<pre class="commentary-excerpt"><code>$ bloodyAD' in html
     assert "<h3>Evidence</h3>" not in html
     preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
     preview = preview.split("</details>")[0]
@@ -203,15 +211,15 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert "A values: 192.0.2.1\nResult: confirmed" in step.output
     assert not recorded[0].technical_details
     assert recorded[0].commentary_note_after_evidence
-    assert "The operator authenticated as `user` (standard user)" in sections["Commentary"]
-    assert sections["Commentary"].index("LDAP confirmed an A record") < (
+    assert "standard user account `user`" in sections["Commentary"]
+    assert sections["Commentary"].index("was confirmed via") < (
         sections["Commentary"].index("**Note**:")
     )
     assert '<mark class="screenshot-proof">confirmed</mark>' in preview
     assert 'class="screenshot-table"' not in preview
     assert (
-        '`bloodyAD` (<a href="https://github.com/CravateRouge/bloodyAD" target="_blank" '
-        'rel="noopener noreferrer">https://github.com/CravateRouge/bloodyAD</a>)'
+        '<a href="https://github.com/CravateRouge/bloodyAD" target="_blank" '
+        'rel="noopener noreferrer">bloodyAD</a>'
     ) in html
 
 
@@ -267,7 +275,6 @@ def test_dns_without_finding_does_not_display_evidence(monkeypatch, tmp_path):
 def test_dns_commentary_omits_unavailable_confirmation(monkeypatch):
     findings = []
     finding = load_finding("dns_records", "DNS-001")
-    finding.commentary = finding.commentary.format(operator="user")
     finding.evidence_in_commentary = True
     finding.evidence.append("LDAP confirmation was not completed.")
     monkeypatch.setattr(policy, "console", Console(file=io.StringIO()))
@@ -285,17 +292,85 @@ def test_dns_commentary_omits_unavailable_confirmation(monkeypatch):
         return {
             "dns_record_creation": True, "record_name": "test.example.test",
             "record_ip": "192.0.2.1", "record_deleted": True,
-            "cleanup_method": "Standard User",
+            "cleanup_method": "Standard User", "confirmation_status": "incomplete",
         }, [finding]
 
     monkeypatch.setattr(policy, "dns_record_creation_check", check)
     policy.run_dns_checks("secret")
     assert findings == [finding]
-    assert finding.commentary_excerpts == ["successfully added"]
-    assert finding.commentary_excerpts_introduction == (
-        "The following excerpt shows a DNS validation result:"
-    )
-    assert "LDAP confirmation was not completed." in finding.evidence
+    assert finding.commentary_excerpts[0].output == "successfully added"
+    assert "confirmation of `test.example.test`" in finding.commentary_excerpts[1].introduction
+    assert "was not completed" in finding.commentary_excerpts[1].introduction
+    assert not finding.commentary_excerpts[1].output
+    assert "confirmed via" not in finding.commentary_excerpts[1].introduction
+
+
+@pytest.mark.parametrize(
+    ("confirmation", "cleanup", "admin_available", "admin_success"),
+    [
+        ("confirmed", "Standard User", False, False),
+        ("unconfirmed", "Domain Admin Required", False, False),
+        ("incomplete", "Domain Admin Required", True, False),
+    ],
+)
+def test_dns_commentary_steps_reflect_validation_and_cleanup(
+    monkeypatch, confirmation, cleanup, admin_available, admin_success
+):
+    findings = []
+    monkeypatch.setattr(policy, "console", Console(file=io.StringIO()))
+    monkeypatch.setattr(policy, "print_section", lambda *_args: None)
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
+    })
+    monkeypatch.setattr(policy, "progress", no_progress)
+    monkeypatch.setattr(policy, "record_findings", findings.extend)
+    monkeypatch.setattr(policy, "warn_test_artifact_remaining", lambda *_args: None)
+    monkeypatch.setattr(policy, "domain_admin_available", lambda: admin_available)
+    monkeypatch.setattr(policy, "authenticate_domain_admin", lambda: ("admin", "admin-secret"))
+
+    def check(*_args):
+        finding = load_finding("dns_records", "DNS-001")
+        finding.commentary_note_after_evidence = True
+        finding.evidence_in_commentary = True
+        finding.evidence = ["old summary"]
+        append_captured_evidence([
+            CheckEvidence("dns-record-create", ["bloodyAD", "-p", "[REDACTED]"], "added", ""),
+            CheckEvidence(
+                "dns-record-remove", ["bloodyAD", "-p", "[REDACTED]"], "removed or denied", ""
+            ),
+        ])
+        return {
+            "dns_record_creation": True, "record_name": "test.example.test",
+            "record_ip": "192.0.2.1", "record_deleted": cleanup == "Standard User",
+            "cleanup_method": cleanup, "confirmation_status": confirmation,
+        }, [finding]
+
+    def admin_cleanup(*_args):
+        append_captured_evidence([
+            CheckEvidence("dns-record-remove-da", ["bloodyAD", "-p", "[REDACTED]"], "denied", ""),
+        ])
+        return admin_success
+
+    monkeypatch.setattr(policy, "dns_record_creation_check", check)
+    monkeypatch.setattr(policy, "cleanup_test_artifact", admin_cleanup)
+    policy.run_dns_checks("standard-secret")
+
+    finding, = findings
+    commentary = format_finding_sections(finding)["Commentary"]
+    assert "First, the DNS record `test.example.test` was created" in commentary
+    assert "```bash\n$ bloodyAD" in commentary
+    assert ("was confirmed via" in commentary) == (confirmation == "confirmed")
+    assert ("did not confirm the expected" in commentary) == (confirmation == "unconfirmed")
+    assert ("was not completed" in commentary) == (confirmation == "incomplete")
+    assert ("Finally, [bloodyAD]" in commentary) == (cleanup == "Standard User")
+    assert ("Manual verification and cleanup" in commentary) == (cleanup != "Standard User")
+    assert ("Domain Administrator account" in commentary) == admin_available
+    assert "old summary" not in commentary
+    assert "standard-secret" not in commentary and "admin-secret" not in commentary
+    assert json_report.integration_finding(finding)["description"].find("```bash") != -1
+    html = render_html([finding])
+    assert "standard-secret" not in html and "admin-secret" not in html
+    assert 'rel="noopener noreferrer">LDAPConnection</a>' in html
 
 
 @pytest.mark.parametrize("confirmation", ["missing", "wrong address", "error", "malformed"])

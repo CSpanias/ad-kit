@@ -42,6 +42,9 @@ def test_maq_proof_marks_attribute_group_and_cleanup_result(monkeypatch, cleanup
     policy.run_maq_checks("password")
     finding, = findings
     assert finding.title == "Machine Account Creation by Standard User"
+    assert "The machine account authenticated successfully over Server Message Block" in (
+        finding.commentary
+    )
     assert finding.evidence == [
         "On domain controller `dc`, `ms-DS-MachineAccountQuota` was configured as `10`.",
         "Authenticated user `user` successfully created machine account `ADKIT-TEST$`.",
@@ -105,13 +108,17 @@ def test_maq_reports_observed_outcomes(monkeypatch, created, deleted, method, ti
     finding, = findings
     assert finding.title == title
     assert expected in finding.evidence
-    assert finding.commentary_excerpts == [
+    assert [excerpt.output for excerpt in finding.commentary_excerpts] == [
         "Target DC: dc\nMethod: authenticated LDAP query\nms-DS-MachineAccountQuota: 10"
     ]
     assert "machine-account creation results" not in finding.commentary_excerpts_introduction
     assert ("SMB authentication as `ADKIT-TEST$` was not confirmed." in finding.evidence) == created
     if not created:
         assert not any("Removal" in item or "authenticated" in item for item in finding.evidence)
+        assert "machine authentication was not attempted" in finding.commentary
+        assert "SMBConnection" not in finding.commentary
+    else:
+        assert "attempted but not confirmed" in finding.commentary
     if method == "Domain Administrator":
         assert "Removal using the standard user account was not confirmed." in finding.evidence
 
@@ -377,8 +384,8 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     assert "Method: authenticated SMB read of linked policy templates" in steps[0].output
     assert "LDAP result: insufficientAccessRights" in steps[1].output
     assert "Object: container" not in "".join(step.output for step in steps)
-    assert "LDAP result: insufficientAccessRights" in findings[0].commentary_excerpts[1]
-    assert "LDAP result: success" not in findings[0].commentary_excerpts[1]
+    assert "LDAP result: insufficientAccessRights" in findings[0].commentary_excerpts[1].output
+    assert "LDAP result: success" not in findings[0].commentary_excerpts[1].output
 
 
 @pytest.mark.parametrize("retry", [True, False])

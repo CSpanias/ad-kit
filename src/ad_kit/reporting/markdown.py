@@ -99,8 +99,13 @@ def format_commentary_excerpts(finding: Finding) -> str:
         return ""
     parts = [finding.commentary_excerpts_introduction]
     for excerpt in finding.commentary_excerpts:
-        fence = "`" * max(3, max((len(m) for m in re.findall(r"`+", excerpt)), default=0) + 1)
-        parts.append(f"{fence}\n{excerpt}\n{fence}")
+        if excerpt.introduction:
+            parts.append(format_paragraphs(excerpt.introduction))
+        if excerpt.output:
+            fence = "`" * max(
+                3, max((len(m) for m in re.findall(r"`+", excerpt.output)), default=0) + 1
+            )
+            parts.append(f"{fence}{excerpt.language}\n{excerpt.output}\n{fence}")
     return "\n\n".join(part for part in parts if part)
 
 

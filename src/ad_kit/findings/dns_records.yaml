@@ -29,16 +29,6 @@ DNS-001:
     The impact depends on the names available for registration and how
     systems use the resulting records.
 
-    The operator authenticated as `{operator}` (standard user) and used
-    `bloodyAD`
-    ([https://github.com/CravateRouge/bloodyAD](https://github.com/CravateRouge/bloodyAD))
-    to create a temporary DNS A record. Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
-    was then used to attempt confirmation of the exact directory record and
-    its address through an authenticated Lightweight Directory Access
-    Protocol (LDAP) base search. The validation and cleanup outcomes are
-    summarised below.
-
   commentary_note: |
     Successful creation of a new record does not establish permission to
     modify existing records. LDAP confirmation verifies directory data rather

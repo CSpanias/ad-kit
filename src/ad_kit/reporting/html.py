@@ -377,7 +377,15 @@ def _render_finding(finding: Finding) -> str:
                         if finding.commentary_excerpts_introduction else ""
                     )
                     + "".join(
-                        f'<pre class="commentary-excerpt"><code>{escape(excerpt)}</code></pre>'
+                        (
+                            f'<p>{_inline_html(excerpt.introduction, format_markup=False)}</p>'
+                            if excerpt.introduction else ""
+                        )
+                        + (
+                            f'<pre class="commentary-excerpt"><code>'
+                            f'{escape(excerpt.output)}</code></pre>'
+                            if excerpt.output else ""
+                        )
                         for excerpt in finding.commentary_excerpts
                     )
                     if finding.show_evidence and finding.commentary_excerpts else ""
