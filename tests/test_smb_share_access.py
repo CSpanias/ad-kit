@@ -383,9 +383,7 @@ def test_share_access_screenshot_shows_one_dc_and_one_host_sample(monkeypatch, t
     assert "+1 more DC" in dc_step.output
     assert "Target: host-A" in host_step.output or "Target: host-B" in host_step.output
     assert "+1 more host" in host_step.output
-    assert [excerpt.output for excerpt in finding.commentary_excerpts] == [
-        dc_step.output, host_step.output,
-    ]
+    assert not finding.commentary_excerpts
     assert not finding.technical_details
     assert finding.commentary_note_after_evidence
     for step in (dc_step, host_step):
@@ -396,6 +394,7 @@ def test_share_access_screenshot_shows_one_dc_and_one_host_sample(monkeypatch, t
         assert '<mark class="screenshot-proof">READ, WRITE</mark>' in rendered
     report = html.render_html([finding])
     assert 'class="screenshot-card screenshot-card--probe"' in report
+    assert 'class="commentary-excerpt"' not in report
     assert '<table class="screenshot-table">' not in report
     assert report.index("<td>READ, WRITE</td>") < report.index("<strong>Note</strong>:")
     results.reset()

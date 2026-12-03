@@ -35,7 +35,15 @@ def test_builtin_accounts_resolve_renamed_accounts_by_sid(monkeypatch, admin_nam
     assert accounts["administrator"]["user_account_control"] == 512
     assert accounts["guest"]["enabled"] is False
     assert [finding.id for finding in findings] == ["PRIV-004"]
-    assert f"`{admin_name}` (RID 500)" in findings[0].commentary
+    assert f"for the account `{admin_name}`, confirming that it was enabled" in (
+        findings[0].commentary
+    )
+    assert "`ACCOUNTDISABLE` flag was not set for" in findings[0].commentary
+    status_sentence = findings[0].commentary.split(
+        "`ACCOUNTDISABLE` flag was not set for", 1
+    )[1].split(".", 1)[0]
+    assert f"`{admin_name}`" in status_sentence
+    assert "RID" not in status_sentence
     assert "even when" not in findings[0].commentary
     assert findings[0].commentary.index("Compromise of the built-in") < (
         findings[0].commentary.index("The operator")

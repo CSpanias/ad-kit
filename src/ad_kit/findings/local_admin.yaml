@@ -38,7 +38,7 @@ LA-001:
     indicating local administrator access.
 
   commentary_note: |
-    Access to the ADMIN$ share indicates local administrator access, but does not
+    Access to the `ADMIN$` share indicates local administrator access, but does not
     conclusively establish group membership because share permissions and
     remote-access restrictions can vary. No files were created or modified,
     and no administrative functionality was exercised.

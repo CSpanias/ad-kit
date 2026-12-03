@@ -389,10 +389,6 @@ def run_privileged_group_checks(
                 finding.screenshot_steps.append(
                     ScreenshotStep(title, output, proof)
                 )
-                finding.commentary_evidence_intro = (
-                    "A summary of the captured LDAP group review was:"
-                )
-                finding.commentary_excerpts.append(CommentaryExcerpt("", output, "text"))
         record_findings(findings)
         with capture_check_evidence() as builtin_evidence:
             builtin_accounts, builtin_account_findings = builtin_accounts_check(
@@ -430,11 +426,9 @@ def run_privileged_group_checks(
                     screenshot_output,
                     (r"^Account:.*", r"^sAMAccountName:.*", r"^Status: Enabled.*"),
                 ))
-                finding.commentary_evidence_intro = (
-                    "Summaries of the captured LDAP account status follow:"
-                )
+                finding.commentary_evidence_intro = "The captured LDAP account status was:"
                 finding.commentary_excerpts.append(
-                    CommentaryExcerpt(f"Built-in {label} account:", screenshot_output, "text")
+                    CommentaryExcerpt("", screenshot_output, "text")
                 )
         record_findings(builtin_account_findings)
         administrative_accounts = {
@@ -1213,10 +1207,6 @@ def run_ldap_info_checks(
                     ),
                 )
             )
-            finding.commentary_evidence_intro = (
-                "A sample of the captured LDAP results, with sensitive values redacted, was:"
-            )
-            finding.commentary_excerpts.append(CommentaryExcerpt("", output, "text"))
             errors = [
                 line
                 for line in _ldap_detail_lines(record.stdout)

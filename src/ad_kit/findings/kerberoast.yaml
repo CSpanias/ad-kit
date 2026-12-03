@@ -23,14 +23,12 @@ KERB-001:
     material that can be subjected to offline brute-force and dictionary 
     attacks, a technique commonly referred to as Kerberoasting.
 
-    Successful recovery of an affected account's password may provide an 
-    attacker with valid domain credentials, facilitating unauthorised access to 
-    corporate resources, domain enumeration, privilege escalation, and lateral 
-    movement.
-
-    Whilst exposure to Kerberoasting attacks is inherent to Kerberos service 
-    authentication, the likelihood of successful exploitation is largely 
-    dependent upon password strength and credential management practices.
+    Successful recovery of an affected account's password may provide an
+    attacker with valid domain credentials, facilitating unauthorised access to
+    corporate resources, domain enumeration, privilege escalation, and lateral
+    movement. Although exposure to Kerberoasting is inherent to Kerberos service
+    authentication, successful exploitation largely depends on password strength
+    and credential management practices.
 
   commentary: |
     {context}
@@ -83,21 +81,19 @@ KERB-002:
   commentary: |
     {context}
 
-    SPNs may become associated with privileged accounts through historical
-    service configurations, legacy application deployments, temporary testing
-    activities, or misconfigurations where dedicated service accounts were not
-    provisioned.
-    Where an SPN is associated with an account holding elevated privileges, 
-    successful password recovery may provide an attacker with the permissions
-    assigned to that account and a path towards further compromise of the
-    environment. Privileged-group membership does not by itself establish
-    domain-wide administrative access.
-
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `GetUserSPNs.py`
     ([https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py](https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py))
     to enumerate SPNs in Active Directory (AD) over
     the Lightweight Directory Access Protocol (LDAP).
+
+  commentary_after_excerpts: |
+    SPNs are typically assigned to dedicated service accounts. However,
+    historical configurations, legacy applications, temporary testing, or
+    misconfigurations can leave an SPN registered to a privileged account.
+    Successful password recovery for such an account may expose its elevated
+    permissions and provide a path towards further compromise. Privileged-group
+    membership alone does not establish domain-wide administrative access.
 
   commentary_note: |
     SPN discovery does not confirm that a service ticket was obtained for every

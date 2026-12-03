@@ -516,10 +516,10 @@ def run_password_policy_checks(
         operator=inline_code(session_data["standard_user"]),
     ).strip()]
     if assess_fgpp:
-        commentary[0] += (
-            f" Domain Administrator credentials for {inline_code(da_user)} were also used "
-            "to query fine-grained password policies, their reported assignments, and "
-            "the testing account's resultant policy."
+        commentary.append(
+            f"Domain Administrator credentials for {inline_code(da_user)} were also used "
+            "to query fine-grained password policies (FGPPs), their reported assignments, "
+            "and the testing account's resultant policy."
         )
     if weak_settings:
         commentary.append(
@@ -671,8 +671,9 @@ def run_password_policy_checks(
                 f"LDAP enumeration also reported: {inline_code(' '.join(diagnostics))}."
             )
 
-    finding.commentary = commentary[0]
-    finding.commentary_after_excerpts = "\n\n".join(commentary[1:])
+    narrative_count = 2 if assess_fgpp else 1
+    finding.commentary = "\n\n".join(commentary[:narrative_count])
+    finding.commentary_after_excerpts = "\n\n".join(commentary[narrative_count:])
     finding.commentary_note = " ".join(notes)
     finding.commentary_note_after_evidence = True
     policy_scope = "default domain password policy"
@@ -781,13 +782,30 @@ def run_password_policy_checks(
                 new_card=True, wide=True, wrap=False,
             ))
     if finding.screenshot_steps:
-        finding.commentary_evidence_intro = (
-            "The following summaries show the captured LDAP policy results:"
-        )
         limit = 6 if finding.screenshot_steps[0].title == "Default password policy" else 5
-        for step in finding.screenshot_steps[:limit]:
+        for index, step in enumerate(finding.screenshot_steps[:limit]):
+            if step.title == "Default password policy":
+                introduction = (
+                    "The following summaries show the captured LDAP policy results "
+                    "for the Default Password Policy:"
+                )
+            elif step.title == "Fine-grained password policies":
+                introduction = (
+                    "The following summary shows the captured LDAP policy results "
+                    "for fine-grained password policies:"
+                )
+            elif index == 0:
+                introduction = (
+                    "The following summaries show the captured LDAP policy results "
+                    f"for the {step.title.removeprefix('Fine-grained password policy: ')} FGPP:"
+                )
+            else:
+                introduction = (
+                    f"Similarly, for the "
+                    f"{step.title.removeprefix('Fine-grained password policy: ')} FGPP:"
+                )
             finding.commentary_excerpts.append(
-                CommentaryExcerpt(f"{step.title}:", step.output, "text")
+                CommentaryExcerpt(introduction, step.output, "text")
             )
         omitted = len(finding.screenshot_steps) - limit
         if omitted > 0:
@@ -904,10 +922,6 @@ def _password_account_screenshot(
         ),
         new_card=True, wide=True, wrap=False,
     ))
-    finding.commentary_evidence_intro = (
-        "A summary of the captured LDAP account results was:"
-    )
-    finding.commentary_excerpts.append(CommentaryExcerpt("", "\n".join(lines), "text"))
 
 
 def run_password_not_required_checks(
@@ -1560,10 +1574,6 @@ def run_pre2k_checks(
 
     for finding in findings:
         finding.evidence_in_commentary = True
-        finding.evidence_introduction = (
-            "The following proof-of-concept evidence records TGT acquisition and LDAP "
-            "authentication validation:"
-        )
         finding.show_evidence_heading = False
 
     validations = {}
@@ -1620,12 +1630,7 @@ def run_pre2k_checks(
                         account, domain, session_data["dc_ip"], credential, dc_hostname,
                     )
                 validations[account.casefold()] = success
-                if success:
-                    for finding in findings:
-                        finding.evidence.append(
-                            f"`{account}` authenticated to LDAP using a Kerberos TGT."
-                        )
-                else:
+                if not success:
                     record_incomplete("Pre2K LDAP validation", account, reason)
 
     table = Table()
@@ -1728,8 +1733,7 @@ def run_pre2k_checks(
             )
             if acquisition is not None:
                 finding.commentary_excerpts.append(CommentaryExcerpt(
-                    "The LDAP search and TGT requests were summarised as follows:",
-                    acquisition.output, "text",
+                    "", acquisition.output, "text",
                 ))
             if validation_evidence:
                 validation_output = "\n\n".join(
@@ -1740,9 +1744,8 @@ def run_pre2k_checks(
                 remaining = len(validation_evidence) - 5
                 if remaining > 0:
                     validation_output += f"\n\n(+{remaining} more LDAP validation results)"
-                finding.commentary_excerpts.append(CommentaryExcerpt(
-                    "A sample of the captured LDAP validation results was:",
-                    validation_output, "text",
-                ))
+                finding.commentary_excerpts.append(
+                    CommentaryExcerpt("", validation_output, "text")
+                )
 
     record_findings(findings)

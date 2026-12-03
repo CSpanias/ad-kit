@@ -63,6 +63,11 @@ LDAP-002:
   title: LDAP Channel Binding Not Enforced
 
   commentary: |
+    Lightweight Directory Access Protocol (LDAP) is used to authenticate
+    clients and access directory information in Active Directory environments.
+    LDAP channel binding helps verify that supported authentication is tied to
+    the specific Transport Layer Security (TLS) connection over which it occurs.
+
     Lightweight Directory Access Protocol (LDAP) channel binding links
     supported authentication attempts to the specific Transport Layer Security
     (TLS) connection over which they occur. This helps a domain controller (DC)
@@ -89,8 +94,7 @@ LDAP-002:
     missing and invalid tokens, rather than a direct review of their policies.
     Both binds used a generated test identity instead of a validated domain
     account, so the results do not demonstrate successful authentication or
-    relay. Although no relay attack was attempted, the bind attempts may have
-    generated failed-logon events.
+    relay.
 
   remediation: |
     Enforce Lightweight Directory Access Protocol (LDAP) channel binding on
@@ -118,6 +122,9 @@ LDAP-003:
   title: Anonymous LDAP Bind Permitted
 
   commentary: |
+    Lightweight Directory Access Protocol (LDAP) is used to authenticate
+    clients and access directory information in Active Directory environments.
+
     An anonymous Lightweight Directory Access Protocol (LDAP) bind establishes
     a connection without an authenticated user identity. Such connections can
     have legitimate uses, and the information available to them depends on

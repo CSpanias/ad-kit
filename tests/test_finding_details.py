@@ -86,8 +86,11 @@ def test_roasting_context_has_no_unwanted_indentation_or_detection_prose(categor
         assert "affected account. The returned AS-REP response" in commentary
     else:
         assert "that service. The returned service ticket" in commentary
-        assert "SPNs are typically assigned to dedicated service accounts" not in commentary
-        assert "provisioned. Where an SPN is associated" in commentary
+        assert "SPNs are typically assigned to dedicated service accounts" in commentary
+        assert "historical configurations, legacy applications, temporary testing" in commentary
+        assert commentary.index("The operator authenticated") < (
+            commentary.index("SPNs are typically assigned")
+        )
 
 
 @pytest.mark.parametrize(
@@ -709,24 +712,20 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
     assert "authenticated as PC1$" in text and "LDAP failed" in text
     assert "[Full output:" not in text and "env KRB5CCNAME" not in text
     assert incomplete == [("Pre2K LDAP validation", "PC2$", "LDAP failed")]
-    assert recorded == [finding] and "`PC1$` authenticated to LDAP" in finding.evidence[0]
+    assert recorded == [finding] and not finding.evidence
     assert finding.evidence_in_commentary
-    assert finding.evidence_introduction == (
-        "The following proof-of-concept evidence records TGT acquisition and LDAP "
-        "authentication validation:"
-    )
+    assert not finding.evidence_introduction
     assert not finding.show_evidence_heading
     commentary = format_finding_sections(finding)["Commentary"]
-    assert finding.evidence_introduction in commentary
     assert "Account: PC1$\nTGT request: Successful" in commentary
     assert "Bind response: authenticated as PC1$" in commentary
     assert "LDAP failed" in commentary
+    assert "The following proof-of-concept evidence" not in commentary
+    assert "`PC1$` authenticated to LDAP using a Kerberos TGT." not in commentary
     assert "ticket-1" not in commentary and "secret" not in commentary
-    assert commentary.index("```text") < commentary.index(finding.evidence_introduction)
     assert "Evidence" not in commentary
     assert "secret" not in text
     html = render_html(recorded)
-    assert finding.evidence_introduction in html
     assert "<h3>Evidence</h3>" not in html
     preview = html.split('<details class="screenshot-preview">')[1]
     preview = preview.split("</details>")[0]
@@ -1747,7 +1746,9 @@ def test_local_admin_screenshot_shows_share_connection(monkeypatch):
     assert "no administrative functionality was exercised" in " ".join(
         findings[0].commentary_note.split()
     )
-    assert "<strong>Note</strong>: Access to the ADMIN$ share indicates" in report
+    assert "`ADMIN$` share indicates local administrator access" in (
+        format_finding_sections(findings[0])["Commentary"]
+    )
 
 
 @pytest.mark.parametrize("kind", ["local_admin", "adcs", "pre2k", "tombstone"])
@@ -1982,7 +1983,7 @@ def test_privileged_summary_omits_member_list(monkeypatch, group_count):
     assert steps[0].output.count("Group: ") == min(group_count, 5)
     assert ("(+2 more flagged groups)" in steps[0].output) == (group_count == 7)
     assert len(findings[0].evidence_table.rows) == group_count
-    assert findings[0].commentary_excerpts[0].output == steps[0].output
+    assert not findings[0].commentary_excerpts
     assert not findings[0].technical_details
     page, = screenshot_card_image_pages(findings[0])
     assert '<mark class="screenshot-proof">Domain Admins</mark>' in page
@@ -2073,13 +2074,20 @@ def test_builtin_account_screenshots_show_readable_verified_status(
         assert "administration or recovery" in combined.commentary_note
         assert combined.commentary.count("The operator authenticated") == 1
         assert combined.commentary.count("Active Directory includes built-in") == 1
-        assert combined.commentary.count("`RenamedAdmin` (RID 500)") == 1
+        assert "`ACCOUNTDISABLE` flag was not set for the accounts `RenamedAdmin` and `Guest`" in (
+            combined.commentary
+        )
         assert combined.commentary.index("Compromise of the built-in") < (
             combined.commentary.index("An enabled `Guest` account")
         ) < combined.commentary.index("The operator")
         assert combined.evidence_table is None
         assert len(combined.commentary_excerpts) == 2
         combined_text = format_finding_sections(combined)["Commentary"]
+        assert (
+            "Summaries of the captured LDAP account status for both accounts is listed below:"
+            in combined_text
+        )
+        assert combined_text.count("```text") == 2
         assert "Account: Administrator (RID 500)" in combined_text
         assert "Account: Guest (RID 501)" in combined_text
         assert combined_text.index("The operator") < combined_text.index("```text")

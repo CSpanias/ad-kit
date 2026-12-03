@@ -759,6 +759,9 @@ def test_smb_signing_finding_summarises_affected_systems(
         assert finding is None
     else:
         assert finding is not None
+        assert finding.commentary.strip().startswith(
+            "Server Message Block (SMB) is widely used"
+        )
         commentary = markdown.format_paragraphs(finding.commentary)
         assert expected.removesuffix(":") + "." in commentary
         assert "NTLM authentication" in commentary
@@ -794,7 +797,7 @@ def test_smb_signing_finding_summarises_affected_systems(
         assert finding.screenshot_steps[0].table is None
         assert not finding.technical_details
         assert finding.commentary_note_after_evidence
-        assert "NTLM relay attack was not attempted" in markdown.format_paragraphs(
+        assert "NTLM relay attack was attempted." in markdown.format_paragraphs(
             finding.commentary_note
         )
         assert "one host could not be fully assessed" in finding.commentary_note
@@ -877,12 +880,17 @@ def test_smbv1_finding_summarises_affected_systems(
         assert finding is None
     else:
         assert finding is not None
+        assert finding.commentary.strip().startswith(
+            "Server Message Block (SMB) is widely used"
+        )
         commentary = markdown.format_paragraphs(finding.commentary)
         assert expected.removesuffix(":") + "." in commentary
-        assert "does not establish" in markdown.format_paragraphs(finding.commentary_note)
-        assert (
-            "Exploitation was not attempted due to time limitations."
-        ) in markdown.format_paragraphs(finding.commentary_note)
+        assert "did not demonstrate that a specific vulnerability was exploitable" in (
+            markdown.format_paragraphs(finding.commentary_note)
+        )
+        assert "exploitation was not attempted." in markdown.format_paragraphs(
+            finding.commentary_note
+        )
         assert finding.commentary_note_after_evidence
         step = finding.screenshot_steps[0]
         assert step.table is None
@@ -1042,11 +1050,14 @@ def test_anonymous_finding_commentary_matches_observed_objects(
         results.reset()
         return
     assert finding is not None
+    assert finding.commentary.strip().startswith(
+        "Server Message Block (SMB) is widely used"
+    )
     assert "naming conventions and potential targets for password guessing" in finding.commentary
     assert "share names may indicate the purpose or location of network resources" in (
         markdown.format_paragraphs(finding.commentary)
     )
-    assert ("Enumerating share names does not by itself demonstrate access to share contents."
+    assert ("The ability to enumerate share names does not confirm access to their contents."
             in finding.commentary_note) is any(shares for shares, _, _ in observations)
     assert "No share names were observed on the affected systems." not in finding.commentary
     assert "session setup alone" not in finding.commentary

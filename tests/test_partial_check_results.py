@@ -9,7 +9,7 @@ from ad_kit.commands import check
 from ad_kit.commands.checks import policy, privileged, unauthenticated
 from ad_kit.core import console as console_helpers
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
+from ad_kit.core.finding import CommentaryExcerpt, EvidenceTable, Finding, ScreenshotStep
 from ad_kit.reporting import results, sureformat
 
 
@@ -131,7 +131,7 @@ def test_builtin_account_findings_combine_only_in_html_and_screenshots(monkeypat
     definition = load_finding_definition("privileged_excessive", "PRIV-004")
     method = definition["account_method"].format(
         operator="tester", account_status=(
-            "the accounts `RenamedAdmin` (RID 500) and `Guest` (RID 501), "
+            "the accounts `RenamedAdmin` and `Guest`, "
             "confirming that both were enabled"
         ),
     )
@@ -149,6 +149,9 @@ def test_builtin_account_findings_combine_only_in_html_and_screenshots(monkeypat
         )
         finding.technical_details = "- Filter: `(objectSid=...)`"
         finding.screenshot_steps = [ScreenshotStep(label, f"RID: {rid}\nStatus: Enabled")]
+        finding.commentary_excerpts = [
+            CommentaryExcerpt("", f"Account: {label}\nsAMAccountName: {name}", "text")
+        ]
 
     folded = results._fold_builtin_accounts([admin, guest])
     assert len(folded) == 1
@@ -156,17 +159,28 @@ def test_builtin_account_findings_combine_only_in_html_and_screenshots(monkeypat
     assert combined.id == "PRIV-003-004"
     assert combined.evidence_table is None
     assert combined.commentary.count("The operator authenticated") == 1
-    assert combined.commentary.count("`Guest` (RID 501)") == 1
-    assert combined.commentary.count("`RenamedAdmin` (RID 500)") == 1
+    status_sentence = combined.commentary.split(
+        "`ACCOUNTDISABLE` flag was not set for", 1
+    )[1].split(".", 1)[0]
+    assert "`RenamedAdmin` and `Guest`" in status_sentence
+    assert "RID" not in status_sentence
+    assert "\n\nAn enabled `Guest`" not in combined.commentary
+    assert combined.commentary_excerpts_introduction == (
+        "Summaries of the captured LDAP account status for both accounts is listed below:"
+    )
+    assert all(not excerpt.introduction for excerpt in combined.commentary_excerpts)
+    assert len(combined.commentary_excerpts) == 2
+    rendered_commentary = format_finding_sections(combined)["Commentary"]
+    assert rendered_commentary.count("```text") == 2
+    assert "Summaries of the captured LDAP account status for both accounts is listed below:" in (
+        rendered_commentary
+    )
     assert combined.remediation.count("\n\n") == 1
     assert "\n- Disable" in combined.remediation
     assert "For the Guest account:" not in combined.remediation
     assert "For the Administrator account:" not in combined.remediation
     assert "| Account |" not in format_finding_sections(combined)["Commentary"]
     assert combined.references == list(dict.fromkeys([*admin.references, *guest.references]))
-    assert combined.commentary.index("`RenamedAdmin` (RID 500)") < (
-        combined.commentary.index("`Guest` (RID 501)")
-    )
     assert combined.commentary.index("Compromise of the built-in `Administrator`") < (
         combined.commentary.index("An enabled `Guest`")
     )

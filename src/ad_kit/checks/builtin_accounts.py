@@ -137,7 +137,7 @@ def builtin_accounts_check(
 
     if findings:
         enabled = [
-            f"`{account['account_name']}` (RID {account['rid']})"
+            f"`{account['account_name']}`"
             for account in (administrator, guest) if account["enabled"] is True
         ]
         account_status = (

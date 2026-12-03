@@ -1093,8 +1093,8 @@ def run_smb_checks(
         observed_shares = any(result["anonymous_shares"] for result in anonymous_enumeration)
         if observed_shares:
             finding.commentary_note = (
-                "Enumerating share names does not by itself demonstrate access to "
-                "share contents."
+                "The ability to enumerate share names does not confirm access to "
+                "their contents."
             )
         finding.show_affected_assets = False
         finding.evidence_table = _anonymous_smb_list(anonymous_enumeration)
@@ -1221,12 +1221,17 @@ def run_smb_checks(
                     highlights,
                 ))
         if finding.screenshot_steps:
-            finding.commentary_evidence_intro = (
-                "The following summaries show a sample of the captured SMB results:"
-            )
-            for step in finding.screenshot_steps:
-                output = step.output.replace(std_pass, "[REDACTED]") if std_pass else step.output
-                finding.commentary_excerpts.append(CommentaryExcerpt("", output, "text"))
+            if finding.id != "SMB-004":
+                finding.commentary_evidence_intro = (
+                    "The following summaries show a sample of the captured SMB results:"
+                )
+                for step in finding.screenshot_steps:
+                    output = (
+                        step.output.replace(std_pass, "[REDACTED]") if std_pass else step.output
+                    )
+                    finding.commentary_excerpts.append(
+                        CommentaryExcerpt("", output, "text")
+                    )
             affected_dcs = any(
                 host.rstrip(".").casefold() in dcs for host in finding.affected_assets
             )

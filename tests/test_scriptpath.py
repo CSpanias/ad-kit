@@ -424,6 +424,9 @@ def test_scriptpath_screenshot_focuses_on_granted_access_and_preserves_diagnosti
     step = recorded[0].screenshot_steps[0]
     assert finding.commentary_excerpts[0].output == step.output
     assert finding.commentary_excerpts[0].language == "text"
+    assert finding.commentary_excerpts[0].introduction == (
+        "A summary of the captured SMB access-check results was:"
+    )
     assert step.table is None and step.wide and not step.wrap
     assert "Granted access: append" in step.output
     assert r"Script: \\dc\NETLOGON\test.ps1" in step.output

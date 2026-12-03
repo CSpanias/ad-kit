@@ -782,10 +782,19 @@ def test_password_policy_screenshots_show_readable_observations_per_policy(monke
     default, unassigned, assigned = findings[0].screenshot_steps
     commentary = format_finding_sections(findings[0])["Commentary"]
     assert commentary.index("The operator") < commentary.index("```text")
+    assert (
+        "Domain Administrator credentials for `admin` were also used to query "
+        "fine-grained password policies (FGPPs)"
+    ) in findings[0].commentary
+    assert findings[0].commentary.index("\n\nDomain Administrator credentials") > 0
+    assert findings[0].commentary_excerpts[0].introduction == (
+        "The following summaries show the captured LDAP policy results "
+        "for the Default Password Policy:"
+    )
     assert commentary.index("Minimum Length: 8 characters") < (
         commentary.index("Minimum password length was 8")
     )
-    assert "Fine-grained password policy: Assigned:" in commentary
+    assert "Similarly, for the Assigned FGPP:" in commentary
     assert "raw LDAP" not in commentary
     assert "secret" not in "\n".join(
         excerpt.output for excerpt in findings[0].commentary_excerpts
@@ -849,8 +858,13 @@ def test_policy_inline_samples_are_bounded_without_losing_policy_discussion(monk
     finding, = findings
     blocks = [excerpt for excerpt in finding.commentary_excerpts if excerpt.output]
     assert len(blocks) == 6
-    assert [excerpt.introduction for excerpt in blocks[1:]] == [
-        f"Fine-grained password policy: Policy {index}:" for index in range(5)
+    assert [excerpt.introduction for excerpt in blocks] == [
+        "The following summaries show the captured LDAP policy results "
+        "for the Default Password Policy:",
+        *[
+            f"Similarly, for the Policy {index} FGPP:"
+            for index in range(5)
+        ],
     ]
     assert "remaining two policies are discussed below" in (
         finding.commentary_excerpts[-1].introduction

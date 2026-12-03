@@ -173,8 +173,11 @@ def test_password_not_required_screenshot_limits_accounts_only(
     ]
     assert finding.evidence_table.rows == expected_rows
     step = finding.screenshot_steps[0]
-    assert finding.commentary_excerpts[0].output == step.output
-    assert "secret" not in finding.commentary_excerpts[0].output
+    assert not finding.commentary_excerpts
+    assert "Accounts with names ending in `$`" in " ".join(
+        finding.commentary_note.split()
+    )
+    assert "secret" not in step.output
     assert step.table is None and step.wide and not step.wrap
     assert not step.highlighted_rows
     assert step.output.count("Account: ") == min(5, count)

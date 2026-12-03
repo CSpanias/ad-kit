@@ -243,11 +243,11 @@ def run_scriptpath_checks(
     for finding in findings:
         finding.screenshot_steps.extend(screenshot_steps)
         if screenshot_steps:
-            finding.commentary_evidence_intro = (
-                "A summary of the captured SMB access-check results was:"
-            )
             finding.commentary_excerpts.append(
-                CommentaryExcerpt("", screenshot_steps[0].output, "text")
+                CommentaryExcerpt(
+                    "A summary of the captured SMB access-check results was:",
+                    screenshot_steps[0].output, "text",
+                )
             )
         finding.commentary_note_after_evidence = True
         for path, error in sorted(incomplete_paths):

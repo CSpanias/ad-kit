@@ -160,6 +160,9 @@ def _fold_builtin_accounts(findings: list[Finding]) -> list[Finding]:
     if admin_method == guest_method and admin_method in paragraphs:
         paragraphs.remove(admin_method)
         paragraphs.append(admin_method)
+    if len(paragraphs) >= 4:
+        paragraphs[1] = f"{paragraphs[1]} {paragraphs[2]}"
+        del paragraphs[2]
 
     combined = replace(
         guest,
@@ -174,8 +177,12 @@ def _fold_builtin_accounts(findings: list[Finding]) -> list[Finding]:
         evidence_table=None,
         show_evidence=False,
         show_excerpts_when_evidence_hidden=True,
+        commentary_evidence_intro="",
+        commentary_excerpts_introduction=(
+            "Summaries of the captured LDAP account status for both accounts is listed below:"
+        ),
         commentary_excerpts=[
-            excerpt
+            replace(excerpt, introduction="")
             for finding in (administrator, guest)
             for excerpt in finding.commentary_excerpts
         ],

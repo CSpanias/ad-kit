@@ -36,8 +36,7 @@ SMB-001:
     signing.
 
   commentary_note: |
-    The advertised SMB signing requirement was assessed; an NTLM relay attack
-    was not attempted.
+    No NTLM relay attack was attempted.
 
   remediation: |
     Require Server Message Block (SMB) signing on affected systems and, where
@@ -65,6 +64,9 @@ SMB-002:
   title: SMBv1 Enabled
 
   commentary: |
+    Server Message Block (SMB) is widely used in Active Directory environments
+    for file sharing, Group Policy distribution, and administration.
+
     Server Message Block version one (SMBv1) is a legacy file-sharing
     protocol that Microsoft has deprecated in favour of newer versions. It
     lacks security protections available in SMB version two (SMBv2) and version
@@ -82,9 +84,8 @@ SMB-002:
     {count} {subject}{dc_summary} had SMBv1 enabled.
 
   commentary_note: |
-    Successful SMBv1 negotiation does not establish that a specific
-    vulnerability is exploitable. Exploitation was not attempted due to time
-    limitations.
+    Successful SMBv1 negotiation identified the protocol but did not demonstrate
+    that a specific vulnerability was exploitable; exploitation was not attempted.
 
   remediation: |
     Disable Server Message Block version one (SMBv1) on affected systems and
@@ -110,6 +111,9 @@ SMB-003:
   title: SMB Enumeration Permitted with Empty Credentials
 
   commentary: |
+    Server Message Block (SMB) is widely used in Active Directory environments
+    for file sharing, Group Policy distribution, and administration.
+
     A Server Message Block (SMB) null session is a connection established without an
     authenticated user identity. Historically, anonymous SMB connections have been
     used to access certain services and information without supplying credentials.

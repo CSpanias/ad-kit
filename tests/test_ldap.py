@@ -517,12 +517,16 @@ def test_ldap_findings_describe_methods_and_counted_results(monkeypatch, count, 
         remediation = format_finding_sections(finding)["Remediation"]
         assert "\n- " in remediation and "### References" in remediation
         assert len(finding.affected_assets) == count
+    for finding_id in ("LDAP-002", "LDAP-003"):
+        assert by_id[finding_id].commentary.strip().startswith(
+            "Lightweight Directory Access Protocol (LDAP) is used"
+        )
     assert "does not establish that all LDAP traffic was unsigned" in format_paragraphs(
         by_id["LDAP-001"].commentary_note
     )
-    for finding_id, paragraph_index in (("LDAP-001", 1), ("LDAP-002", 0)):
+    for finding_id in ("LDAP-001", "LDAP-002"):
         paragraphs = by_id[finding_id].commentary.strip().split("\n\n")
-        assert "domain controller (DC)" in format_paragraphs(paragraphs[paragraph_index])
+        assert "domain controller (DC)" in format_paragraphs(paragraphs[1])
         assert "domain controller" not in paragraphs[-1].casefold()
     assert "NT LAN Manager (NTLM)" in format_paragraphs(by_id["LDAP-002"].commentary)
     signing_remediation = format_paragraphs(by_id["LDAP-001"].remediation)
