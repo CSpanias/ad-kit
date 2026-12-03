@@ -17,8 +17,19 @@ from ad_kit.core.util import count_form
 
 SUPPORTED_ESC_FINDINGS = {
     "ESC1": "ADCS-ESC1",
+    "ESC2": "ADCS-ESC2",
+    "ESC3": "ADCS-ESC3",
+    "ESC4": "ADCS-ESC4",
+    "ESC6": "ADCS-ESC6",
+    "ESC7": "ADCS-ESC7",
     "ESC8": "ADCS-ESC8",
+    "ESC9": "ADCS-ESC9",
+    "ESC10": "ADCS-ESC10",
+    "ESC11": "ADCS-ESC11",
+    "ESC13": "ADCS-ESC13",
     "ESC15": "ADCS-ESC15",
+    "ESC16": "ADCS-ESC16",
+    "ESC17": "ADCS-ESC17",
 }
 
 SUPPORTED_ESC_CLASSES = (
@@ -27,14 +38,18 @@ SUPPORTED_ESC_CLASSES = (
     "ESC3",
     "ESC4",
     "ESC6",
+    "ESC7",
     "ESC8",
     "ESC9",
     "ESC10",
+    "ESC11",
     "ESC13",
     "ESC15",
     "ESC16",
     "ESC17",
 )
+
+CA_LEVEL_ESC_CLASSES = {"ESC6", "ESC7", "ESC8", "ESC11", "ESC16"}
 
 
 def adcs_check(
@@ -140,7 +155,7 @@ def adcs_check(
         if esc not in results:
             continue
 
-        asset = current_ca if esc == "ESC8" else current_template
+        asset = current_ca if esc in CA_LEVEL_ESC_CLASSES else current_template
         if asset and asset not in results[esc]:
             results[esc].append(asset)
 
@@ -158,9 +173,11 @@ def adcs_check(
             " and ".join(names) if len(names) <= 2
             else ", ".join(names[:-1]) + ", and " + names[-1]
         )
-        object_type = (
-            count_form(len(assets), "certification authority", "certification authorities")
-            if esc == "ESC8" else count_form(len(assets), "certificate template", "certificate templates")
+        is_ca = esc in CA_LEVEL_ESC_CLASSES
+        object_type = count_form(
+            len(assets),
+            "certification authority" if is_ca else "certificate template",
+            "certification authorities" if is_ca else "certificate templates",
         )
         finding = load_finding("adcs", finding_id)
         finding.commentary = finding.commentary.format(
@@ -168,7 +185,7 @@ def adcs_check(
         )
         finding.commentary_note_after_evidence = True
 
-        if esc == "ESC8":
+        if is_ca:
             kind = count_form(len(assets), "Certification Authority", "Certification Authorities")
             column = "Certification Authority"
         else:

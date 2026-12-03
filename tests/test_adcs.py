@@ -56,8 +56,66 @@ Certificate Templates
         "ADCS-ESC1",
         "ADCS-ESC8",
         "ADCS-ESC15",
+        "ADCS-ESC17",
     ]
-    assert loaded_findings == ["ADCS-ESC1", "ADCS-ESC8", "ADCS-ESC15"]
+    assert loaded_findings == [
+        "ADCS-ESC1", "ADCS-ESC8", "ADCS-ESC15", "ADCS-ESC17",
+    ]
+
+
+def test_adcs_check_generates_findings_for_supported_template_and_ca_vectors(monkeypatch):
+    output = """Certificate Authorities
+  0
+    CA Name : Example-CA
+    [!] Vulnerabilities
+      ESC6 : Requester can specify SAN.
+      ESC7 : User has dangerous CA permissions.
+      ESC8 : Web enrollment is enabled.
+      ESC11 : Encryption is not enforced for ICPR requests.
+      ESC16 : Security extension is disabled.
+Certificate Templates
+  0
+    Template Name : Example-Template
+    [!] Vulnerabilities
+      ESC2 : Template can be used for any purpose.
+      ESC3 : Template has Certificate Request Agent EKU set.
+      ESC4 : User has dangerous permissions.
+      ESC9 : Template has no security extension.
+      ESC10 : Weak certificate mapping.
+      ESC13 : Issuance policy is linked to a group.
+      ESC15 : Version 1 template accepts application policies.
+      ESC17 : Template allows server authentication.
+"""
+    monkeypatch.setattr(adcs, "run_check", lambda *_args: output)
+    monkeypatch.setattr(adcs, "load_finding", load_finding)
+
+    results, findings = adcs.adcs_check("dc", "example.test", "user", "password")
+
+    assert all(results[esc] == ["Example-CA"] for esc in (
+        "ESC6", "ESC7", "ESC8", "ESC11", "ESC16",
+    ))
+    assert all(results[esc] == ["Example-Template"] for esc in (
+        "ESC2", "ESC3", "ESC4", "ESC9", "ESC10", "ESC13", "ESC15", "ESC17",
+    ))
+    assert {finding.id for finding in findings} == {
+        f"ADCS-{esc}" for esc in (
+            "ESC2", "ESC3", "ESC4", "ESC6", "ESC7", "ESC8", "ESC9",
+            "ESC10", "ESC11", "ESC13", "ESC15", "ESC16", "ESC17",
+        )
+    }
+    ca_findings = {
+        finding.id: finding for finding in findings if finding.id in {
+            "ADCS-ESC6", "ADCS-ESC7", "ADCS-ESC8", "ADCS-ESC11", "ADCS-ESC16",
+        }
+    }
+    assert all(
+        finding.evidence_table.columns == ("Certification Authority",)
+        for finding in ca_findings.values()
+    )
+    assert all(
+        finding.evidence_table.columns == ("Certificate Template",)
+        for finding in findings if finding.id not in ca_findings
+    )
 
 
 def test_adcs_commentary_counts_unique_templates(monkeypatch):
@@ -74,8 +132,10 @@ def test_adcs_commentary_counts_unique_templates(monkeypatch):
     monkeypatch.setattr(adcs, "load_finding", load_finding)
     _, findings = adcs.adcs_check("dc", "example.test", "user", "password")
     by_id = {finding.id: finding for finding in findings}
-    assert "the certificate templates `First` and `Second` as affected" in by_id["ADCS-ESC1"].commentary
-    assert "the certificate template `First` as potentially affected" in by_id["ADCS-ESC15"].commentary
+    commentary = " ".join(by_id["ADCS-ESC1"].commentary.split())
+    assert "the certificate templates `First` and `Second` as affected" in commentary
+    commentary = " ".join(by_id["ADCS-ESC15"].commentary.split())
+    assert "the certificate template `First` as potentially affected" in commentary
     assert all(not finding.show_evidence for finding in findings)
     assert "Patch status" in by_id["ADCS-ESC15"].commentary_note
     assert all(finding.commentary_note_after_evidence for finding in findings)

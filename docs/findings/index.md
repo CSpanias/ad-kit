@@ -27,7 +27,7 @@ Captured cards can optionally be exported as PNG images with
 | SMB | Server Message Block (SMB) configuration issues (SMB-001 to SMB-004) |
 | ASREP | Authentication Service Response (AS-REP) roasting (ASREP-001 to ASREP-002) |
 | KERB | Kerberoasting (KERB-001 to KERB-002) |
-| ADCS | Active Directory Certificate Services (AD CS) misconfigurations (ADCS-ESC1, ADCS-ESC8, ADCS-ESC15) |
+| ADCS | Active Directory Certificate Services (AD CS) misconfigurations (ADCS-ESC1, ESC2, ESC3, ESC4, ESC6, ESC7, ESC8, ESC9, ESC10, ESC11, ESC13, ESC15, ESC16, and ESC17) |
 | NOPAC | NoPAC vulnerability indicators (NOPAC-001) |
 | DNS | Domain Name System (DNS) record creation (DNS-001) |
 | SCRIPT | Script path write access (SCRIPT-001) |

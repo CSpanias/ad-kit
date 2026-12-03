@@ -3,7 +3,7 @@ import shlex
 
 from rich.table import Table
 
-from ad_kit.checks.adcs import SUPPORTED_ESC_CLASSES, adcs_check
+from ad_kit.checks.adcs import SUPPORTED_ESC_CLASSES, SUPPORTED_ESC_FINDINGS, adcs_check
 from ad_kit.checks.builtin_accounts import builtin_accounts_check
 from ad_kit.checks.coercion import coercion_check, extract_hostname
 from ad_kit.checks.dcsync import (
@@ -287,6 +287,15 @@ def _kerberoast_commentary_sample(text: str, names: list[str]) -> tuple[str, boo
 
 
 def _adcs_proof_excerpt(text: str, finding_id: str) -> str:
+    if finding_id in {"ADCS-ESC4", "ADCS-ESC7"}:
+        return "\n".join(
+            line for line in text.splitlines()
+            if not re.match(
+                r"^\s*(?:\[!\]\s*)?Error checking web enrollment\b",
+                line,
+                re.IGNORECASE,
+            )
+        )
     patterns = {
         "ADCS-ESC1": re.compile(
             r"^(?:Template Name|Enrollee Supplies Subject|Client Authentication|"
@@ -294,11 +303,48 @@ def _adcs_proof_excerpt(text: str, finding_id: str) -> str:
             r"(?: Required)?|ESC1)\s*:",
             re.IGNORECASE,
         ),
+        "ADCS-ESC2": re.compile(
+            r"^(?:Template Name|Any Purpose|Enrollment Agent|Extended Key Usage|ESC2)\s*:",
+            re.IGNORECASE,
+        ),
+        "ADCS-ESC3": re.compile(
+            r"^(?:Template Name|Enrollment Agent|RA Application Policies|ESC3)\s*:",
+            re.IGNORECASE,
+        ),
+        "ADCS-ESC6": re.compile(
+            r"^(?:CA Name|User Specified SAN|ESC6)\s*:", re.IGNORECASE
+        ),
+        "ADCS-ESC9": re.compile(
+            r"^(?:Template Name|Client Authentication|Enrollment Flag|ESC9)\s*:",
+            re.IGNORECASE,
+        ),
+        "ADCS-ESC10": re.compile(
+            r"^(?:Template Name|CA Name|StrongCertificateBindingEnforcement|"
+            r"CertificateMappingMethods|ESC10)\s*:",
+            re.IGNORECASE,
+        ),
         "ADCS-ESC8": re.compile(
             r"^(?:CA Name|Web Enrollment|HTTP|ESC8)\s*:", re.IGNORECASE
         ),
+        "ADCS-ESC11": re.compile(
+            r"^(?:CA Name|Enforce Encryption for Requests|ESC11)\s*:",
+            re.IGNORECASE,
+        ),
+        "ADCS-ESC13": re.compile(
+            r"^(?:Template Name|Issuance Policies|Linked Groups|ESC13)\s*:",
+            re.IGNORECASE,
+        ),
         "ADCS-ESC15": re.compile(
             r"^(?:Template Name|Schema Version|Enrollee Supplies Subject|ESC15)\s*:",
+            re.IGNORECASE,
+        ),
+        "ADCS-ESC16": re.compile(
+            r"^(?:CA Name|Disabled Extensions|ESC16)\s*:", re.IGNORECASE
+        ),
+        "ADCS-ESC17": re.compile(
+            r"^(?:Template Name|Enrollee Supplies Subject|Server Authentication|"
+            r"Extended Key Usage|Requires Manager Approval|"
+            r"(?:Authorized|Number of Authorized) Signatures(?: Required)?|ESC17)\s*:",
             re.IGNORECASE,
         ),
     }
@@ -864,8 +910,8 @@ def run_adcs_checks(
     This check identifies known ESC attack paths within ADCS certificate 
     templates and Certification Authorities.
 
-    Findings are currently generated for ESC1, ESC8 and ESC15. Additional ESC
-    classifications are reported for visibility.
+    Findings are generated for the supported ESC classifications reported by
+    Certipy.
     """
 
     session_data = require_session()
@@ -904,7 +950,11 @@ def run_adcs_checks(
 
     console.print(table)
 
-    print_info("Findings are currently generated for ESC1, ESC8 and ESC15.")
+    print_info(
+        "Findings are generated for "
+        + ", ".join(SUPPORTED_ESC_FINDINGS)
+        + "."
+    )
 
     esc_proof = {
         "ADCS-ESC1": (
@@ -913,13 +963,35 @@ def run_adcs_checks(
             r"(?:Authorized|Number of Authorized) Signatures(?: Required)?\s*:\s*0",
             r"ESC1\s*:",
         ),
+        "ADCS-ESC2": (r"Any Purpose\s*:\s*True", r"ESC2\s*:"),
+        "ADCS-ESC3": (r"Enrollment Agent\s*:\s*True", r"ESC3\s*:"),
+        "ADCS-ESC4": (
+            r"User ACL Principals", r"Object Control Permissions",
+            r"(?:Full Control|Write Owner|Write Dacl|Write Property) Principals",
+            r"ESC4\s*:",
+        ),
+        "ADCS-ESC6": (r"User Specified SAN\s*:\s*Enabled", r"ESC6\s*:"),
+        "ADCS-ESC7": (
+            r"(?:Manage CA|Manage Certificates)", r"ESC7\s*:",
+        ),
         "ADCS-ESC8": (
             r"Web Enrollment[^\n]*:\s*(?:Enabled|True)", r"HTTP[^\n]*:\s*(?:Enabled|True)",
             r"ESC8\s*:",
         ),
+        "ADCS-ESC9": (r"NoSecurityExtension", r"ESC9\s*:"),
+        "ADCS-ESC10": (r"ESC10\s*:",),
+        "ADCS-ESC11": (
+            r"Enforce Encryption for Requests\s*:\s*Disabled", r"ESC11\s*:",
+        ),
+        "ADCS-ESC13": (r"Linked Groups\s*:", r"ESC13\s*:"),
         "ADCS-ESC15": (
             r"Schema Version\s*:\s*1", r"Enrollee Supplies Subject\s*:\s*True",
             r"ESC15\s*:",
+        ),
+        "ADCS-ESC16": (r"Disabled Extensions\s*:", r"ESC16\s*:"),
+        "ADCS-ESC17": (
+            r"Enrollee Supplies Subject\s*:\s*True",
+            r"Server Authentication\s*:\s*True", r"ESC17\s*:",
         ),
     }
     def drop_certipy_noise(text: str) -> str:
@@ -932,27 +1004,6 @@ def run_adcs_checks(
                 line, re.IGNORECASE,
             )
         ).strip("\n")
-
-    def drop_object_control_permissions(text: str) -> str:
-        # Object-level template ACL (who can modify the template) is a
-        # separate attack path (ESC4) from the ones currently reported
-        # (ESC1/ESC8/ESC15); drop it from the evidence as noise.
-        header = re.compile(r"^(?P<indent>[ \t]*)Object Control Permissions\s*$")
-        lines = text.split("\n")
-        out: list[str] = []
-        skip_indent: int | None = None
-        for line in lines:
-            if skip_indent is not None:
-                indent = len(line) - len(line.lstrip(" \t"))
-                if line.strip() == "" or indent > skip_indent:
-                    continue
-                skip_indent = None
-            match = header.match(line)
-            if match:
-                skip_indent = len(match.group("indent"))
-                continue
-            out.append(line)
-        return "\n".join(out)
 
     web_enrollment_errors = set()
     for record in evidence:
@@ -977,7 +1028,7 @@ def run_adcs_checks(
         for record in evidence:
             if record.name != "adcs-find":
                 continue
-            stdout = drop_object_control_permissions(drop_certipy_noise(record.stdout))
+            stdout = drop_certipy_noise(record.stdout)
             stderr = drop_certipy_noise(record.stderr)
             if std_pass:
                 stdout = stdout.replace(std_pass, "[REDACTED]")

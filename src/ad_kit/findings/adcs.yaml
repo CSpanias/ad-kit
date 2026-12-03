@@ -70,6 +70,123 @@ ADCS-ESC1:
     - "[Certipy - ESC1: Enrollee-Supplied Subject for Client Authentication](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc1-enrollee-supplied-subject-for-client-authentication)"
     - "[SpecterOps - Certified Pre-Owned](https://specterops.io/blog/2021/06/17/certified-pre-owned/)"
 
+ADCS-ESC2:
+  id: ADCS-ESC2
+
+  title: Certificate Templates Flagged for ESC2
+
+  commentary: |
+    Active Directory Certificate Services (AD CS) certificate templates define
+    the permitted purposes and enrolment controls for issued certificates.
+    Templates with an Any Purpose Extended Key Usage (EKU), or no EKU, can
+    allow certificates to be used for purposes beyond their intended role.
+
+    ESC2 describes this template configuration. If a low-privileged account can
+    enrol, the resulting certificate may also be usable as an enrollment-agent
+    certificate. This could enable certificate requests on behalf of another
+    account when a suitable target template and permissive enrollment-agent
+    controls are also present.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    [Certipy](https://github.com/ly4k/Certipy) to enumerate certificate
+    templates. Certipy classified {affected_objects} as affected by ESC2.
+
+  commentary_note: |
+    This classification records template configuration and does not establish
+    that an enrollment-agent request is permitted or that a privileged account
+    can be targeted. No certificate was requested or used for impersonation.
+
+  remediation: |
+    To reduce the risk of certificates being used beyond their intended purpose:
+
+    - Remove Any Purpose or unrestricted EKUs from templates unless they are
+      required for a documented business purpose.
+    - Restrict enrollment permissions on affected templates to authorised
+      users and groups.
+    - Review enrollment-agent restrictions and the target templates available
+      to certificate request agents.
+    - Require manager approval or authorised signatures for sensitive
+      certificate templates where appropriate.
+    - Disable templates that are no longer required.
+
+  references:
+    - "[Certipy - ESC2: Any Purpose Certificate Template](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc2-any-purpose-certificate-template)"
+
+ADCS-ESC3:
+  id: ADCS-ESC3
+
+  title: Certificate Templates Flagged for ESC3
+
+  commentary: |
+    Active Directory Certificate Services (AD CS) can issue enrollment-agent
+    certificates, which may be used to request certificates on behalf of other
+    accounts. Template EKUs and enrollment-agent restrictions determine
+    whether this capability is available and to whom.
+
+    ESC3 describes a certificate template configured with the Certificate
+    Request Agent EKU. If a low-privileged account can enrol and the
+    certification authority and target template permit enrollment on behalf
+    of another user, this could allow certificate-based impersonation.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    [Certipy](https://github.com/ly4k/Certipy) to enumerate certificate
+    templates. Certipy classified {affected_objects} as affected by ESC3.
+
+  commentary_note: |
+    The classification does not establish that a target template accepts
+    enrollment-agent requests or that the target account can enrol. No
+    certificate was requested or used for impersonation.
+
+  remediation: |
+    To limit the risk of certificate requests being made on behalf of other accounts:
+
+    - Restrict enrollment permissions on templates that issue enrollment-agent
+      certificates to specifically authorised users and groups.
+    - Review enrollment-agent restrictions on target templates and ensure they
+      identify the approved agent certificates.
+    - Enable manager approval and authorised signatures for sensitive
+      certificate requests where appropriate.
+    - Disable enrollment-agent templates that are no longer required.
+
+  references:
+    - "[Certipy - ESC3: Certificate Request Agent Template](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc3-certificate-request-agent-template)"
+
+ADCS-ESC4:
+  id: ADCS-ESC4
+
+  title: Certificate Templates Flagged for ESC4
+
+  commentary: |
+    Active Directory Certificate Services (AD CS) stores certificate templates
+    in Active Directory and protects them with access control lists (ACLs).
+    Principals with dangerous write or ownership permissions may be able to
+    change template settings and create additional certificate-abuse paths.
+
+    ESC4 describes dangerous permissions over a certificate template. If the
+    identified account can modify the template, it may be able to change
+    enrollment permissions, subject settings, EKUs, or issuance controls.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    [Certipy](https://github.com/ly4k/Certipy) to enumerate template
+    permissions. Certipy classified {affected_objects} as affected by ESC4.
+
+  commentary_note: |
+    This finding records the permissions reported for the authenticated
+    operator. No template settings or permissions were changed.
+
+  remediation: |
+    To reduce the risk of unauthorised certificate template changes:
+
+    - Review template ownership and write permissions, including Write
+      Property, Write DACL, and Write Owner rights.
+    - Remove dangerous permissions from users and groups that do not administer
+      the public key infrastructure (PKI).
+    - Grant template administration only to designated PKI administrators.
+    - Review template change auditing and investigate unexpected modifications.
+
+  references:
+    - "[Certipy - ESC4: Template Hijacking](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc4-template-hijacking)"
+
 ADCS-ESC8:
   id: ADCS-ESC8
 
@@ -128,6 +245,237 @@ ADCS-ESC8:
   references:
     - "[Certipy - ESC8: NTLM Relay to AD CS Web Enrollment](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc8-ntlm-relay-to-ad-cs-web-enrollment)"
     - "[Microsoft - KB5005413: Mitigating NTLM Relay Attacks on Active Directory Certificate Services (AD CS)](https://support.microsoft.com/en-us/servicing/os/windows-server/2021/07/kb5005413-mitigating-ntlm-relay-attacks-on-active-directory-certificate-services-ad-cs)"
+
+ADCS-ESC6:
+  id: ADCS-ESC6
+
+  title: Certification Authorities Flagged for ESC6
+
+  commentary: |
+    Active Directory Certificate Services (AD CS) certification authorities
+    can be configured to accept Subject Alternative Name (SAN) values from
+    certificate request attributes. This CA-wide setting can override subject
+    restrictions that would otherwise be applied by individual templates.
+
+    ESC6 describes a certification authority configured to allow requester-
+    specified SAN values. Depending on certificate mapping and other template
+    or CA settings, this may contribute to certificate-based impersonation.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    [Certipy](https://github.com/ly4k/Certipy) to enumerate certification
+    authorities. Certipy classified {affected_objects} as affected by ESC6.
+
+  commentary_note: |
+    The setting alone does not establish that a certificate can be mapped to
+    another account in a patched environment. No certificate was requested or
+    used for impersonation.
+
+  remediation: |
+    To reduce the risk of requester-supplied identities being included in certificates:
+
+    - Disable requester-specified SAN attributes on certification authorities
+      unless they are required for a documented use case.
+    - Review templates published by the affected authority and restrict
+      enrollment permissions, particularly for authentication-capable
+      templates.
+    - Review certificate security-extension and account-mapping settings,
+      including any related ESC9 or ESC16 conditions.
+    - If the setting must remain enabled, document the exception and apply
+      compensating controls to affected templates.
+
+  references:
+    - "[Certipy - ESC6: CA Allows SAN Specification via Request Attributes](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc6-ca-allows-san-specification-via-request-attributes)"
+
+ADCS-ESC7:
+  id: ADCS-ESC7
+
+  title: Certification Authorities Flagged for ESC7
+
+  commentary: |
+    Active Directory Certificate Services (AD CS) certification authority
+    permissions control who can administer the CA and manage certificate
+    requests. Excessive CA management rights can permit changes to issuance
+    settings or access to privileged certificate operations.
+
+    ESC7 describes dangerous permissions over a certification authority. If
+    granted to an account that should not administer the CA, these rights may
+    enable changes to CA configuration or certificate issuance workflows.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    [Certipy](https://github.com/ly4k/Certipy) to enumerate CA permissions.
+    Certipy classified {affected_objects} as affected by ESC7.
+
+  commentary_note: |
+    This finding records the CA permissions reported for the authenticated
+    operator. No CA settings were changed and no certificate was issued.
+
+  remediation: |
+    To reduce the risk of unauthorised CA administration:
+
+    - Review Manage CA and Manage Certificates permissions on each
+      certification authority.
+    - Remove CA management rights from accounts and groups without a current
+      administrative requirement.
+    - Restrict CA administration to designated PKI administrators and monitor
+      changes to CA permissions and configuration.
+    - Review certificate requests and approvals performed by CA managers.
+
+  references:
+    - "[Certipy - ESC7: Dangerous Permissions on CA](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc7-dangerous-permissions-on-ca)"
+
+ADCS-ESC9:
+  id: ADCS-ESC9
+
+  title: Certificate Templates Flagged for ESC9
+
+  commentary: |
+    Active Directory Certificate Services (AD CS) templates can control
+    whether issued certificates contain the SID security extension used for
+    strong certificate-to-account mapping.
+
+    ESC9 describes a template configured to omit that extension. Where
+    certificate mapping permits weaker fallback behaviour, or where the
+    condition is combined with other misconfigurations, the resulting
+    certificate may be mapped to an unintended account.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    [Certipy](https://github.com/ly4k/Certipy) to enumerate certificate
+    templates. Certipy classified {affected_objects} as affected by ESC9.
+
+  commentary_note: |
+    Exploitability depends on domain-controller certificate mapping settings,
+    enrollment permissions, and any related CA configuration. These conditions
+    were not independently validated. No certificate was requested.
+
+  remediation: |
+    To reduce the risk of weak certificate-to-account mapping:
+
+    - Remove the NoSecurityExtension enrollment flag from templates unless
+      required for a documented compatibility need.
+    - Restrict enrollment permissions on affected templates.
+    - Enforce strong certificate mapping on domain controllers and review
+      related CA settings, including ESC6 and ESC16.
+    - Require manager approval for sensitive templates where appropriate.
+
+  references:
+    - "[Certipy - ESC9: No Security Extension on Certificate Template](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc9-no-security-extension-on-certificate-template)"
+
+ADCS-ESC10:
+  id: ADCS-ESC10
+
+  title: AD CS Configuration Flagged for ESC10
+
+  commentary: |
+    Active Directory Certificate Services (AD CS) certificates are mapped to
+    directory accounts by the authentication service or the server accepting
+    the certificate. Weak mapping behaviour can allow a certificate to be
+    associated with an unintended account when other required conditions are
+    present.
+
+    ESC10 describes weak certificate mapping conditions. Depending on the
+    affected service's mapping configuration and control of an enrollee
+    account, this may contribute to certificate-based impersonation.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    [Certipy](https://github.com/ly4k/Certipy) to enumerate AD CS
+    configuration. Certipy classified {affected_objects} as affected by ESC10.
+
+  commentary_note: |
+    This classification is an indicator for further review. Server-side
+    certificate mapping settings and other prerequisites were not independently
+    verified. No certificate was requested or used for authentication.
+
+  remediation: |
+    To reduce the risk of weak certificate-to-account mapping:
+
+    - Review certificate mapping configuration on domain controllers and
+      other servers that accept certificate authentication.
+    - Prefer strong, SID-based certificate mapping and remove weak mapping
+      methods where they are not required.
+    - Restrict enrollment permissions on authentication-capable templates and
+      review permissions that allow account identity changes.
+    - Apply current security updates and follow Microsoft's certificate
+      mapping guidance.
+
+  references:
+    - "[Certipy - ESC10: Weak Certificate Mapping for Schannel Authentication](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc10-weak-certificate-mapping-for-schannel-authentication)"
+
+ADCS-ESC11:
+  id: ADCS-ESC11
+
+  title: Certification Authorities Flagged for ESC11
+
+  commentary: |
+    Active Directory Certificate Services (AD CS) accepts certificate requests
+    over its remote procedure call (RPC) interface. Requiring RPC packet
+    privacy helps protect these requests against authentication relay.
+
+    ESC11 describes a certification authority that does not enforce encryption
+    for RPC certificate requests. If an attacker can obtain suitable inbound
+    NT LAN Manager (NTLM) authentication, this configuration may expose the
+    CA to relay-based certificate requests.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    [Certipy](https://github.com/ly4k/Certipy) to enumerate certification
+    authorities. Certipy classified {affected_objects} as affected by ESC11.
+
+  commentary_note: |
+    This finding records the CA's RPC encryption setting, not a demonstrated
+    relay attack. No authentication was coerced or relayed, and no certificate
+    was requested.
+
+  remediation: |
+    To reduce the risk of relayed authentication to CA RPC endpoints:
+
+    - Require encryption for certificate requests over the CA RPC interface.
+    - Review the CA's interface flags and verify that the encryption
+      requirement is applied.
+    - Apply broader NTLM relay protections and disable NTLM where it is not
+      required.
+    - Restrict certificate enrollment rights to authorised users and systems.
+
+  references:
+    - "[Certipy - ESC11: NTLM Relay to AD CS RPC Interface](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc11-ntlm-relay-to-ad-cs-rpc-interface)"
+
+ADCS-ESC13:
+  id: ADCS-ESC13
+
+  title: Certificate Templates Flagged for ESC13
+
+  commentary: |
+    Active Directory Certificate Services (AD CS) can include issuance policy
+    identifiers in certificates. In Active Directory, an issuance policy may
+    be linked to a security group, allowing the policy to affect group
+    membership during certificate-based authentication.
+
+    ESC13 describes an enrollment-capable template using an issuance policy
+    linked to an Active Directory group. If that group grants elevated access,
+    a certificate issued from the template may confer those group privileges
+    during authentication.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    [Certipy](https://github.com/ly4k/Certipy) to enumerate certificate
+    templates and issuance policies. Certipy classified {affected_objects} as
+    affected by ESC13.
+
+  commentary_note: |
+    The linked group's effective privileges and certificate authentication
+    outcome were not independently validated. No certificate was requested.
+
+  remediation: |
+    To reduce the risk of issuance policies granting unintended group access:
+
+    - Review issuance policies linked to Active Directory groups and remove
+      links that are not required.
+    - Restrict enrollment rights on templates that use linked issuance
+      policies.
+    - Review permissions on policy objects and limit changes to designated
+      PKI administrators.
+    - Require manager approval or authorised signatures for sensitive
+      templates where appropriate.
+
+  references:
+    - "[Certipy - ESC13: Issuance Policy with Privileged Group Linked](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc13-issuance-policy-with-privileged-group-linked)"
 
 ADCS-ESC15:
   id: ADCS-ESC15
@@ -191,3 +539,81 @@ ADCS-ESC15:
   references:
     - "[Microsoft - Active Directory Certificate Services Elevation of Privilege Vulnerability](https://msrc.microsoft.com/update-guide/en-US/advisory/CVE-2024-49019)"
     - "[Certipy - ESC15: Arbitrary Application Policy Injection in V1 Templates (CVE-2024-49019 \"EKUwu\")](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc15-arbitrary-application-policy-injection-in-v1-templates-cve-2024-49019-ekuwu)"
+
+ADCS-ESC16:
+  id: ADCS-ESC16
+
+  title: Certification Authorities Flagged for ESC16
+
+  commentary: |
+    Active Directory Certificate Services (AD CS) can add a SID security
+    extension to issued certificates to support strong certificate-to-account
+    mapping. A certification authority may be configured to disable this
+    extension for all certificates it issues.
+
+    ESC16 describes this CA-wide configuration. Where domain-controller
+    mapping permits weaker fallback behaviour, or where the condition is
+    combined with other misconfigurations, certificates from the CA may be
+    mapped to unintended accounts.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    [Certipy](https://github.com/ly4k/Certipy) to enumerate certification
+    authorities. Certipy classified {affected_objects} as affected by ESC16.
+
+  commentary_note: |
+    The CA setting alone does not establish that a certificate can be mapped
+    to another account. Domain-controller mapping settings and other
+    prerequisites were not independently verified. No certificate was
+    requested.
+
+  remediation: |
+    To reduce the risk of weak certificate-to-account mapping:
+
+    - Ensure the SID security extension is enabled for certificates issued by
+      the certification authority.
+    - Apply current security updates to CA servers and domain controllers.
+    - Enforce strong certificate mapping on domain controllers.
+    - Review related conditions, including ESC6 and templates that omit the
+      security extension.
+
+  references:
+    - "[Certipy - ESC16: Security Extension Disabled on CA (Globally)](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc16-security-extension-disabled-on-ca-globally)"
+
+ADCS-ESC17:
+  id: ADCS-ESC17
+
+  title: Certificate Templates Flagged for ESC17
+
+  commentary: |
+    Active Directory Certificate Services (AD CS) templates define the
+    permitted identities and purposes for issued certificates. Templates
+    allowing requester-supplied subjects and server authentication can permit
+    certificates to represent server identities beyond the requester's own
+    account.
+
+    ESC17 describes this template configuration. If a low-privileged account
+    can enrol and a suitable service can be targeted, the certificate may
+    support server impersonation and related access.
+
+    The operator authenticated as `{operator}` (standard user) and used
+    [Certipy](https://github.com/ly4k/Certipy) to enumerate certificate
+    templates. Certipy classified {affected_objects} as affected by ESC17.
+
+  commentary_note: |
+    The classification does not establish that a useful service can be
+    impersonated or that the certificate would be accepted by that service.
+    No certificate was requested or used.
+
+  remediation: |
+    To reduce the risk of server impersonation through certificate templates:
+
+    - Disable requester-supplied subject information on server-authentication
+      templates unless it is required for a documented purpose.
+    - Restrict enrollment permissions on affected templates.
+    - Require manager approval or authorised signatures for sensitive
+      templates where appropriate.
+    - Review server-authentication templates and disable those that are no
+      longer required.
+
+  references:
+    - "[Certipy - ESC17: Enrollee-Supplied Subject for Server Authentication](https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc17-enrollee-supplied-subject-for-server-authentication)"

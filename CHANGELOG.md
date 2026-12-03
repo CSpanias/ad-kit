@@ -26,6 +26,9 @@
   affected, with correctly labelled `(+N more DCs)` / `(+N more hosts)`
   counts instead of a single sample always suffixed "more hosts".
 - Added a full stop to the first sentence of the preflight impact notice.
+- Expanded AD CS findings to cover the additional Certipy-reported ESC
+  classifications, including template and certification authority permissions.
+  ESC5, ESC12, and ESC14 remain outside this check's automated coverage.
 
 ## 0.2.0 - 2026-11-28
 

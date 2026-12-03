@@ -402,29 +402,65 @@ def test_adcs_excerpt_keeps_only_esc_specific_proof_fields():
     assert "Display Name" not in excerpt
 
 
-@pytest.mark.parametrize("esc", ["ESC1", "ESC8", "ESC15"])
+def test_adcs_esc4_excerpt_preserves_template_control_permissions():
+    output = "\n".join((
+        "Template Name : WritableTemplate",
+        "Object Control Permissions",
+        "  Full Control Principals : EXAMPLE\\Domain Users",
+        "  Write Dacl Principals : EXAMPLE\\Helpdesk",
+        "[!] Vulnerabilities",
+        "  ESC4 : User has dangerous permissions.",
+    ))
+
+    excerpt = _adcs_proof_excerpt(output, "ADCS-ESC4")
+
+    assert "Full Control Principals : EXAMPLE\\Domain Users" in excerpt
+    assert "Write Dacl Principals : EXAMPLE\\Helpdesk" in excerpt
+    assert "ESC4 : User has dangerous permissions." in excerpt
+
+
+@pytest.mark.parametrize("esc", [
+    "ESC1", "ESC2", "ESC3", "ESC4", "ESC6", "ESC7", "ESC8", "ESC9",
+    "ESC10", "ESC11", "ESC13", "ESC15", "ESC16", "ESC17",
+])
 @pytest.mark.parametrize("diagnostic_stream", ["stdout", "stderr", "web-stderr", "banner-only"])
 def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
     monkeypatch, esc, diagnostic_stream,
 ):
     from ad_kit.checks import adcs
 
+    ca_level = {"ESC6", "ESC7", "ESC8", "ESC11", "ESC16"}
     section, name_field = (
-        ("Certificate Authorities", "CA Name") if esc == "ESC8"
+        ("Certificate Authorities", "CA Name") if esc in ca_level
         else ("Certificate Templates", "Template Name")
     )
+    fields = {
+        "ESC2": "Any Purpose : True",
+        "ESC3": "Enrollment Agent : True",
+        "ESC4": "Object Control Permissions\n      Full Control Principals : Domain Users",
+        "ESC6": "User Specified SAN : Enabled",
+        "ESC9": "Enrollment Flag : NoSecurityExtension",
+        "ESC11": "Enforce Encryption for Requests : Disabled",
+        "ESC13": "Linked Groups : CN=Example,DC=example,DC=test",
+        "ESC16": "Disabled Extensions : 1.3.6.1.4.1.311.25.2",
+        "ESC17": "Server Authentication : True",
+    }
     output = (
         f"{section}\n  0\n    {name_field} : TestObject\n"
         "    Enrollee Supplies Subject : True\n"
         "    Client Authentication : True\n"
         "    Schema Version : 1\n"
         "    Web Enrollment : Enabled\n"
+        f"    {fields.get(esc, '')}\n"
         "    Requires Manager Approval : False\n"
         "    Number of Authorized Signatures Required : 0\n"
         f"    [!] Vulnerabilities\n      {esc} : Configuration requires review.\n"
     )
     banner = "Certipy v5.1.0 - by Oliver Lyak (ly4k)"
-    retry = "[!] Failed to connect to remote registry. Service should be starting now. Trying again..."
+    retry = (
+        "[!] Failed to connect to remote registry. "
+        "Service should be starting now. Trying again..."
+    )
     diagnostic = (
         "[!] Error checking web enrollment: timed out (login-secret)"
         if diagnostic_stream in {"stdout", "web-stderr"}
@@ -476,7 +512,8 @@ def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
         )]
     else:
         assert not incomplete
-    assert f"`TestObject` as {'potentially ' if esc == 'ESC15' else ''}affected" in finding.commentary
+    commentary = " ".join(finding.commentary.split())
+    assert f"`TestObject` as {'potentially ' if esc == 'ESC15' else ''}affected" in commentary
     assert records[0].stdout == output and records[0].stderr == stderr
     assert not finding.technical_details
     assert finding.commentary_note_after_evidence
