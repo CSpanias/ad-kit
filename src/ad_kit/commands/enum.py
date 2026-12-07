@@ -291,6 +291,49 @@ def validate_credentials(
     return True, bool(entries)
 
 
+def lookup_standard_user_status(
+    dc_ip: str,
+    domain: str,
+    username: str,
+    bind_username: str,
+    bind_password: str,
+) -> str:
+    """Look up a user's directory presence and enabled state using another account."""
+    account = username.rsplit("\\", 1)[-1].split("@", 1)[0].strip()
+    if not account:
+        raise ValueError("The standard username is empty.")
+    search_filter = (
+        f"(&(objectCategory=user)(sAMAccountName={escape_ldap_filter(account)}))"
+    )
+    entries, _ = authenticated_ldap_search(
+        "enum-standard-user-lookup",
+        dc_ip,
+        domain,
+        bind_username,
+        bind_password,
+        search_filter,
+        ["sAMAccountName", "userAccountControl"],
+    )
+    if not entries:
+        return "not_found"
+    if len(entries) != 1:
+        raise RuntimeError("LDAP returned multiple accounts for the standard username.")
+
+    attributes = ldap_attributes(entries[0])
+    names = attributes.get("samaccountname", [])
+    controls = attributes.get("useraccountcontrol", [])
+    if len(names) != 1 or len(controls) != 1:
+        raise ValueError("LDAP did not return a unique account name and status.")
+    returned_name = names[0].decode("utf-8").strip()
+    control = controls[0].decode("ascii").strip()
+    if returned_name.casefold() != account.casefold() or not control.isdecimal():
+        raise ValueError("LDAP returned an invalid account name or status.")
+    flags = int(control)
+    if flags > 0xFFFFFFFF:
+        raise ValueError("LDAP returned an invalid account status.")
+    return "found_disabled" if flags & 2 else "found_enabled"
+
+
 def export_domain_users(
     dc_ip: str,
     username: str,
@@ -481,6 +524,15 @@ def print_summary(
         "Privileged Account (LDAP)",
         "Yes" if session_data["da_validated"] else "No"
     )
+    lookup_status = session_data.get("standard_user_directory_status", "not_checked")
+    lookup_label = {
+        "not_checked": "Not checked",
+        "found_enabled": "Found (enabled)",
+        "found_disabled": "Found (disabled)",
+        "not_found": "Not found",
+        "unknown": "Unknown",
+    }.get(lookup_status, "Unknown")
+    table.add_row("Standard User Directory Lookup (LDAP)", lookup_label)
     table.add_row(
         "Domain Users", 
         str(session_data["domain_users_filtered_count"])
@@ -618,26 +670,39 @@ def run_enumeration() -> bool:
         # Standard user
         if validate_std:
             while True:
-                valid, pwned = validate_credentials(dc_ip, domain, std_user, std_pass)
+                try:
+                    valid, pwned = validate_credentials(dc_ip, domain, std_user, std_pass)
+                except (RuntimeError, CheckExecutionError) as exc:
+                    print_error(f"Standard user LDAP validation could not be completed: {exc}")
+                    valid, pwned = False, False
+                else:
+                    if not valid:
+                        print_error("Standard user LDAP authentication failed.")
                 if valid:
                     break
-                print_error("Standard user LDAP authentication failed.")
                 console.print()
                 retry = typer.confirm("Try again?", default=True)
                 console.print()
                 if not retry:
-                    return False
+                    if not validate_da:
+                        return False
+                    print_warning(
+                        "Skipping standard-user validation; enumeration will continue only "
+                        "if the provided privileged account validates."
+                    )
+                    break
                 std_pass = typer.prompt("Enter the Standard User password", hide_input=True)
                 console.print()
 
-            if pwned:
-                print_error("Standard user belongs to a privileged LDAP group.")
-                return False
+            if valid:
+                if pwned:
+                    print_error("Standard user belongs to a privileged LDAP group.")
+                    return False
 
-            std_validated = True
-            print_success(
-                "Standard user authenticated via LDAP (no checked privileged group found)."
-            )
+                std_validated = True
+                print_success(
+                    "Standard user authenticated via LDAP (no checked privileged group found)."
+                )
 
         # Domain Admin
         if validate_da:
@@ -666,6 +731,34 @@ def run_enumeration() -> bool:
                 if dump_ntds:
                     print_warning("NTDS dump skipped because privileged access was not confirmed.")
                     dump_ntds = False
+
+        standard_user_directory_status = "not_checked"
+        if da_validated and std_user and not std_validated:
+            try:
+                standard_user_directory_status = lookup_standard_user_status(
+                    dc_ip, domain, std_user, da_user, da_pass
+                )
+            except (CheckExecutionError, RuntimeError, ValueError) as exc:
+                standard_user_directory_status = "unknown"
+                print_error(
+                    f"Unable to look up the standard account using privileged LDAP: {exc}"
+                )
+            else:
+                if standard_user_directory_status == "found_enabled":
+                    print_success(
+                        "Privileged LDAP lookup found the standard account and it is enabled. "
+                        "The standard credentials were not validated."
+                    )
+                elif standard_user_directory_status == "found_disabled":
+                    print_warning(
+                        "Privileged LDAP lookup found the standard account, but it is disabled. "
+                        "The standard credentials were not validated."
+                    )
+                else:
+                    print_warning(
+                        "Privileged LDAP lookup did not find the standard account. "
+                        "The standard credentials were not validated."
+                    )
 
         if not validate_std and not validate_da:
             raise RuntimeError(
@@ -745,6 +838,7 @@ def run_enumeration() -> bool:
 
             "standard_user": std_user,
             "standard_user_validated": std_validated,
+            "standard_user_directory_status": standard_user_directory_status,
 
             "domain_admin": da_user,
             "da_validated": da_validated,

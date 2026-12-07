@@ -33,7 +33,13 @@ the selected DC's Domain Name System (DNS) service. DNS or LDAP failures are rep
 silently excluding controllers.
 
 If standard user authentication fails, ad-kit offers to retry the password
-or cancel enumeration.
+or continue to validate the provided privileged account. If that account
+validates, ad-kit uses it for LDAP enumeration; the failed standard account is
+not treated as validated. This is useful when directory policy restricts LDAP
+access to privileged accounts. ad-kit does not switch to SMB to validate the
+standard account. Instead, it uses the privileged LDAP session to look up the
+standard account's presence and enabled state. This directory lookup does not
+validate the standard account's password.
 
 It uses the validated standard user for subsequent LDAP operations, or the
 validated privileged account if no standard user is available.
@@ -99,6 +105,10 @@ privileged groups and delegated rights are not assessed by this validation.
 If the Domain Admin account cannot be validated but the standard user was
 validated, enumeration continues using the standard account. A requested NTDS
 dump is skipped, and the session records that privileged validation failed.
+If standard-user validation is skipped or fails, a validated privileged account
+can be used for enumeration instead. When a standard username was provided,
+the session records its privileged LDAP directory lookup status separately
+from whether the standard credentials were authenticated.
 
 For an NTDS dump, ad-kit tries the supplied DC first, then other discovered
 DCs if necessary. Each attempt is isolated; failed or incomplete dumps are

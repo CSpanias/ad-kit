@@ -132,6 +132,40 @@ def test_validation_failure_does_not_infer_success(monkeypatch, status):
             enum.validate_credentials("192.0.2.1", "example.test", "alice", "secret")
 
 
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        ([], "not_found"),
+        ([ldap_entry("CN=alice", sAMAccountName="alice", userAccountControl="512")],
+         "found_enabled"),
+        ([ldap_entry("CN=alice", sAMAccountName="alice", userAccountControl="514")],
+         "found_disabled"),
+    ],
+)
+def test_standard_user_directory_lookup_uses_provided_bind_account(
+    monkeypatch, rows, expected
+):
+    calls = []
+
+    def search(*args, **kwargs):
+        calls.append((args, kwargs))
+        return rows, "DC01"
+
+    monkeypatch.setattr(enum, "authenticated_ldap_search", search)
+    assert enum.lookup_standard_user_status(
+        "192.0.2.1", "example.test", "EXAMPLE\\alice", "admin", "admin-secret"
+    ) == expected
+    args, _kwargs = calls[0]
+    assert args[:5] == (
+        "enum-standard-user-lookup",
+        "192.0.2.1",
+        "example.test",
+        "admin",
+        "admin-secret",
+    )
+    assert "(sAMAccountName=alice)" in args[5]
+
+
 def test_missing_privileged_groups_does_not_mark_user_unprivileged(monkeypatch):
     monkeypatch.setattr(enum, "validate_ldap_credentials", lambda *_args: "valid")
     monkeypatch.setattr(enum, "domain_sid", lambda *_args: "S-1-5-21-1-2-3")
@@ -202,6 +236,78 @@ def test_standard_user_password_retry_uses_corrected_credentials(monkeypatch, re
     if retry:
         assert "Try again? yes\n\nEnter the Standard User password:" in text
     assert "wrong" not in text and "correct" not in text
+
+
+@pytest.mark.parametrize("standard_failure", ["invalid", "ldap-error"])
+def test_failed_standard_user_can_continue_with_validated_admin(
+    monkeypatch, tmp_path, standard_failure
+):
+    prompts = iter(["192.0.2.1", "alice", "standard-secret", "admin", "admin-secret"])
+    confirms = {
+        "Validate Standard User account?": True,
+        "Validate Domain Admin account?": True,
+        "Run RustHound collection?": False,
+        "Dump NTDS hashes?": False,
+        "Generate SCP retrieval command?": False,
+        "Try again?": False,
+    }
+    validations, downstream, errors, warnings, saved, lookups = [], [], [], [], [], []
+
+    monkeypatch.setattr(enum.typer, "prompt", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(enum.typer, "confirm", lambda label, **_kwargs: confirms[label])
+    monkeypatch.setattr(enum, "enum_preflight", lambda **_kwargs: None)
+    monkeypatch.setattr(enum, "confirm_enum_impact", lambda **_kwargs: True)
+    monkeypatch.setattr(enum, "identify_domain_controller", lambda _dc: ("DC01", "EXAMPLE.TEST"))
+
+    def validate(_dc, _domain, username, _password):
+        validations.append(username)
+        if username == "alice":
+            if standard_failure == "ldap-error":
+                raise CheckExecutionError("ldap-validation", [], stderr="LDAP access denied")
+            return False, False
+        return True, True
+
+    def controllers(_dc, _domain, username, password):
+        downstream.append((username, password))
+        return [("DC01.EXAMPLE.TEST", "192.0.2.1")]
+
+    monkeypatch.setattr(enum, "validate_credentials", validate)
+
+    def search(*args, **kwargs):
+        lookups.append((args, kwargs))
+        return [
+            ldap_entry(
+                "CN=alice,DC=example,DC=test",
+                sAMAccountName="alice",
+                userAccountControl="512",
+            )
+        ], "DC01"
+
+    monkeypatch.setattr(enum, "authenticated_ldap_search", search)
+    monkeypatch.setattr(enum, "enumerate_domain_controllers", controllers)
+    monkeypatch.setattr(enum, "write_results", lambda *_args: None)
+    monkeypatch.setattr(enum, "save_session", lambda data: saved.append(data.copy()))
+    monkeypatch.setattr(enum, "progress", lambda _message: nullcontext())
+    monkeypatch.setattr(enum, "export_domain_users", lambda *_args: (2, 1))
+    monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: 1)
+    monkeypatch.setattr(enum, "print_summary", lambda _data: None)
+    monkeypatch.setattr(enum, "print_error", errors.append)
+    monkeypatch.setattr(enum, "print_warning", warnings.append)
+    monkeypatch.setattr(util, "ARTEFACTS_DIR", tmp_path / "ad-kit")
+
+    assert enum.run_enumeration() is True
+    assert validations == ["alice", "admin"]
+    assert downstream == [("admin", "admin-secret")]
+    assert saved[-1]["standard_user_validated"] is False
+    assert saved[-1]["da_validated"] is True
+    assert saved[-1]["standard_user_directory_status"] == "found_enabled"
+    assert len(lookups) == 1
+    assert lookups[0][0][3:5] == ("admin", "admin-secret")
+    assert any("only if the provided privileged account validates" in item for item in warnings)
+    if standard_failure == "ldap-error":
+        assert any("LDAP access denied" in item for item in errors)
+    else:
+        assert "Standard user LDAP authentication failed." in errors
 
 
 def test_privileged_standard_user_is_rejected_without_retry(monkeypatch):
