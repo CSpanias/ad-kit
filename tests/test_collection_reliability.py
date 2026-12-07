@@ -64,7 +64,7 @@ def test_successful_user_export_replaces_files_and_filters(monkeypatch, tmp_path
     assert (tmp_path / "domain-users-filtered.txt").read_text().splitlines() == ["Alice"]
 
 
-@pytest.mark.parametrize("failure", ["search", "malformed", "bad-host"])
+@pytest.mark.parametrize("failure", ["search", "malformed"])
 def test_unconfirmed_computer_export_preserves_old_file(monkeypatch, tmp_path, failure):
     output = tmp_path / "domain-computers.txt"
     output.write_text("OLD.EXAMPLE.TEST\n")
@@ -72,7 +72,7 @@ def test_unconfirmed_computer_export_preserves_old_file(monkeypatch, tmp_path, f
     def search(*_args):
         if failure == "search":
             raise CheckExecutionError("computers", [], stderr="LDAP failed")
-        return [_account_entry("" if failure == "malformed" else "bad_host$")], "dc"
+        return [_account_entry("")], "dc"
 
     monkeypatch.setattr(enum, "authenticated_ldap_search", search)
     with pytest.raises((RuntimeError, CheckExecutionError)) as error:
@@ -91,8 +91,27 @@ def test_confirmed_computer_export(monkeypatch, tmp_path, names, expected):
         enum, "authenticated_ldap_search",
         lambda *_args: ([_account_entry(name) for name in names], "dc"),
     )
-    assert enum.export_domain_computers("example.test", "dc", "user", "secret") == len(expected)
+    assert enum.export_domain_computers("example.test", "dc", "user", "secret") == (
+        len(expected), 0
+    )
     assert (tmp_path / "domain-computers.txt").read_text().splitlines() == expected
+
+
+def test_computer_export_uses_dns_hostname_and_reports_unusable_entries(monkeypatch, tmp_path):
+    monkeypatch.setattr(enum, "get_artefacts_dir", lambda: tmp_path)
+    with_dns = _account_entry("bad_name$")
+    attribute = with_dns["attributes"].getComponentType().clone()
+    attribute["type"] = "dNSHostName"
+    attribute["vals"].setComponentByPosition(0, b"server.other.example")
+    with_dns["attributes"].append(attribute)
+    monkeypatch.setattr(
+        enum, "authenticated_ldap_search",
+        lambda *_args: ([with_dns, _account_entry("bad_host$"), _account_entry("HOST01$")], "dc"),
+    )
+    assert enum.export_domain_computers("example.test", "dc", "user", "secret") == (2, 1)
+    assert (tmp_path / "domain-computers.txt").read_text().splitlines() == [
+        "HOST01.EXAMPLE.TEST", "SERVER.OTHER.EXAMPLE",
+    ]
 
 
 def test_computer_export_preserves_old_file_if_replacement_fails(monkeypatch, tmp_path):
@@ -154,6 +173,34 @@ def test_user_collection_is_saved_before_computer_failure(monkeypatch):
     assert saved[-1]["domain_users_filtered_count"] == 1
     assert saved[-1]["domain_computers_exported"] is False
     assert errors == ["Computer export failed"]
+
+
+def test_partial_computer_export_is_saved_as_incomplete(monkeypatch):
+    prompts = iter(["192.0.2.1", "tester", "secret"])
+    confirms = iter([True, False, False, False])
+    saved, warnings = [], []
+    monkeypatch.setattr(enum.typer, "prompt", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(enum.typer, "confirm", lambda *_args, **_kwargs: next(confirms))
+    monkeypatch.setattr(enum, "enum_preflight", lambda **_kwargs: None)
+    monkeypatch.setattr(enum, "confirm_enum_impact", lambda **_kwargs: True)
+    monkeypatch.setattr(enum, "identify_domain_controller", lambda _dc: ("DC01", "EXAMPLE.TEST"))
+    monkeypatch.setattr(enum, "validate_credentials", lambda *_args: (True, False))
+    monkeypatch.setattr(
+        enum, "enumerate_domain_controllers",
+        lambda *_args: [("DC01.EXAMPLE.TEST", "192.0.2.1")],
+    )
+    monkeypatch.setattr(enum, "write_results", lambda *_args: None)
+    monkeypatch.setattr(enum, "save_session", lambda data: saved.append(data.copy()))
+    monkeypatch.setattr(enum, "progress", no_progress)
+    monkeypatch.setattr(enum, "export_domain_users", lambda *_args: (2, 1))
+    monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: (3, 1))
+    monkeypatch.setattr(enum, "print_summary", lambda _data: None)
+    monkeypatch.setattr(enum, "print_warning", warnings.append)
+    assert enum.run_enumeration() is False
+    assert saved[-1]["domain_computers_count"] == 3
+    assert saved[-1]["domain_computers_skipped"] == 1
+    assert saved[-1]["domain_computers_exported"] is False
+    assert any("inventory is incomplete" in warning for warning in warnings)
 
 
 def test_privileged_check_does_not_read_stale_users(monkeypatch, tmp_path):

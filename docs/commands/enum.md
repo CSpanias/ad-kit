@@ -41,6 +41,13 @@ standard account. Instead, it uses the privileged LDAP session to look up the
 standard account's presence and enabled state. This directory lookup does not
 validate the standard account's password.
 
+After an unsuccessful authentication, the operator can choose an alternate DC
+IP address. ad-kit checks its RootDSE belongs to the same domain before
+retrying the account. Each retry requires confirmation and can increase the
+account lockout risk; a reported locked account is not retried. When the
+standard account has already validated, a failed privileged-account validation
+does not switch the DC used for enumeration.
+
 It uses the validated standard user for subsequent LDAP operations, or the
 validated privileged account if no standard user is available.
 
@@ -122,8 +129,12 @@ and NT LAN Manager (NTLM) hashes redacted; raw debug output is not displayed.
 User and computer exports are checked before being accepted. If collection
 fails, existing files are not treated as this session's results; dependent
 checks require a successful export. A computer export with no parsed hosts is
-accepted as empty only after a successful LDAP search. Malformed account
-names or incomplete searches do not replace the previous files.
+accepted as empty only after a successful LDAP search. Computer DNS hostnames
+are used when available; account names are used as a fallback when a DNS name
+is absent. If some accounts lack a usable hostname, usable hosts are exported,
+the session records an incomplete inventory, and dependent checks remain
+blocked. Malformed account names or incomplete searches do not replace the
+previous files.
 
 When prompted to generate an SCP retrieval command, select a displayed
 interface address reachable from your local machine. The command uses the

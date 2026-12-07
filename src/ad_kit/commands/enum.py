@@ -2,6 +2,7 @@
 Initial engagement enumeration functionality.
 """
 
+import ipaddress
 import re
 import subprocess
 import tempfile
@@ -239,6 +240,10 @@ def write_results(
     )
 
 
+class AccountLockedError(RuntimeError):
+    """Prevent additional validation attempts against a locked account."""
+
+
 def validate_credentials(
     dc_ip: str,
     domain: str,
@@ -257,6 +262,8 @@ def validate_credentials(
     status = validate_ldap_credentials(dc_ip, domain, username, password)
     if status == "invalid":
         return False, False
+    if status == "locked":
+        raise AccountLockedError("LDAP credential validation reported that the account is locked.")
     if status != "valid":
         raise RuntimeError(f"LDAP credential validation returned {status}.")
 
@@ -289,6 +296,29 @@ def validate_credentials(
     if len(entries) > 1:
         raise RuntimeError("LDAP returned multiple accounts during privilege validation.")
     return True, bool(entries)
+
+
+def prompt_alternate_dc(dc_ip: str, domain: str) -> tuple[str, str] | None:
+    print_warning(
+        "Another authentication attempt may increase the account lockout risk."
+    )
+    if not typer.confirm("Try authentication on another Domain Controller?", default=False):
+        console.print()
+        return None
+    console.print()
+    alternate = typer.prompt("Alternate Domain Controller IP Address").strip()
+    try:
+        address = str(ipaddress.ip_address(alternate))
+        current_address = ipaddress.ip_address(dc_ip)
+    except ValueError as exc:
+        raise ValueError("Invalid Domain Controller IP address.") from exc
+    if ipaddress.ip_address(address) == current_address:
+        raise ValueError("The alternate Domain Controller must be different.")
+    hostname, alternate_domain = identify_domain_controller(address)
+    if alternate_domain.casefold() != domain.casefold():
+        raise RuntimeError("The alternate Domain Controller belongs to a different domain.")
+    print_info(f"Using alternate Domain Controller: {hostname}.{alternate_domain} ({address}).")
+    return address, f"{hostname}.{alternate_domain}"
 
 
 def lookup_standard_user_status(
@@ -451,7 +481,7 @@ def export_domain_computers(
     dc_ip: str,
     username: str,
     password: str,
-) -> int:
+) -> tuple[int, int]:
     """
     Export domain computer accounts.
 
@@ -462,7 +492,7 @@ def export_domain_computers(
         password: LDAP password.
 
     Returns:
-        Number of exported computer accounts.
+        Number of exported hostnames and number of accounts without a usable hostname.
 
     Raises:
         RuntimeError: If the export fails.
@@ -470,9 +500,11 @@ def export_domain_computers(
 
     entries, _ = authenticated_ldap_search(
         "enum-domain-computers", dc_ip, domain, username, password,
-        "(sAMAccountType=805306369)", ["sAMAccountName"],
+        "(sAMAccountType=805306369)", ["sAMAccountName", "dNSHostName"],
     )
     computers = []
+    skipped = 0
+    label = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
     for entry in entries:
         attributes = ldap_attributes(entry)
         names = attributes.get("samaccountname", [])
@@ -481,10 +513,18 @@ def export_domain_computers(
         name = names[0].decode("utf-8").strip()
         if not name or "\n" in name or "\r" in name:
             raise RuntimeError("LDAP returned an invalid computer account name.")
-        match = re.fullmatch(r"[A-Za-z0-9\-]+\$", name)
-        if not match:
-            raise RuntimeError("LDAP returned a computer name that cannot be exported as a host.")
-        computers.append(f"{name[:-1].upper()}.{domain.upper()}")
+        dns_names = attributes.get("dnshostname", [])
+        if len(dns_names) > 1:
+            raise RuntimeError("LDAP returned a computer with multiple DNS hostnames.")
+        hostname = dns_names[0].decode("utf-8").rstrip(".") if dns_names else ""
+        if hostname and len(hostname) <= 253 and re.fullmatch(
+            rf"{label}(?:\.{label})+", hostname
+        ):
+            computers.append(hostname.upper())
+        elif not hostname and re.fullmatch(rf"{label}\$", name):
+            computers.append(f"{name[:-1].upper()}.{domain.upper()}")
+        else:
+            skipped += 1
 
     computers = sorted(set(computers))
 
@@ -497,7 +537,7 @@ def export_domain_computers(
         )
         staged_computers.replace(artefacts_dir / "domain-computers.txt")
 
-    return len(computers)
+    return len(computers), skipped
 
 
 def print_summary(
@@ -540,6 +580,7 @@ def print_summary(
     table.add_row(
         "Computer Accounts",
         str(session_data["domain_computers_count"])
+        + (" (incomplete)" if session_data.get("domain_computers_skipped") else "")
     )
     table.add_row(
         "RustHound", 
@@ -672,6 +713,10 @@ def run_enumeration() -> bool:
             while True:
                 try:
                     valid, pwned = validate_credentials(dc_ip, domain, std_user, std_pass)
+                except AccountLockedError as exc:
+                    print_error(f"Standard user: {exc}")
+                    valid, pwned = False, False
+                    break
                 except (RuntimeError, CheckExecutionError) as exc:
                     print_error(f"Standard user LDAP validation could not be completed: {exc}")
                     valid, pwned = False, False
@@ -684,6 +729,10 @@ def run_enumeration() -> bool:
                 retry = typer.confirm("Try again?", default=True)
                 console.print()
                 if not retry:
+                    alternate = prompt_alternate_dc(dc_ip, domain)
+                    if alternate is not None:
+                        dc_ip, dc_hostname = alternate
+                        continue
                     if not validate_da:
                         return False
                     print_warning(
@@ -706,22 +755,34 @@ def run_enumeration() -> bool:
 
         # Domain Admin
         if validate_da:
-            try:
-                valid, pwned = validate_credentials(dc_ip, domain, da_user, da_pass)
-            except (RuntimeError, CheckExecutionError) as exc:
-                print_error(str(exc))
-            else:
-                if not valid:
-                    print_error("Domain Admin LDAP authentication failed.")
-                elif not pwned:
-                    print_error(
-                        "Account authenticated via LDAP but no checked privileged group was found."
-                    )
+            while True:
+                try:
+                    valid, pwned = validate_credentials(dc_ip, domain, da_user, da_pass)
+                except AccountLockedError as exc:
+                    print_error(f"Privileged account: {exc}")
+                    break
+                except (RuntimeError, CheckExecutionError) as exc:
+                    print_error(str(exc))
                 else:
-                    da_validated = True
-                    print_success(
-                        "Account authenticated via LDAP and matched a privileged group."
-                    )
+                    if not valid:
+                        print_error("Domain Admin LDAP authentication failed.")
+                    elif not pwned:
+                        print_error(
+                            "Account authenticated via LDAP but no checked privileged group "
+                            "was found."
+                        )
+                    else:
+                        da_validated = True
+                        print_success(
+                            "Account authenticated via LDAP and matched a privileged group."
+                        )
+                        break
+                if std_validated:
+                    break
+                alternate = prompt_alternate_dc(dc_ip, domain)
+                if alternate is None:
+                    break
+                dc_ip, dc_hostname = alternate
 
             if not da_validated:
                 completed = False
@@ -764,6 +825,8 @@ def run_enumeration() -> bool:
             raise RuntimeError(
                 "At least one authenticated account must be provided."
             )
+        if not std_validated and not da_validated:
+            return False
 
         #-----------------------------------------------------------------------
         # DOMAIN CONTROLLER ENUMERATION
@@ -827,7 +890,7 @@ def run_enumeration() -> bool:
             "domain": domain,
 
             "dc_ip": dc_ip,
-            "dc_hostname": dc_hostnames[0],
+            "dc_hostname": dc_hostname,
             "dc_ips": dc_ips,
             "dc_hostnames": dc_hostnames,
             "dc_controllers": [
@@ -852,6 +915,7 @@ def run_enumeration() -> bool:
 
             "domain_computers_exported": False,
             "domain_computers_count": 0,
+            "domain_computers_skipped": 0,
 
             "rusthound_collected": False,
 
@@ -901,16 +965,26 @@ def run_enumeration() -> bool:
         )
 
         with progress("[cyan]Exporting computer accounts..."):
-            computer_count = export_domain_computers(
+            computer_count, computers_skipped = export_domain_computers(
                 domain, 
                 dc_ip, 
                 ldap_user, 
                 ldap_pass,
             )
 
-        session_data["domain_computers_exported"] = True
+        session_data["domain_computers_exported"] = computers_skipped == 0
         session_data["domain_computers_count"] = computer_count
-        print_success(f"Exported {computer_count} computer accounts.")
+        session_data["domain_computers_skipped"] = computers_skipped
+        if computers_skipped:
+            completed = False
+            print_warning(
+                f"Exported {computer_count} computer hostnames, but {computers_skipped} "
+                "computer accounts had no usable hostname. The inventory is incomplete; "
+                "dependent checks will be blocked. See evidence/enum-domain-computers.txt "
+                "for the LDAP results."
+            )
+        else:
+            print_success(f"Exported {computer_count} computer accounts.")
 
         session_data["excluded_users"] = sorted(excluded_users)
         session_data["domain_users_filtered_count"] = filtered_count

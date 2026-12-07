@@ -69,6 +69,22 @@ def test_identify_domain_controller_rejects_mismatched_rootdse(monkeypatch):
     assert connection.closed
 
 
+def test_alternate_dc_checks_domain_before_retry(monkeypatch):
+    monkeypatch.setattr(enum.typer, "confirm", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(enum.typer, "prompt", lambda *_args, **_kwargs: "192.0.2.2")
+    monkeypatch.setattr(enum, "identify_domain_controller", lambda _dc: ("DC02", "OTHER.TEST"))
+    with pytest.raises(RuntimeError, match="different domain"):
+        enum.prompt_alternate_dc("192.0.2.1", "example.test")
+
+
+def test_alternate_dc_declined_does_not_discover_or_authenticate(monkeypatch):
+    monkeypatch.setattr(enum.typer, "confirm", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(
+        enum, "identify_domain_controller", lambda *_args: pytest.fail("unexpected discovery")
+    )
+    assert enum.prompt_alternate_dc("192.0.2.1", "example.test") is None
+
+
 def test_dc_enumeration_uses_ldap_and_selected_dns(monkeypatch):
     queries = []
     monkeypatch.setattr(enum, "authenticated_ldap_search", lambda *args, **_kw: (
@@ -194,6 +210,7 @@ def test_standard_user_password_retry_uses_corrected_credentials(monkeypatch, re
             "Run RustHound collection?": False,
             "Generate SCP retrieval command?": False,
             "Try again?": retry,
+            "Try authentication on another Domain Controller?": False,
         }
         if label == "Try again?":
             assert kwargs["default"] is True
@@ -221,7 +238,7 @@ def test_standard_user_password_retry_uses_corrected_credentials(monkeypatch, re
     monkeypatch.setattr(enum, "save_session", lambda data: saved.append(data.copy()))
     monkeypatch.setattr(enum, "progress", lambda _message: nullcontext())
     monkeypatch.setattr(enum, "export_domain_users", lambda *_args: (2, 1))
-    monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: 1)
+    monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: (1, 0))
     monkeypatch.setattr(enum, "print_summary", lambda _data: None)
 
     assert enum.run_enumeration() is retry
@@ -250,6 +267,7 @@ def test_failed_standard_user_can_continue_with_validated_admin(
         "Dump NTDS hashes?": False,
         "Generate SCP retrieval command?": False,
         "Try again?": False,
+        "Try authentication on another Domain Controller?": False,
     }
     validations, downstream, errors, warnings, saved, lookups = [], [], [], [], [], []
 
@@ -289,7 +307,7 @@ def test_failed_standard_user_can_continue_with_validated_admin(
     monkeypatch.setattr(enum, "save_session", lambda data: saved.append(data.copy()))
     monkeypatch.setattr(enum, "progress", lambda _message: nullcontext())
     monkeypatch.setattr(enum, "export_domain_users", lambda *_args: (2, 1))
-    monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: 1)
+    monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: (1, 0))
     monkeypatch.setattr(enum, "print_summary", lambda _data: None)
     monkeypatch.setattr(enum, "print_error", errors.append)
     monkeypatch.setattr(enum, "print_warning", warnings.append)
@@ -366,7 +384,7 @@ def test_failed_admin_validation_continues_with_standard_user(monkeypatch, tmp_p
     monkeypatch.setattr(util, "ARTEFACTS_DIR", tmp_path / "ad-kit")
     monkeypatch.setattr(enum, "progress", lambda _message: nullcontext())
     monkeypatch.setattr(enum, "export_domain_users", lambda *_args: (2, 1))
-    monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: 1)
+    monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: (1, 0))
     monkeypatch.setattr(enum, "print_summary", lambda _data: None)
     monkeypatch.setattr(enum, "print_warning", messages.append)
 
@@ -395,6 +413,7 @@ def test_failed_admin_validation_without_standard_user_stops(monkeypatch):
     monkeypatch.setattr(enum, "confirm_enum_impact", lambda **_kwargs: True)
     monkeypatch.setattr(enum, "identify_domain_controller", lambda _dc: ("DC01", "EXAMPLE.TEST"))
     monkeypatch.setattr(enum, "validate_credentials", lambda *_args: (False, False))
+    monkeypatch.setattr(enum, "prompt_alternate_dc", lambda *_args: None)
     monkeypatch.setattr(enum, "save_session", saved.append)
     monkeypatch.setattr(
         enum, "enumerate_domain_controllers",
@@ -402,6 +421,109 @@ def test_failed_admin_validation_without_standard_user_stops(monkeypatch):
     )
     assert enum.run_enumeration() is False
     assert saved == []
+
+
+def test_failed_admin_validation_retries_only_on_approved_alternate_dc(monkeypatch):
+    prompts = iter(["192.0.2.1", "admin", "secret", "192.0.2.2"])
+    confirms = {
+        "Validate Standard User account?": False,
+        "Validate Domain Admin account?": True,
+        "Run RustHound collection?": False,
+        "Dump NTDS hashes?": False,
+        "Generate SCP retrieval command?": False,
+        "Try authentication on another Domain Controller?": True,
+    }
+    calls, saved = [], []
+    monkeypatch.setattr(enum.typer, "prompt", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(enum.typer, "confirm", lambda label, **_kwargs: confirms[label])
+    monkeypatch.setattr(enum, "enum_preflight", lambda **_kwargs: None)
+    monkeypatch.setattr(enum, "confirm_enum_impact", lambda **_kwargs: True)
+    monkeypatch.setattr(
+        enum, "identify_domain_controller",
+        lambda dc: ("DC01" if dc == "192.0.2.1" else "DC02", "EXAMPLE.TEST"),
+    )
+
+    def validate(dc, _domain, _username, _password):
+        calls.append(dc)
+        return (dc == "192.0.2.2", dc == "192.0.2.2")
+
+    monkeypatch.setattr(enum, "validate_credentials", validate)
+    monkeypatch.setattr(
+        enum, "enumerate_domain_controllers",
+        lambda dc, *_args: [("DC02.EXAMPLE.TEST", dc)],
+    )
+    monkeypatch.setattr(enum, "write_results", lambda *_args: None)
+    monkeypatch.setattr(enum, "save_session", lambda data: saved.append(data.copy()))
+    monkeypatch.setattr(enum, "progress", lambda _message: nullcontext())
+    monkeypatch.setattr(enum, "export_domain_users", lambda *_args: (2, 1))
+    monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: (1, 0))
+    monkeypatch.setattr(enum, "print_summary", lambda _data: None)
+    assert enum.run_enumeration() is True
+    assert calls == ["192.0.2.1", "192.0.2.2"]
+    assert saved[-1]["dc_ip"] == "192.0.2.2"
+    assert saved[-1]["dc_hostname"] == "DC02.EXAMPLE.TEST"
+
+
+def test_standard_user_alternate_dc_is_used_for_admin_and_enumeration(monkeypatch):
+    prompts = iter(["192.0.2.1", "alice", "secret", "admin", "admin-secret", "192.0.2.2"])
+    confirms = {
+        "Validate Standard User account?": True,
+        "Validate Domain Admin account?": True,
+        "Run RustHound collection?": False,
+        "Dump NTDS hashes?": False,
+        "Generate SCP retrieval command?": False,
+        "Try again?": False,
+        "Try authentication on another Domain Controller?": True,
+    }
+    calls, saved = [], []
+    monkeypatch.setattr(enum.typer, "prompt", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(enum.typer, "confirm", lambda label, **_kwargs: confirms[label])
+    monkeypatch.setattr(enum, "enum_preflight", lambda **_kwargs: None)
+    monkeypatch.setattr(enum, "confirm_enum_impact", lambda **_kwargs: True)
+    monkeypatch.setattr(
+        enum, "identify_domain_controller",
+        lambda dc: ("DC01" if dc == "192.0.2.1" else "DC02", "EXAMPLE.TEST"),
+    )
+
+    def validate(dc, _domain, username, _password):
+        calls.append((dc, username))
+        return dc == "192.0.2.2", username == "admin"
+
+    monkeypatch.setattr(enum, "validate_credentials", validate)
+    monkeypatch.setattr(
+        enum, "enumerate_domain_controllers",
+        lambda dc, *_args: [("DC02.EXAMPLE.TEST", dc)],
+    )
+    monkeypatch.setattr(enum, "write_results", lambda *_args: None)
+    monkeypatch.setattr(enum, "save_session", lambda data: saved.append(data.copy()))
+    monkeypatch.setattr(enum, "progress", lambda _message: nullcontext())
+    monkeypatch.setattr(enum, "export_domain_users", lambda *_args: (2, 1))
+    monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: (1, 0))
+    monkeypatch.setattr(enum, "print_summary", lambda _data: None)
+    assert enum.run_enumeration() is True
+    assert calls == [
+        ("192.0.2.1", "alice"), ("192.0.2.2", "alice"), ("192.0.2.2", "admin")
+    ]
+    assert saved[-1]["dc_ip"] == "192.0.2.2"
+    assert saved[-1]["standard_user_validated"] is True
+    assert saved[-1]["da_validated"] is True
+
+
+def test_locked_admin_does_not_offer_another_attempt(monkeypatch):
+    prompts = iter(["192.0.2.1", "admin", "secret"])
+    confirms = iter([False, True, False, False, False])
+    monkeypatch.setattr(enum.typer, "prompt", lambda *_args, **_kwargs: next(prompts))
+    monkeypatch.setattr(enum.typer, "confirm", lambda *_args, **_kwargs: next(confirms))
+    monkeypatch.setattr(enum, "enum_preflight", lambda **_kwargs: None)
+    monkeypatch.setattr(enum, "confirm_enum_impact", lambda **_kwargs: True)
+    monkeypatch.setattr(enum, "identify_domain_controller", lambda _dc: ("DC01", "EXAMPLE.TEST"))
+    def locked(*_args):
+        raise enum.AccountLockedError("account locked")
+    monkeypatch.setattr(enum, "validate_credentials", locked)
+    monkeypatch.setattr(
+        enum, "prompt_alternate_dc", lambda *_args: pytest.fail("locked account retry")
+    )
+    assert enum.run_enumeration() is False
 
 
 def test_enumeration_prompts_are_separated(monkeypatch):
@@ -552,7 +674,7 @@ def test_enumeration_retrieves_only_current_run_files(
     monkeypatch.setattr(enum, "progress", lambda _message: nullcontext())
     monkeypatch.setattr(enum, "get_artefacts_dir", lambda: output_dir)
     monkeypatch.setattr(enum, "export_domain_users", lambda *_args: (2, 1))
-    monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: 1)
+    monkeypatch.setattr(enum, "export_domain_computers", lambda *_args: (1, 0))
     monkeypatch.setattr(enum, "print_summary", lambda *_args: None)
     monkeypatch.setattr(enum, "generate_scp_command", lambda files: captured.extend(files))
 
