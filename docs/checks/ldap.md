@@ -130,7 +130,7 @@ These controls affect credential-relay exposure and directory reconnaissance.
 
 ## References
 
-- [mollysec: LDAP Signing and Channel Binding Explained](https://mollysec.com/posts/ldap-singing-and-channel-binding-explained/)
+- [mollysec: LDAP Signing and Channel Binding Explained](https://mollysec.com/posts/ldap-signing-and-channel-binding-explained/)
 - [Microsoft: enable LDAP signing](https://learn.microsoft.com/en-us/troubleshoot/windows-server/identity/enable-ldap-signing-in-windows-server)
 - [Microsoft: how LDAP channel binding works](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/ldap-signing#how-ldap-channel-binding-works)
 - [Microsoft: anonymous LDAP operations](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/anonymous-ldap-operations-active-directory-disabled)
