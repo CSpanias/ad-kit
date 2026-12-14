@@ -5,6 +5,7 @@ Accounts configured without a required password assessment check.
 from ad_kit.checks.passwords import query_password_flag_accounts
 from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
+from ad_kit.core.util import count_form
 
 
 def password_not_required_check(
@@ -48,7 +49,9 @@ def password_not_required_check(
             finding, len(enabled_accounts), "account", "accounts", operator=username,
         )
         finding.evidence_table = EvidenceTable(
-            "The following enabled accounts had the `PASSWD_NOTREQD` flag set:",
+            "The following enabled "
+            f"{count_form(len(enabled_accounts), 'account', 'accounts')} "
+            "had the `PASSWD_NOTREQD` flag set:",
             ("Enabled Account",),
             [(account,) for account in enabled_accounts],
         )

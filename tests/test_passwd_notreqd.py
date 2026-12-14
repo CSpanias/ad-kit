@@ -144,6 +144,32 @@ def test_direct_password_queries_preserve_findings_and_evidence(
     assert len(captured) == 1 and captured[0].command == []
 
 
+@pytest.mark.parametrize(("accounts", "introduction"), [
+    (
+        ["alice"],
+        "The following enabled account had the `PASSWD_NOTREQD` flag set:",
+    ),
+    (
+        ["alice", "zoe"],
+        "The following enabled accounts had the `PASSWD_NOTREQD` flag set:",
+    ),
+])
+def test_password_not_required_evidence_intro_matches_account_count(
+    monkeypatch, accounts, introduction
+):
+    monkeypatch.setattr(
+        password_not_required,
+        "query_password_flag_accounts",
+        lambda *_args: accounts,
+    )
+    _, findings = password_not_required.password_not_required_check(
+        "dc", "user", "password", "example.test",
+    )
+
+    assert findings[0].evidence_table is not None
+    assert findings[0].evidence_table.introduction == introduction
+
+
 @pytest.mark.parametrize("count", [1, 5, 6, 12])
 @pytest.mark.parametrize("privileged", [False, True])
 def test_password_not_required_screenshot_limits_accounts_only(
