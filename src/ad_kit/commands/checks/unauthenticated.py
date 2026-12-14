@@ -184,6 +184,71 @@ def _show_anonymous_evidence(
     return False
 
 
+def _ldap_bind_summary(response: str) -> str:
+    value = response.strip()
+    if value.casefold() in {"bind succeeded", "accepted", "success"}:
+        return "Accepted"
+    code = re.search(r"\bdata\s+([0-9a-f]+)\b", value, re.IGNORECASE)
+    if code:
+        return f"Rejected (data {code.group(1).lower()})"
+    if value.casefold() in {"invalid credentials", "invalidcredentials"}:
+        return "Rejected (invalid credentials)"
+    if value.startswith("LDAPSessionError:"):
+        return "LDAP error (details retained)"
+    return escape_evidence_value(value)
+
+
+def _ldap_channel_binding_table(
+    hosts: list[str], records: list[CheckEvidence],
+) -> EvidenceTable:
+    probes: dict[str, dict[str, str]] = {}
+    for record in records:
+        target = next(
+            (line.removeprefix("Target: ").strip() for line in record.stdout.splitlines()
+             if line.startswith("Target: ")),
+            None,
+        )
+        if target is None:
+            continue
+        probe = probes.setdefault(target.rstrip(".").casefold(), {
+            "without_cbt": "Not recorded",
+            "invalid_cbt": "Not recorded",
+            "assessment": "Unknown",
+        })
+        current_probe = None
+        for line in record.stdout.splitlines():
+            if line.startswith("Channel binding:"):
+                current_probe = (
+                    "invalid_cbt" if "invalid CBT" in line else
+                    "without_cbt" if "no CBT" in line else None
+                )
+            elif line.startswith("Response:") and current_probe:
+                probe[current_probe] = _ldap_bind_summary(line.removeprefix("Response:"))
+                current_probe = None
+            elif line.startswith("Channel binding result:"):
+                result = line.removeprefix("Channel binding result:").strip()
+                probe["assessment"] = {
+                    "Never": "Not enforced (inferred)",
+                    "Not Enforced": "Not enforced (inferred)",
+                    "Always": "Enforced",
+                }.get(result, result)
+
+    return EvidenceTable(
+        "The LDAP channel-binding probe results for the affected DCs were:",
+        ("DC", "Bind without CBT", "Bind with invalid CBT", "Assessment"),
+        [
+            (
+                escape_evidence_value(host),
+                *(
+                    probes.get(host.rstrip(".").casefold(), {}).get(key, "Not recorded")
+                    for key in ("without_cbt", "invalid_cbt", "assessment")
+                ),
+            )
+            for host in hosts
+        ],
+    )
+
+
 def run_ldap_checks() -> None:
     """
     Execute LDAP security checks against all discovered
@@ -227,16 +292,31 @@ def run_ldap_checks() -> None:
 
     for finding in ldap_findings:
         finding.commentary_note_after_evidence = True
-        finding.evidence_table = EvidenceTable(
-            "The following DCs were affected:",
-            ("Domain Controller",),
-            [(host,) for host in finding.affected_assets],
+        finding.evidence_table = (
+            _ldap_channel_binding_table(finding.affected_assets, evidence)
+            if finding.id == "LDAP-002"
+            else EvidenceTable(
+                "The following DCs were affected:",
+                ("Domain Controller",),
+                [(host,) for host in finding.affected_assets],
+            )
         )
         finding.show_affected_assets = False
         finding.evidence_in_commentary = True
         prefix = "ldap-anonymous-users-" if finding.id == "LDAP-003" else "ldap-"
         names = {f"{prefix}{host}" for host in finding.affected_assets}
         matching = [record for record in evidence if record.name in names]
+        if finding.id == "LDAP-002":
+            finding.screenshot_steps.append(ScreenshotStep(
+                finding.title, table=finding.evidence_table,
+            ))
+            for record in matching:
+                if record.stderr.strip():
+                    finding.commentary_note = (
+                        finding.commentary_note.rstrip()
+                        + f"\n\nCaptured probe error: {_inline_code(record.stderr.strip())}"
+                    )
+            continue
         if matching:
             record = matching[0]
             lines = record.stdout.splitlines()

@@ -28,21 +28,21 @@ DC hostnames are resolved using the selected DC as the DNS server. Failed
 lookups are reported as incomplete for the affected controller without
 preventing checks of other controllers.
 
-LDAP screenshot evidence uses compact captured-output excerpts on soft-grey
-cards, rather than tables. Each card shows one affected controller and counts
-additional affected controllers. Signing evidence retains the unsigned bind
-and its response; channel-binding evidence retains both token tests and the
-inferred result. Proof highlights distinguish successful unsigned binds,
-channel-binding results, and returned accounts.
+LDAP-002 presents a comparison table with one row per affected DC, showing the
+responses to binds without and with an invalid channel binding token and the
+inferred result. Verbose probe responses and generated test identities remain
+in the saved evidence. Signing evidence uses a compact captured-output excerpt;
+anonymous-enumeration evidence presents returned accounts in a table. Proof
+highlights distinguish successful unsigned binds and returned accounts.
 
 For LDAP-003, the user listing shows up to five rows; if there are more, it
 shows four users and a count of the remainder. The findings and saved evidence
-retain the full results. Method context, the linked Impacket class, and a
-bounded probe sample appear in the commentary instead of a separate Technical
-details section. Narratives
-explain context and risk before the operator's method and observed results.
-Signing and channel-binding limitations follow the affected-controller list
-as a closing note. The anonymous finding states that returned accounts confirm
+retain the full results. The commentary includes method context and links to
+Impacket alongside the relevant probe summary or comparison table, rather than
+using a separate Technical details section. Narratives explain context and
+risk before the operator's method and observed results. Signing and
+channel-binding limitations follow their probe results as a closing note. The
+anonymous finding states that returned accounts confirm
 enumeration beyond bind acceptance, without a separate routine note; captured
 probe errors remain visible when present.
 

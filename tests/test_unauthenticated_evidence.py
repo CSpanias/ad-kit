@@ -38,12 +38,25 @@ def test_ldap_findings_render_captured_excerpts_without_technical_details(monkey
                 "LDAP signing: unsigned NTLM/SASL bind with empty username and password",
                 "Response: bind succeeded",
                 "Channel binding: LDAPS NTLM bind with test identity test-user and no CBT",
-                "Response: accepted",
+                "Response: LDAPSessionError: invalidCredentials: data 52e",
                 "Channel binding: repeat with an invalid CBT",
-                "Response: invalid credentials",
+                "Response: LDAPSessionError: invalidCredentials: data 52e",
                 "Channel binding result: Not Enforced",
             )),
             "partial probe diagnostic",
+        ),
+        CheckEvidence(
+            "ldap-dc2",
+            [],
+            "\n".join((
+                "Target: dc2",
+                "Channel binding: LDAPS NTLM bind with test identity another-test-user and no CBT",
+                "Response: LDAPSessionError: invalidCredentials: data 52e",
+                "Channel binding: repeat with an invalid CBT",
+                "Response: LDAPSessionError: invalidCredentials: data 52e",
+                "Channel binding result: Not Enforced",
+            )),
+            "",
         ),
         CheckEvidence(
             "ldap-anonymous-users-dc1",
@@ -72,33 +85,60 @@ def test_ldap_findings_render_captured_excerpts_without_technical_details(monkey
     assert captured == findings
     for finding in findings:
         step = finding.screenshot_steps[0]
-        assert step.table is None
-        assert step.output.startswith("Target: dc1\n")
-        assert "(+1 more affected DC)" in step.output
         assert not finding.technical_details
         assert finding.commentary_note_after_evidence
         commentary = format_finding_sections(finding)["Commentary"]
         assert "Technical details" not in commentary
-        assert "```text\n" + step.output in commentary
-        assert commentary.index("```text") < commentary.index("- dc1") < commentary.index("- dc2")
-        assert step.output in integration_finding(finding)["description"]
-        assert "$ " not in step.output
+        if finding.id == "LDAP-002":
+            assert step.output == ""
+            assert step.table is finding.evidence_table
+            assert step.table is not None
+            assert step.table.columns == (
+                "DC", "Bind without CBT", "Bind with invalid CBT", "Assessment",
+            )
+            assert step.table.rows == [
+                ("dc1", "Rejected (data 52e)", "Rejected (data 52e)",
+                 "Not enforced (inferred)"),
+                ("dc2", "Rejected (data 52e)", "Rejected (data 52e)",
+                 "Not enforced (inferred)"),
+            ]
+            assert "A sample of the captured LDAP probe results was:" not in commentary
+            assert (
+                "The LDAP channel-binding probe results for the affected DCs were:"
+                in commentary
+            )
+            assert "- dc1" not in commentary and "- dc2" not in commentary
+            assert "test-user" not in commentary and "another-test-user" not in commentary
+            assert "| DC | Bind without CBT |" in commentary
+            assert "| dc1 | Rejected (data 52e) |" in integration_finding(finding)["description"]
+        else:
+            assert step.table is None
+            assert step.output.startswith("Target: dc1\n")
+            assert "(+1 more affected DC)" in step.output
+            assert "```text\n" + step.output in commentary
+            assert commentary.index("```text") < commentary.index("- dc1") < commentary.index("- dc2")
+            assert step.output in integration_finding(finding)["description"]
+            assert "$ " not in step.output
     signing, channel, anonymous = [finding.screenshot_steps[0].output for finding in findings]
     assert "Response: bind succeeded" in signing and "Channel binding" not in signing
-    assert "test identity test-user and no CBT" in channel
-    assert "Response: accepted" in channel
-    assert "Response: invalid credentials" in channel
-    assert "LDAP signing" not in channel
+    assert channel == ""
+    channel_finding = findings[1]
+    assert channel_finding.evidence_table is not None
+    assert "test-user" not in repr(channel_finding.evidence_table.rows)
+    assert "data 52e" in repr(channel_finding.evidence_table.rows)
+    assert "LDAP signing" not in format_finding_sections(channel_finding)["Commentary"]
     for finding in findings[:2]:
-        assert "[stderr]\npartial probe diagnostic" in finding.screenshot_steps[0].output
         assert "Captured probe error: `partial probe diagnostic`" in finding.commentary_note
+        if finding.id != "LDAP-002":
+            assert "[stderr]\npartial probe diagnostic" in finding.screenshot_steps[0].output
     assert "Search base: DC=example,DC=test" in anonymous
     assert "Filter: (objectCategory=person)" in anonymous
     assert "Users:\n  alice\n  bob" in anonymous
     report = render_html(findings)
     assert '<mark class="screenshot-proof">alice</mark>' in report
-    assert '<mark class="screenshot-proof">Not Enforced</mark>' in report
-    assert 'class="screenshot-table"' not in report
+    assert "<th>Bind without CBT</th>" in report
+    assert "<td>Not enforced (inferred)</td>" in report
+    assert 'class="screenshot-table"' in report
 
 
 def _evidence_context(records):
