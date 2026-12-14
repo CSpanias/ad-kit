@@ -26,7 +26,7 @@ DELEG-001:
 
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     over Lightweight Directory Access Protocol (LDAP) to review delegation
     attributes. The returned account flags identified {count} enabled
     {subject} configured for unconstrained delegation.
@@ -76,7 +76,7 @@ DELEG-002:
 
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     over Lightweight Directory Access Protocol (LDAP) to inspect account flags
     and the `msDS-AllowedToDelegateTo` attribute. This identified {count} enabled
     {subject} configured with both protocol transition and delegation targets.
@@ -123,7 +123,7 @@ DELEG-003:
 
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     over Lightweight Directory Access Protocol (LDAP) to compare delegation
     settings with direct, nested, and primary-group membership in monitored
     privileged groups. This identified {count} delegated {subject} with
@@ -171,7 +171,7 @@ DELEG-004:
 
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     over Lightweight Directory Access Protocol (LDAP) to read these descriptors
     and resolve referenced Security Identifiers (SIDs) to accounts. This
     identified {count} principal-to-resource {subject} for review.

@@ -35,7 +35,7 @@ KERB-001:
 
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `GetUserSPNs.py`
-    ([https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py](https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py))
+    ([source](https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py))
     to query Active Directory (AD) over the Lightweight Directory Access
     Protocol (LDAP).
 
@@ -83,7 +83,7 @@ KERB-002:
 
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `GetUserSPNs.py`
-    ([https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py](https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py))
+    ([source](https://github.com/fortra/impacket/blob/master/examples/GetUserSPNs.py))
     to enumerate SPNs in Active Directory (AD) over
     the Lightweight Directory Access Protocol (LDAP).
 

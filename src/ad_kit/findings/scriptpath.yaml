@@ -15,9 +15,9 @@ SCRIPT-001:
 
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     to enumerate assigned script paths. Using `SMBConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
     over Server Message Block (SMB), the operator then requested write and
     append handles to the resolved files. Write or append access was granted
     for {writable_count} script {writable_subject}.

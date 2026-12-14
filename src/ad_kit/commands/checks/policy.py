@@ -515,7 +515,10 @@ def run_password_policy_checks(
     commentary = [finding.commentary.format(
         operator=inline_code(session_data["standard_user"]),
     ).strip()]
-    if assess_fgpp:
+    show_fgpp_method = assess_fgpp and bool(
+        fine_grained or fgpp_incomplete or resultant_dn or not resultant_checked
+    )
+    if show_fgpp_method:
         commentary.append(
             f"Domain Administrator credentials for {inline_code(da_user)} were also used "
             "to query fine-grained password policies (FGPPs), their reported assignments, "
@@ -525,7 +528,8 @@ def run_password_policy_checks(
         commentary.append(
             "The default domain policy contained the following "
             + count_form(len(weak_settings), "setting", "settings")
-            + " that may not align with common security practices:\n\n"
+            + " that " + count_form(len(weak_settings), "does", "do")
+            + " not align with best security practices:\n\n"
             + "\n".join(describe_setting(setting, password_policy) for setting in weak_settings)
         )
 
@@ -671,7 +675,7 @@ def run_password_policy_checks(
                 f"LDAP enumeration also reported: {inline_code(' '.join(diagnostics))}."
             )
 
-    narrative_count = 2 if assess_fgpp else 1
+    narrative_count = 2 if show_fgpp_method else 1
     finding.commentary = "\n\n".join(commentary[:narrative_count])
     finding.commentary_after_excerpts = "\n\n".join(commentary[narrative_count:])
     finding.commentary_note = " ".join(notes)
@@ -770,15 +774,12 @@ def run_password_policy_checks(
             finding.screenshot_steps.append(policy_screenshot(
                 f"Fine-grained password policy: {screenshot_text(pso.name)}", pso.settings, pso=pso,
             ))
-        if not fine_grained:
-            result = (
-                "No policies available to display; enumeration was incomplete."
-                if fgpp_incomplete else "No fine-grained password policies were returned."
-            )
+        if not fine_grained and fgpp_incomplete:
             finding.screenshot_steps.append(ScreenshotStep(
                 "Fine-grained password policies",
                 f"Target: {screenshot_text(session_data['dc_ip'])}\n"
-                "Source: Authenticated LDAP query\n\n" + result,
+                "Source: Authenticated LDAP query\n\n"
+                "No policies available to display; enumeration was incomplete.",
                 new_card=True, wide=True, wrap=False,
             ))
     if finding.screenshot_steps:
@@ -1134,12 +1135,12 @@ def run_maq_checks(
             return output
 
         ldap = (
-            "[LDAPConnection]"
-            "(https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)"
+            "`LDAPConnection` ([source]"
+            "(https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))"
         )
         smb = (
-            "[SMBConnection]"
-            "(https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py)"
+            "`SMBConnection` ([source]"
+            "(https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))"
         )
         operator = escape_evidence_value(session_data["standard_user"])
         dc = escape_evidence_value(session_data["dc_ip"])
@@ -1424,10 +1425,10 @@ def run_dns_checks(
                     output = output.replace(secret, "[REDACTED]")
             return output
 
-        bloody_ad = "[bloodyAD](https://github.com/CravateRouge/bloodyAD)"
+        bloody_ad = "`bloodyAD` ([source](https://github.com/CravateRouge/bloodyAD))"
         ldap = (
-            "[LDAPConnection]"
-            "(https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)"
+            "`LDAPConnection` ([source]"
+            "(https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))"
         )
         record_name = escape_evidence_value(dns_results["record_name"])
         record_ip = escape_evidence_value(dns_results["record_ip"])

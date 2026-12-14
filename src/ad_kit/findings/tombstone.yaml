@@ -18,7 +18,7 @@ TOMB-001:
 
     The operator authenticated as {operator} (standard user) and used
     Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     over Lightweight Directory Access Protocol (LDAP) to query the Deleted
     Objects container on the assessed Domain Controllers (DCs). {dc_summary}
 

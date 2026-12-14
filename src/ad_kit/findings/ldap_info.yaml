@@ -21,7 +21,7 @@ LDAPINFO-001:
 
     The operator authenticated as {operator} (standard user) over LDAP and
     used Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     to perform a paged directory search for descriptive and password-related
     attributes. The returned values were reviewed for credential-related
     keywords or the presence of password-attribute data.

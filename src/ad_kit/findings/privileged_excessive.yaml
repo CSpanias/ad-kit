@@ -25,7 +25,7 @@ PRIV-001:
 
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     over Lightweight Directory Access Protocol (LDAP) to enumerate privileged
     group membership and enabled user accounts. Direct, nested, and
     primary-group memberships were included, and testing-account exclusions
@@ -132,7 +132,7 @@ PRIV-004:
   account_method: >-
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     over Lightweight Directory Access Protocol (LDAP) to identify the built-in
     accounts by SID and read their `userAccountControl` attributes. The
     `ACCOUNTDISABLE` flag was not set for {account_status}.
@@ -209,13 +209,13 @@ PRIV-005:
 
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `dacledit.py`
-    ([https://github.com/fortra/impacket/blob/master/examples/dacledit.py](https://github.com/fortra/impacket/blob/master/examples/dacledit.py))
+    ([source](https://github.com/fortra/impacket/blob/master/examples/dacledit.py))
     to read the domain discretionary access control list (DACL). Applicable
     allow access control entries (ACEs) were inspected for the core replication
     rights or domain-wide `GenericAll`. Trustee types and account statuses
     were checked through authenticated Lightweight Directory Access Protocol
     (LDAP) searches using `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)).
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py)).
 
   commentary_note: |
     This is not an effective-permissions calculation: nested membership,

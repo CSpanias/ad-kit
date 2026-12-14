@@ -62,8 +62,16 @@ def test_maq_proof_marks_attribute_group_and_cleanup_result(monkeypatch, cleanup
     assert "1. On domain controller" not in commentary
     html = render_html([finding])
     assert '<pre class="commentary-excerpt"><code>LDAP result: success</code></pre>' in html
-    assert 'rel="noopener noreferrer">LDAPConnection</a>' in html
-    assert 'rel="noopener noreferrer">SMBConnection</a>' in html
+    for tool, path in (
+        ("LDAPConnection", "impacket/ldap/ldap.py"),
+        ("SMBConnection", "impacket/smbconnection.py"),
+    ):
+        url = f"https://github.com/fortra/impacket/blob/master/{path}"
+        assert f"`{tool}` ([source]({url}))" in commentary
+        assert (
+            f'`{tool}` (<a href="{url}" target="_blank" '
+            'rel="noopener noreferrer">source</a>)'
+        ) in html
     assert "```text\nLDAP result: success\n```" in json_report.integration_finding(finding)[
         "description"
     ]

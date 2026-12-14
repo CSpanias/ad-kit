@@ -222,8 +222,8 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     assert '<mark class="screenshot-proof">confirmed</mark>' in preview
     assert 'class="screenshot-table"' not in preview
     assert (
-        '<a href="https://github.com/CravateRouge/bloodyAD" target="_blank" '
-        'rel="noopener noreferrer">bloodyAD</a>'
+        '`bloodyAD` (<a href="https://github.com/CravateRouge/bloodyAD" target="_blank" '
+        'rel="noopener noreferrer">source</a>)'
     ) in html
 
 
@@ -366,7 +366,7 @@ def test_dns_commentary_steps_reflect_validation_and_cleanup(
     assert ("was confirmed via" in commentary) == (confirmation == "confirmed")
     assert ("did not confirm the expected" in commentary) == (confirmation == "unconfirmed")
     assert ("was not completed" in commentary) == (confirmation == "incomplete")
-    assert ("Finally, [bloodyAD]" in commentary) == (cleanup == "Standard User")
+    assert ("Finally, `bloodyAD` ([source]" in commentary) == (cleanup == "Standard User")
     if cleanup == "Standard User":
         assert "was also used to remove the temporary DNS record:" in commentary
     assert ("Manual verification and cleanup" in commentary) == (cleanup != "Standard User")
@@ -376,7 +376,12 @@ def test_dns_commentary_steps_reflect_validation_and_cleanup(
     assert json_report.integration_finding(finding)["description"].find("```bash") != -1
     html = render_html([finding])
     assert "standard-secret" not in html and "admin-secret" not in html
-    assert 'rel="noopener noreferrer">LDAPConnection</a>' in html
+    url = "https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py"
+    assert f"`LDAPConnection` ([source]({url}))" in commentary
+    assert (
+        f'`LDAPConnection` (<a href="{url}" target="_blank" '
+        'rel="noopener noreferrer">source</a>)'
+    ) in html
 
 
 @pytest.mark.parametrize("confirmation", ["missing", "wrong address", "error", "malformed"])
@@ -1047,6 +1052,33 @@ def test_default_policy_presumption_is_reported_for_testing_account(monkeypatch)
     )
     assert "the default domain password policy is used for this assessment." in output.getvalue()
     assert "presumed" not in output.getvalue()
+
+
+@pytest.mark.parametrize("error", [None, "LDAP enumeration was incomplete"])
+def test_empty_fgpp_commentary_is_omitted_only_after_successful_enumeration(monkeypatch, error):
+    def empty_policies(*_args):
+        append_captured_evidence([
+            CheckEvidence(
+                "password-policy-fine-grained", [],
+                "No fine-grained password policies were returned.", "",
+            ),
+        ])
+        return [], error
+
+    monkeypatch.setattr(policy, "fine_grained_password_policies", empty_policies)
+    values, _ = _assess_policy(minimum_age="None")
+    findings, incomplete = _run_policy(monkeypatch, values)
+    finding, = findings
+    commentary = format_finding_sections(finding)["Commentary"]
+
+    assert "No fine-grained password policies were returned." not in commentary
+    assert ("Domain Administrator credentials" in commentary) == bool(error)
+    assert ("for fine-grained password policies:" in commentary) == bool(error)
+    assert ("enumeration was incomplete." in commentary) == bool(error)
+    assert bool(incomplete) == bool(error)
+    assert "Minimum password age was zero days" in commentary
+    assert "setting that does not align with best security practices:" in commentary
+    assert "default domain password policy applied to that account" in commentary
 
 
 def test_missing_resultant_policy_qualifies_expected_assignment(monkeypatch):

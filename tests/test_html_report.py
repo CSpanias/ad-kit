@@ -419,10 +419,10 @@ def test_privileged_roasting_commentary_links_the_script_and_reads_independently
     commentary = " ".join(finding.commentary.split())
     report = html.render_html([finding])
     url = f"https://github.com/fortra/impacket/blob/master/examples/{script}"
-    assert f"`{script}` ([{url}]({url}))" in commentary
+    assert f"`{script}` ([source]({url}))" in commentary
     assert (
         f'`{script}` (<a href="{url}" target="_blank" '
-        f'rel="noopener noreferrer">{url}</a>)'
+        'rel="noopener noreferrer">source</a>)'
     ) in report
     assert "also identified" not in commentary
     assert not finding.remediation.startswith("In addition")
@@ -487,7 +487,7 @@ def test_probe_method_context_and_references_render_as_links(category, finding_i
     url = f"https://github.com/fortra/impacket/blob/master/{path}"
     assert (
         f'`{tool}` (<a href="{url}" target="_blank" '
-        f'rel="noopener noreferrer">{url}</a>)'
+        'rel="noopener noreferrer">source</a>)'
     ) in report
     parser = ReportParser()
     parser.feed(report)

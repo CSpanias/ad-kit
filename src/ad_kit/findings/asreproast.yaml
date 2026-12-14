@@ -40,7 +40,7 @@ ASREP-001:
     {context}
 
     The operator used Impacket's `GetNPUsers.py`
-    ([https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py](https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py))
+    ([source](https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py))
     with the enumerated domain user list to request AS-REPs without
     authentication.
 
@@ -99,7 +99,7 @@ ASREP-002:
     administrative rights; the effective permissions should be reviewed.
 
     The operator used Impacket's `GetNPUsers.py`
-    ([https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py](https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py))
+    ([source](https://github.com/fortra/impacket/blob/master/examples/GetNPUsers.py))
     with the enumerated domain user list to request AS-REPs without
     authentication.
 

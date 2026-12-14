@@ -29,7 +29,7 @@ SMB-001:
     could lead to unauthorised access, lateral movement, or privilege escalation.
 
     The operator used Impacket's `SMBConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
     to inspect the servers' advertised SMB signing requirements during protocol
     negotiation, without authenticating. During the assessment,
     {count} {subject}{dc_summary} did not require SMB
@@ -79,7 +79,7 @@ SMB-002:
     dependency on legacy systems or applications that should be reviewed.
 
     The operator used Impacket's `SMBConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
     to attempt SMBv1 negotiation without authenticating. During the assessment,
     {count} {subject}{dc_summary} had SMBv1 enabled.
 
@@ -129,7 +129,7 @@ SMB-003:
     exposed and other security controls in place.
 
     The operator used Impacket's `SMBConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
     to establish SMB sessions with an empty username and password. Share names
     were queried through the Server Service (SRVS) Remote Procedure Call (RPC)
     interface and, on domain controllers, account names were queried separately
@@ -170,7 +170,7 @@ SMB-004:
 
     The operator authenticated as `{operator}` (standard user) over SMB and used
     Impacket's `SMBConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
     with the Server Service (SRVS) Remote Procedure Call (RPC) interface to
     enumerate shares and assess access to their existing roots. Permission
     requests against those roots identified {share_description} with

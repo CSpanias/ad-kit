@@ -33,7 +33,7 @@ LA-001:
     The operator authenticated as `{standard_user}` (standard user) over
     Server Message Block (SMB) and
     used Impacket's `SMBConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
     to connect to the `ADMIN$` share on {count} domain-joined {subject},
     indicating local administrator access.
 
@@ -90,7 +90,7 @@ LA-002:
     The operator authenticated as `{standard_user}` (standard user) over
     Server Message Block (SMB) and
     used Impacket's `SMBConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
     to connect to the `ADMIN$` share on {count} {subject}, indicating
     administrative access.
 

@@ -29,7 +29,7 @@ LDAP-001:
     directory information, or privilege escalation.
 
     The operator used Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     to attempt unsigned NTLM/SASL LDAP binds with an empty username and
     password. During the assessment, {count} {subject} accepted these unsigned
     binds and did not require LDAP signing.
@@ -81,7 +81,7 @@ LDAP-002:
     to directory information, or privilege escalation.
 
     The operator used Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     to compare responses to LDAP over TLS (LDAPS) binds using NT LAN Manager
     (NTLM) authentication, first without a channel binding token and then
     with an invalid token. Both attempts used the same randomly generated
@@ -136,7 +136,7 @@ LDAP-003:
     password guessing or social engineering.
 
     The operator used Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     to establish NTLM/SASL LDAP sessions with an empty username and password
     and perform paged searches for user accounts. During the assessment,
     {count} {subject} permitted anonymous LDAP binds and returned user

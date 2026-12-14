@@ -26,11 +26,11 @@ PRE2K-001:
 
     The operator authenticated as `{operator}` (standard user) and used
     Impacket's `LDAPConnection`
-    ([https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     over Lightweight Directory Access Protocol (LDAP) to identify {count}
     candidate computer {subject} with `userAccountControl=4128`.
     Impacket's `getKerberosTGT`
-    ([https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py](https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py))
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/krb5/kerberosv5.py))
     was then used to request a TGT for each candidate
     using the legacy password convention. A TGT was successfully obtained
     for {successful_count} computer {successful_subject}.
