@@ -320,7 +320,7 @@ def test_ldap_info_finding_covers_only_observed_attributes(
     integration = json_report.get_findings()
     assert [item["id"] for item in integration] == ["LDAPINFO-001"]
     description = integration[0]["description"]
-    assert description.index("[REDACTED]") < description.index("Note:")
+    assert description.index("[REDACTED]") < description.index("**Note**:")
     path = tmp_path / "findings.xml"
     sureformat.write_findings(path, "example.test", integration)
     entries = ET.parse(path).findall(".//vulnerability")

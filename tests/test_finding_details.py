@@ -295,16 +295,16 @@ def test_asrep_privileged_membership_uses_table_not_raw_screenshot(monkeypatch):
     )
 
 
-@pytest.mark.parametrize(("count", "noun", "count_word"), [
-    (1, "account", "one"), (2, "accounts", "two"),
-])
-def test_password_account_commentary_uses_actual_count(
-    monkeypatch, count, noun, count_word
-):
+@pytest.mark.parametrize("count", [1, 2])
+def test_password_account_report_preserves_accounts_without_repeating_count(monkeypatch, count):
     accounts = [f"user{i}" for i in range(count)]
     monkeypatch.setattr(password_not_required, "query_password_flag_accounts", lambda *_args: accounts)
-    _, findings = password_not_required.password_not_required_check("dc", "user", "password", "example.test")
-    assert f"{count_word} enabled {noun}" in findings[0].commentary
+    result, findings = password_not_required.password_not_required_check(
+        "dc", "user", "password", "example.test",
+    )
+    assert result["account_count"] == count
+    assert findings[0].evidence_table.rows == [(account,) for account in accounts]
+    assert "The returned account names and flags identified" not in findings[0].commentary
 
 
 def _raise(error):
