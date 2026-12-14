@@ -1035,18 +1035,22 @@ def test_resultant_policy_is_reported_even_when_assignments_were_not_returned(mo
     ]
 
 
-def test_default_policy_presumption_is_reported_for_testing_account(monkeypatch):
+def test_default_policy_presumption_stays_in_console_when_no_fgpp_exists(monkeypatch):
     output = io.StringIO()
     monkeypatch.setattr(policy, "console", Console(file=output, width=160))
     values, _ = _assess_policy(minimum_age="None")
     findings, incomplete = _run_policy(monkeypatch, values)
     assert not incomplete
-    assert "No `msDS-ResultantPSO` attribute was returned for testing account `user`" in (
+    assert "No `msDS-ResultantPSO` attribute was returned for testing account `user`" not in (
         _policy_commentary(findings[0])
     )
-    assert "default domain password policy applied to that account" in (
+    assert "default domain password policy applied to that account" not in (
         _policy_commentary(findings[0])
     )
+    assert not findings[0].commentary_note
+    commentary = format_finding_sections(findings[0])["Commentary"]
+    assert "No password-guessing or lockout testing" not in commentary
+    assert "**Note**:" not in commentary
     assert "No msDS-ResultantPSO attribute was returned for Standard User 'user';" in (
         output.getvalue()
     )
@@ -1078,7 +1082,7 @@ def test_empty_fgpp_commentary_is_omitted_only_after_successful_enumeration(monk
     assert bool(incomplete) == bool(error)
     assert "Minimum password age was zero days" in commentary
     assert "setting that does not align with best security practices:" in commentary
-    assert "default domain password policy applied to that account" in commentary
+    assert "default domain password policy applied to that account" not in commentary
 
 
 def test_missing_resultant_policy_qualifies_expected_assignment(monkeypatch):

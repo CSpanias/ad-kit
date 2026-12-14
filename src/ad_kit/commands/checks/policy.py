@@ -535,7 +535,7 @@ def run_password_policy_checks(
 
     resultant_detail = ""
     resultant_context: FineGrainedPolicy | None = None
-    if resultant_checked:
+    if resultant_checked and (fine_grained or resultant_dn):
         user = session_data["standard_user"].replace("`", "\\`")
         if not resultant_dn:
             resultant_detail = (
@@ -642,7 +642,7 @@ def run_password_policy_checks(
             )
         commentary.append(details)
 
-    notes = [finding.commentary_note.strip()]
+    notes: list[str] = []
     if fine_grained:
         notes.append(
             "Reported assignments alone do not establish the effective policy for every "
