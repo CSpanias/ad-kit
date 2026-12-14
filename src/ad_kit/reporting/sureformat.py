@@ -1,6 +1,7 @@
 """Export integration findings in SureFormat XML."""
 
 import ipaddress
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -84,6 +85,15 @@ class MultipleDNSAddressesError(ValueError):
     """A hostname resolves to more than one IP address."""
 
 
+def _xml_text(text: str) -> str:
+    """Represent characters forbidden by XML 1.0 as visible evidence escapes."""
+    return re.sub(
+        r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]",
+        lambda match: f"\\u{ord(match[0]):04x}",
+        text,
+    )
+
+
 def dc_inventory(session: dict[str, object]) -> list[tuple[str, str]]:
     """Load paired DC identities, including sessions created by older versions."""
     controllers = session.get("dc_controllers")
@@ -130,7 +140,7 @@ def _append_item(
     root: ET.Element, hostname: str, ip: str, findings: list[dict[str, str]],
     *, host_item: bool = False,
 ) -> None:
-    item = ET.SubElement(root, "item", ipaddress=ip, hostname=hostname)
+    item = ET.SubElement(root, "item", ipaddress=_xml_text(ip), hostname=_xml_text(hostname))
     services = ET.SubElement(item, "services")
 
     grouped: dict[tuple[str, str], list[tuple[str, str]]] = {}
@@ -144,7 +154,9 @@ def _append_item(
             print_warning(f"No SureFormat mapping found for finding: {finding['id']}")
             continue
         service_key = HOST_FINDING_SERVICES.get(finding["id"], ("", "")) if host_item else ("", "")
-        grouped.setdefault(service_key, []).append((vulnerability_id, finding["description"]))
+        grouped.setdefault(service_key, []).append(
+            (vulnerability_id, _xml_text(finding["description"]))
+        )
 
     if not grouped:
         grouped[("", "")] = []

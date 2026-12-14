@@ -115,6 +115,28 @@ def test_sureformat_escapes_data_and_warns_for_missing_mapping(monkeypatch, tmp_
     assert warnings == ["No SureFormat mapping found for finding: unmapped"]
 
 
+@pytest.mark.parametrize("invalid", [
+    "\x00", "\x01", "\x08", "\x0b", "\x0c", "\x0e", "\x1f",
+    "\ud800", "\udfff", "\ufffe", "\uffff",
+])
+def test_sureformat_replaces_invalid_xml_characters_in_evidence_and_attributes(tmp_path, invalid):
+    path = tmp_path / "test.xml"
+    valid = "\t\n\r & < > \u00e9 \U0001f600"
+    description = f"LDAP response: invalidCredentials{invalid}{valid}"
+
+    sureformat.write_findings(path, f"example{invalid}.test", [
+        {"id": "LDAP-002", "description": description},
+    ])
+
+    _, item, _, vulnerabilities = _vulnerabilities(path)
+    escaped = f"\\u{ord(invalid):04x}"
+    assert item.attrib["hostname"] == f"example{escaped}.test"
+    # XML parsers normalise carriage returns in element text to line feeds.
+    assert vulnerabilities[0].findtext("information") == (
+        f"LDAP response: invalidCredentials{escaped}{valid}".replace("\r", "\n")
+    )
+
+
 @pytest.mark.parametrize("unmapped", [True, False])
 def test_sureformat_separates_mapping_warnings_from_previous_output(monkeypatch, tmp_path, unmapped):
     output = io.StringIO()
