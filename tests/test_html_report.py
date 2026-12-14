@@ -460,6 +460,7 @@ def test_probe_method_context_and_references_render_as_links(category, finding_i
         }
     finding.commentary = finding.commentary.format(
         count="one", subject="system", dc_summary="",
+        affected_systems="one system",
         operator="`tester`" if category == "ldap_info" else "tester",
         share_description="one share",
         authentication_outcome="Machine authentication was not attempted.",
