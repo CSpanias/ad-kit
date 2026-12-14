@@ -117,6 +117,24 @@ def test_share_access_rejects_guest_and_redacts_errors(monkeypatch, tmp_path):
     assert "secret" not in (tmp_path / "smb-share-access-host.txt").read_text()
 
 
+def test_share_access_handles_impacket_no_answer(monkeypatch, tmp_path):
+    monkeypatch.setattr(smb, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(smb, "_resolve_host", lambda *_args: "192.0.2.2")
+
+    def no_answer(*_args, **_kwargs):
+        raise Exception("No answer!")
+
+    monkeypatch.setattr(smb, "SMBConnection", no_answer)
+    shares, errors = smb.smb_share_access_check(
+        "host", "192.0.2.1", "user", "secret"
+    )
+
+    assert not shares
+    assert errors == ["Share access check failed: SMB connection failed: No answer!"]
+    evidence = (tmp_path / "smb-share-access-host.txt").read_text()
+    assert "Share access check failed: SMB connection failed: No answer!" in evidence
+
+
 def test_share_rpc_pagination_retains_partial_results(monkeypatch):
     class RPC:
         def disconnect(self):

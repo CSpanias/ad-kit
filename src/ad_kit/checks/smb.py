@@ -337,7 +337,10 @@ def smb_share_access_check(
     connection = None
     try:
         address = _resolve_host(host, dc_ip, domain)
-        connection = SMBConnection(host, address, timeout=10)
+        try:
+            connection = SMBConnection(host, address, timeout=10)
+        except Exception as error:
+            raise OSError(f"SMB connection failed: {error}") from error
         if "\\" in username:
             login_domain, login_user = username.split("\\", 1)
         elif "@" in username:
@@ -402,7 +405,10 @@ def smb_configuration_check(
     legacy = None
     try:
         address = _resolve_host(host, dc_ip, domain)
-        connection = SMBConnection(host, address, timeout=10)
+        try:
+            connection = SMBConnection(host, address, timeout=10)
+        except Exception as error:
+            raise OSError(f"SMB connection failed: {error}") from error
         try:
             required = _signing_required(connection)
             signing = "[green]✓ Enabled[/green]" if required else "[red]✗ Disabled[/red]"
