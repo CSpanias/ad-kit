@@ -674,32 +674,44 @@ def test_ldap_screenshot_shows_one_controller_and_count(monkeypatch, count, find
 
     assert finding.affected_assets == hosts
     assert len(finding.screenshot_steps) == 1
-    introduction = "A sample of the captured LDAP probe results was:"
     commentary = format_finding_sections(finding)["Commentary"]
-    assert f"\n\n{introduction}\n\n```text" in commentary
-    assert f"<p>{introduction}</p>" in render_html([finding])
     step = finding.screenshot_steps[0]
     output = step.output
-    assert f"Target: {hosts[0]}" in output
-    assert all(f"Target: {host}" not in output for host in hosts[1:])
-    if count > 1:
-        noun = "DC" if count == 2 else "DCs"
-        assert f"(+{count - 1} more affected {noun})" in output
     assert not finding.technical_details
-    assert step.table is None
-    assert proof in output
     if finding_id == "LDAP-001":
+        introduction = "A sample of the captured LDAP probe results was:"
+        assert f"\n\n{introduction}\n\n```text" in commentary
+        assert f"<p>{introduction}</p>" in render_html([finding])
+        assert f"Target: {hosts[0]}" in output
+        assert all(f"Target: {host}" not in output for host in hosts[1:])
+        if count > 1:
+            noun = "DC" if count == 2 else "DCs"
+            assert f"(+{count - 1} more affected {noun})" in output
+        assert step.table is None
+        assert proof in output
         assert "unsigned NTLM/SASL bind" in output
         assert "Channel binding" not in output
     else:
-        assert "LDAP signing" not in output
-        assert "test identity test-user and no CBT" in output
-        assert "repeat with an invalid CBT" in output
-        assert output.count("Response: LDAPSessionError: invalidCredentials: data 52e") == 2
+        assert step.table is not None
+        assert step.table.columns == (
+            "DC", "Bind without CBT", "Bind with invalid CBT", "Assessment",
+        )
+        assert len(step.table.rows) == count
+        assert all(
+            row[1:] == (
+                "Rejected (data 52e)", "Rejected (data 52e)", "Not enforced (inferred)",
+            )
+            for row in step.table.rows
+        )
+        assert "test-user" not in commentary
+        assert "| DC | Bind without CBT | Bind with invalid CBT | Assessment |" in commentary
+        assert "<th>DC</th>" in render_html([finding])
+        assert "<td>Not enforced (inferred)</td>" in render_html([finding])
+        assert "LDAP signing" not in commentary
     page, = screenshot_card_image_pages(finding)
     assert 'class="screenshot-card screenshot-card--probe"' in page
-    highlighted = "bind succeeded" if finding_id == "LDAP-001" else "Never"
-    assert f'<mark class="screenshot-proof">{highlighted}</mark>' in page
+    if finding_id == "LDAP-001":
+        assert '<mark class="screenshot-proof">bind succeeded</mark>' in page
     if finding_id == "LDAP-002":
         assert '<mark class="screenshot-proof">test-user</mark>' not in page
     assert all(f"Target: {host}" in record.stdout for host, record in zip(hosts, evidence))
