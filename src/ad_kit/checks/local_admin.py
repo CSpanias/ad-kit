@@ -78,7 +78,10 @@ def _probe_local_admin(
     connection = None
     try:
         address = _resolve_host(host, dc_ip, domain)
-        connection = SMBConnection(host, address, timeout=10)
+        try:
+            connection = SMBConnection(host, address, timeout=10)
+        except Exception as exc:
+            raise OSError(f"SMB connection failed: {exc}") from exc
         if "\\" in username:
             login_domain, login_user = username.split("\\", 1)
         elif "@" in username:

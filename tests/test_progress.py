@@ -184,6 +184,19 @@ def test_probe_local_admin_treats_dns_and_netbios_errors_as_incomplete(monkeypat
     assert status == "error" and any("probe failed" in line for line in lines)
 
 
+def test_probe_local_admin_handles_impacket_no_answer(monkeypatch):
+    monkeypatch.setattr(local_admin, "_resolve_host", lambda *_args: "10.0.0.1")
+
+    def no_answer(*_args, **_kwargs):
+        raise Exception("No answer!")
+
+    monkeypatch.setattr(local_admin, "SMBConnection", no_answer)
+    status, lines = local_admin._probe_local_admin("h", "dc", "d", "u", "secret")
+
+    assert status == "error"
+    assert lines[-1] == "Error: SMB probe failed (OSError): SMB connection failed: No answer!"
+
+
 def test_export_computers_raises_on_invalid_account(monkeypatch, tmp_path):
     monkeypatch.setattr(local_admin, "get_artefacts_dir", lambda: tmp_path)
     monkeypatch.setattr(
