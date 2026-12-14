@@ -777,9 +777,13 @@ def run_delegation_checks(
             ),
             new_card=True, wide=True, wrap=False,
         ))
-        finding.commentary_evidence_intro = (
-            "A summary of the captured LDAP delegation results was:"
-        )
+        if finding.id == "DELEG-001":
+            finding.show_evidence = False
+            finding.show_excerpts_when_evidence_hidden = True
+        else:
+            finding.commentary_evidence_intro = (
+                "A summary of the captured LDAP delegation results was:"
+            )
         finding.commentary_excerpts.append(CommentaryExcerpt("", "\n".join(lines), "text"))
     record_findings(findings)
 

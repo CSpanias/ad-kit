@@ -881,6 +881,9 @@ def test_delegation_parses_enabled_accounts_from_netexec_table(monkeypatch):
         assert "\n\n- " in finding.remediation
         assert all(reference.startswith("[") for reference in finding.references)
     assert "identified three enabled accounts" in " ".join(findings[0].commentary.split())
+    assert (
+        "configured for unconstrained delegation, as shown in the captured LDAP results below:"
+    ) in " ".join(findings[0].commentary.split())
     assert "identified one enabled account" in " ".join(findings[1].commentary.split())
     assert "three principal-to-resource relationships" in " ".join(findings[2].commentary.split())
     assert "direct, nested, and primary-group membership" in " ".join(findings[3].commentary.split())
@@ -978,6 +981,13 @@ def test_delegation_output_cards_preserve_context_and_move_diagnostics_to_notes(
         assert ("(+1 more " in step.output) == (count == 6)
         assert finding.commentary_excerpts[0].output == step.output
         assert step.output in integration_finding(finding)["description"]
+        if finding.id == "DELEG-001":
+            description = integration_finding(finding)["description"]
+            assert description.count("alice") == 1
+            assert "- alice" not in description
+            assert "<li>alice</li>" not in render_html([finding])
+            assert "A summary of the captured LDAP delegation results was:" not in description
+            assert finding.evidence_table.rows == [(name,) for name in names]
         if finding.id == "DELEG-004":
             assert step.output.count("Resource: ") == min(count, 5)
             assert "Referenced principal: source" in step.output

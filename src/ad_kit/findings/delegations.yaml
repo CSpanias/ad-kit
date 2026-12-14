@@ -29,7 +29,8 @@ DELEG-001:
     ([source](https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))
     over Lightweight Directory Access Protocol (LDAP) to review delegation
     attributes. The returned account flags identified {count} enabled
-    {subject} configured for unconstrained delegation.
+    {subject} configured for unconstrained delegation, as shown in the
+    captured LDAP results below:
 
   commentary_note: |
     No tickets were extracted or reused, and no delegation settings were
