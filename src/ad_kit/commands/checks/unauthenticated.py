@@ -275,10 +275,11 @@ def run_ldap_checks() -> None:
             finding.screenshot_steps.append(
                 ScreenshotStep(finding.title, output, highlights=highlights)
             )
-            finding.commentary_evidence_intro = (
-                "A sample of the captured LDAP probe results was:"
-            )
-            finding.commentary_excerpts.append(CommentaryExcerpt("", output, "text"))
+            finding.commentary_excerpts.append(CommentaryExcerpt(
+                "A sample of the captured LDAP probe results was:",
+                output,
+                "text",
+            ))
             if record.stderr.strip():
                 finding.commentary_note = (
                     finding.commentary_note.rstrip()

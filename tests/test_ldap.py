@@ -531,7 +531,8 @@ def test_ldap_findings_describe_methods_and_counted_results(monkeypatch, count, 
     )
     for finding_id in ("LDAP-001", "LDAP-002"):
         paragraphs = by_id[finding_id].commentary.strip().split("\n\n")
-        assert "domain controller (DC)" in format_paragraphs(paragraphs[1])
+        context = paragraphs[0] if finding_id == "LDAP-002" else paragraphs[1]
+        assert "domain controller (DC)" in format_paragraphs(context)
         assert "domain controller" not in paragraphs[-1].casefold()
     assert "NT LAN Manager (NTLM)" in format_paragraphs(by_id["LDAP-002"].commentary)
     signing_remediation = format_paragraphs(by_id["LDAP-001"].remediation)
@@ -673,6 +674,10 @@ def test_ldap_screenshot_shows_one_controller_and_count(monkeypatch, count, find
 
     assert finding.affected_assets == hosts
     assert len(finding.screenshot_steps) == 1
+    introduction = "A sample of the captured LDAP probe results was:"
+    commentary = format_finding_sections(finding)["Commentary"]
+    assert f"\n\n{introduction}\n\n```text" in commentary
+    assert f"<p>{introduction}</p>" in render_html([finding])
     step = finding.screenshot_steps[0]
     output = step.output
     assert f"Target: {hosts[0]}" in output
