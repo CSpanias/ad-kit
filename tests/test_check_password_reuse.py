@@ -377,3 +377,25 @@ def test_check_failure_after_finding_keeps_finding_visible(monkeypatch):
         assert check.results.has_failed_checks()
     finally:
         check.results.reset()
+
+
+def test_check_progress_renders_completion_before_reports(monkeypatch):
+    output = io.StringIO()
+    tracker = check.Progress(
+        check.MofNCompleteColumn(),
+        check.TaskProgressColumn(),
+        console=Console(file=output, force_terminal=True, color_system=None),
+        auto_refresh=False,
+        transient=True,
+    )
+    with tracker:
+        task = tracker.add_task("Running coercion", total=18, completed=17)
+        monkeypatch.setattr(check, "_tracker", tracker)
+        monkeypatch.setattr(check, "_task", task)
+        output.seek(0)
+        output.truncate()
+
+        check._advance()
+
+        assert "18/18" in output.getvalue()
+        assert "100%" in output.getvalue()

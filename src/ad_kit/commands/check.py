@@ -117,7 +117,7 @@ def _tracking(total: int) -> Iterator[None]:
 
 def _advance() -> None:
     if _tracker is not None and _task is not None:
-        _tracker.advance(_task)
+        _tracker.update(_task, advance=1, refresh=True)
 
 
 def _announce(module: str) -> None:
