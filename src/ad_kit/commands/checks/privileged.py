@@ -43,7 +43,13 @@ from ad_kit.core.findings import (
     load_finding,
     load_finding_definition,
 )
-from ad_kit.core.util import count_form, escape_evidence_value, progress, require_session
+from ad_kit.core.util import (
+    count_form,
+    count_text,
+    escape_evidence_value,
+    progress,
+    require_session,
+)
 from ad_kit.reporting.results import record_findings, record_incomplete
 
 from .credentials import authenticate_standard_user
@@ -263,17 +269,32 @@ def _kerberoast_screenshot_sample(text: str, names: list[str], limit: int = 5) -
     return "\n\n".join(shown)
 
 
-def _kerberoast_commentary_sample(text: str, names: list[str]) -> tuple[str, bool]:
+def _kerberoast_commentary_sample(
+    text: str, names: list[str], *, account_summary: bool = False,
+) -> tuple[str, bool]:
     rows = _kerberoast_spn_rows(text, names)
     available = {account.casefold() for account, _ in rows}
     shown = [name.casefold() for name in names if name.casefold() in available]
     if len(names) > 5:
-        shown = shown[:4]
+        shown = shown[:5 if account_summary else 4]
     selected = set(shown)
-    blocks = [
-        f"Account: {account}\nSPN: {spn}"
-        for account, spn in rows if account.casefold() in selected
-    ]
+    if account_summary:
+        blocks = []
+        for name in names:
+            if name.casefold() not in selected:
+                continue
+            spns = list(dict.fromkeys(
+                spn for account, spn in rows if account.casefold() == name.casefold()
+            ))
+            block = f"Account: {name}\nSample SPN: {spns[0]}"
+            if len(spns) > 1:
+                block += f"\nAdditional SPNs: {len(spns) - 1}"
+            blocks.append(block)
+    else:
+        blocks = [
+            f"Account: {account}\nSPN: {spn}"
+            for account, spn in rows if account.casefold() in selected
+        ]
     if not blocks:
         return "", False
     omitted = len(names) - len(selected)
@@ -845,16 +866,29 @@ def run_kerberoast_checks(
                     )
                 names = _table_names(finding)
                 sample = _kerberoast_screenshot_sample(safe_record.stdout, names)
-                inline_sample, partial = _kerberoast_commentary_sample(safe_record.stdout, names)
+                inline_sample, partial = _kerberoast_commentary_sample(
+                    safe_record.stdout, names, account_summary=finding.id == "KERB-001",
+                )
                 if inline_sample:
                     summary = "SPN entries (summarised):\n" + inline_sample
                     inline_output = format_check_evidence(safe_record, summary)
                     if std_pass:
                         inline_output = inline_output.replace(std_pass, "[REDACTED]")
-                    finding.commentary_evidence_intro = (
-                        "The captured command and a sample of SPN entries were:"
-                        if partial else "The captured command and the SPN entries were:"
-                    )
+                    if finding.id == "KERB-001":
+                        finding.commentary_evidence_intro = (
+                            f"The query identified {count_text(len(names))} "
+                            f"{count_form(len(names), 'account', 'accounts')} associated with SPNs. "
+                            "The captured command and a sample of SPN entries were:"
+                        )
+                        finding.commentary_after_excerpts = ""
+                        finding.show_evidence = False
+                        finding.show_excerpts_when_evidence_hidden = True
+                        sample = inline_sample
+                    else:
+                        finding.commentary_evidence_intro = (
+                            "The captured command and a sample of SPN entries were:"
+                            if partial else "The captured command and the SPN entries were:"
+                        )
                     finding.commentary_excerpts.append(CommentaryExcerpt(
                         "",
                         inline_output,
@@ -883,7 +917,7 @@ def run_kerberoast_checks(
                         f"Target: {session_data['dc_ip']}\n"
                         "Source: GetUserSPNs.py (captured output excerpt)\n\n" + output,
                         (
-                            r"^Account: .+", r"^SPN: .+",
+                            r"^Account: .+", r"^(?:Sample )?SPN: .+",
                             r"\bPrincipal:\s*(?P<hl>.+?)(?=\s+-\s+|$)",
                             *(
                                 rf"^{re.escape(row[0])}: (?P<hl>{re.escape(row[1])})$"

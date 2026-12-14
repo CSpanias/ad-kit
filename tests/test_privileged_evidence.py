@@ -219,6 +219,24 @@ def test_kerberoast_partial_captured_output_is_not_described_as_complete():
     assert "Account: alice" in sample and "(+1 more account)" in sample
 
 
+def test_kerberoast_account_summary_counts_unique_spns_and_keeps_other_accounts():
+    output = "\n".join([
+        *[f"HTTP/service{index} alice group date" for index in range(40)],
+        "HTTP/service0 alice group date",
+        "HTTPS/gateway bob group date",
+    ])
+
+    sample, partial = privileged._kerberoast_commentary_sample(
+        output, ["alice", "bob"], account_summary=True,
+    )
+
+    assert not partial
+    assert sample == (
+        "Account: alice\nSample SPN: HTTP/service0\nAdditional SPNs: 39\n\n"
+        "Account: bob\nSample SPN: HTTPS/gateway"
+    )
+
+
 @pytest.mark.parametrize(("captured", "redacted"), [
     (
         "$krb5asrep$23$alice@example.test:secret-checksum$secret-ciphertext",
@@ -313,8 +331,8 @@ def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(
     folded, = results._fold_base_findings([base, finding])
     combined = format_finding_sections(folded)["Commentary"]
     assert "password-derived cryptographic material" in combined
-    assert "The captured command and the SPN entries were:" in combined
-    assert combined.index("Account: bob\nSPN: HTTP/other") < combined.index(
+    assert "The captured command and a sample of SPN entries were:" in combined
+    assert combined.index("Account: bob\nSample SPN: HTTP/other") < combined.index(
         "The following three accounts associated with SPNs, including two privileged"
     )
     assert "- bob" in combined and "secret-material" not in combined
@@ -365,22 +383,29 @@ def test_kerberoast_inline_sample_counts_distinct_accounts(monkeypatch, account_
     folded, = results._fold_base_findings([base, variant])
     commentary = format_finding_sections(folded)["Commentary"]
     excerpt = folded.commentary_excerpts[0].output
-    expected_shown = account_count if account_count <= 5 else 4
-    assert excerpt.count("Account: user") == expected_shown + 2
+    expected_shown = min(account_count, 5)
+    assert excerpt.count("Account: user") == expected_shown
     for index in range(account_count):
-        assert (f"SPN: HTTP/service{index}" in excerpt) == (index < expected_shown)
-    assert "SPN: HTTP/extra" in excerpt and "SPN: HTTP/another" in excerpt
+        assert (f"Sample SPN: HTTP/service{index}" in excerpt) == (index < expected_shown)
+    assert "SPN: HTTP/extra" not in excerpt and "SPN: HTTP/another" not in excerpt
+    assert "Additional SPNs: 2" in excerpt
     if account_count > 5:
         assert "a sample of SPN entries were:" in commentary
-        assert f"(+{account_count - 4} more accounts)" in excerpt
+        noun = "account" if account_count == 6 else "accounts"
+        assert f"(+{account_count - 5} more {noun})" in excerpt
     else:
-        assert "the SPN entries were:" in commentary
+        assert "a sample of SPN entries were:" in commentary
         assert "more account" not in excerpt
     assert "selected" not in commentary
     assert "secret-material" not in commentary and "password" not in excerpt
     assert "including one privileged" in commentary
     assert "the SPN entries were:" in integration_finding(variant)["description"]
-    assert "SPN: HTTP/extra" in render_html([folded])
+    assert "SPN: HTTP/extra" not in render_html([base])
+    base_description = integration_finding(base)["description"]
+    assert base_description.index("The query identified") < base_description.index("```bash")
+    assert base_description.count("Account: user0") == 1
+    assert "- user0" not in base_description
+    assert base.evidence_table.rows == [(name,) for name in names]
 
 
 def test_adcs_excerpt_keeps_only_esc_specific_proof_fields():

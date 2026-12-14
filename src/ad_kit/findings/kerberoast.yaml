@@ -45,7 +45,7 @@ KERB-001:
 
   commentary_note: |
     SPN discovery does not confirm that a service ticket was obtained for every
-    listed account. Captured hash values are redacted in evidence.
+    listed account.
     Offline password cracking was not performed.
 
   remediation: |
