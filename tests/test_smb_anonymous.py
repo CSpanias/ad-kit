@@ -704,20 +704,34 @@ def test_smb_host_summary_counts_verified_and_incomplete_results(monkeypatch, tm
 
 @pytest.mark.parametrize(("unsigned", "controllers", "expected"), [
     ([], ["DC"], None),
-    (["HOST"], [], "one system did not require SMB signing:"),
-    (["HOST", "SERVER"], [], "two systems did not require SMB signing:"),
+    (
+        ["HOST"], [],
+        "During the assessment, the following system did not require SMB signing:",
+    ),
+    (
+        ["HOST", "SERVER"], [],
+        "During the assessment, the following two systems did not require SMB signing:",
+    ),
     (
         ["HOST", "DC."],
         ["dc"],
-        "two systems, including one Domain Controller (DC), did not require SMB signing:",
+        "During the assessment, the following two systems, including one "
+        "Domain Controller (DC), did not require SMB signing:",
     ),
     (
         ["DC1", "DC2", "HOST"],
         ["dc1.", "dc2"],
-        "three systems, including two Domain Controllers (DCs), did not require SMB signing:",
+        "During the assessment, the following three systems, including two "
+        "Domain Controllers (DCs), did not require SMB signing:",
     ),
-    ([f"HOST{i}" for i in range(9)], [], "nine systems did not require SMB signing:"),
-    ([f"HOST{i}" for i in range(10)], [], "10 systems did not require SMB signing:"),
+    (
+        [f"HOST{i}" for i in range(9)], [],
+        "During the assessment, the following nine systems did not require SMB signing:",
+    ),
+    (
+        [f"HOST{i}" for i in range(10)], [],
+        "During the assessment, the following 10 systems did not require SMB signing:",
+    ),
 ])
 def test_smb_signing_finding_summarises_affected_systems(
     monkeypatch, tmp_path, unsigned, controllers, expected
@@ -763,12 +777,12 @@ def test_smb_signing_finding_summarises_affected_systems(
             "Server Message Block (SMB) is widely used"
         )
         commentary = markdown.format_paragraphs(finding.commentary)
-        assert expected.removesuffix(":") + "." in commentary
+        assert expected in commentary
         assert "NTLM authentication" in commentary
         description = markdown.format_finding_sections(finding)["Commentary"]
-        introduction = "The following summaries show a sample of the captured SMB results:"
-        assert f"\n\n{introduction}\n\n```text" in description
-        assert f"<p>{introduction}</p>" in html.render_html([finding])
+        assert "The following summaries show a sample" not in description
+        assert "```text" not in description
+        assert f"{expected}\n\n- " in description
         assert "No NTLM relay attack was attempted." not in description
         assert sorted(finding.affected_assets) == sorted(unsigned)
         assert "Affected Assets" not in markdown.format_findings([finding])
@@ -781,40 +795,25 @@ def test_smb_signing_finding_summarises_affected_systems(
             key=lambda host: (host.rstrip(".").casefold() not in normalized_controllers,
                               host.casefold()),
         )
-        assert finding.evidence_table.introduction == "The following systems were affected:"
+        assert finding.evidence_table.introduction == ""
         assert finding.evidence_table.rows == [
             (f"{host} (DC)" if host.rstrip(".").casefold() in normalized_controllers else host,)
             for host in expected_hosts
         ]
         assert finding.additional_evidence_tables == []
-        assert [step.title for step in finding.screenshot_steps if step.title] == [
-            "SMB signing was not enforced"
-            + (" for both domain controllers and hosts" if any(
-                host.rstrip(".").casefold() in normalized_controllers for host in unsigned
-            ) and any(
-                host.rstrip(".").casefold() not in normalized_controllers for host in unsigned
-            ) else "")
-        ]
-        assert len(finding.screenshot_steps) == 1
-        assert finding.commentary_excerpts[0].output == finding.screenshot_steps[0].output
+        assert finding.screenshot_steps == []
+        assert finding.commentary_excerpts == []
         assert finding.title == "SMB Signing Not Enforced"
         assert finding.evidence_table.columns == ("Host",)
-        assert finding.screenshot_steps[0].table is None
         assert not finding.technical_details
         assert finding.commentary_note_after_evidence
         assert "NTLM relay attack was attempted." not in markdown.format_paragraphs(
             finding.commentary_note
         )
         assert "one host could not be fully assessed" in finding.commentary_note
-        if len(unsigned) > 1:
-            assert f"(+{len(unsigned) - 1} more affected hosts)" in (
-                finding.screenshot_steps[0].output
-            )
         report = html.render_html([finding])
-        assert (
-            '<mark class="screenshot-proof">SMB signing required: no</mark>'
-        ) in report
-        assert 'class="screenshot-card screenshot-card--probe"' in report
+        assert report.index(expected) < report.index(f"<li>{expected_hosts[0]}")
+        assert 'class="screenshot-card screenshot-card--probe"' not in report
         assert '<table class="screenshot-table">' not in report
         assert report.index(f"<li>{expected_hosts[-1]}") < report.index("<strong>Note</strong>:")
         assert "<summary>Evidence</summary>" not in report

@@ -31,9 +31,8 @@ SMB-001:
     The operator used Impacket's `SMBConnection`
     ([source](https://github.com/fortra/impacket/blob/master/impacket/smbconnection.py))
     to inspect the servers' advertised SMB signing requirements during protocol
-    negotiation, without authenticating. During the assessment,
-    {count} {subject}{dc_summary} did not require SMB
-    signing.
+    negotiation, without authenticating. During the assessment, the following
+    {affected_systems}{dc_summary} did not require SMB signing:
 
   remediation: |
     Require Server Message Block (SMB) signing on affected systems and, where

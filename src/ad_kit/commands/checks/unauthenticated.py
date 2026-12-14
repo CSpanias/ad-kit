@@ -576,6 +576,9 @@ def _summarise_smb_systems(finding: Finding, hosts: list[str], dcs: set[str]) ->
     finding.commentary = finding.commentary.format(
         count=count_text(count),
         subject=count_form(count, "system", "systems"),
+        affected_systems=(
+            "system" if count == 1 else f"{count_text(count)} systems"
+        ),
         dc_summary=(
             f", including {count_text(dc_count)} "
             f"{count_form(dc_count, 'Domain Controller (DC)', 'Domain Controllers (DCs)')},"
@@ -691,7 +694,10 @@ def _smb_system_lists(finding: Finding, dcs: set[str]) -> None:
         finding.affected_assets,
         key=lambda host: (host.rstrip(".").casefold() not in dcs, host.casefold()),
     )
-    finding.evidence_table = EvidenceTable("The following systems were affected:", ("Host",), [
+    introduction = (
+        "" if finding.id == "SMB-001" else "The following systems were affected:"
+    )
+    finding.evidence_table = EvidenceTable(introduction, ("Host",), [
         (f"{host} (DC)" if host.rstrip(".").casefold() in dcs else host,)
         for host in hosts
     ])
@@ -1296,6 +1302,8 @@ def run_smb_checks(
             }
         else:
             continue
+        if finding.id == "SMB-001":
+            continue
         matching = [record for record in records if record.name in record_names]
         if finding.id == "SMB-004":
             canonical_hosts = {
@@ -1363,10 +1371,7 @@ def run_smb_checks(
                 introduction = (
                     "The following summaries show a sample of the captured SMB results:"
                 )
-                if finding.id == "SMB-001":
-                    finding.commentary_excerpts_introduction = introduction
-                else:
-                    finding.commentary_evidence_intro = introduction
+                finding.commentary_evidence_intro = introduction
                 for step in finding.screenshot_steps:
                     output = (
                         step.output.replace(std_pass, "[REDACTED]") if std_pass else step.output
