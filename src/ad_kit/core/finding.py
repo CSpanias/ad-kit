@@ -37,6 +37,7 @@ class CommentaryExcerpt:
     introduction: str
     output: str = ""
     language: str = ""
+    table: EvidenceTable | None = None
 
 
 @dataclass

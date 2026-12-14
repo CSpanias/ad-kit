@@ -103,7 +103,14 @@ def format_commentary_excerpts(finding: Finding) -> str:
     for excerpt in finding.commentary_excerpts:
         if excerpt.introduction:
             parts.append(format_paragraphs(excerpt.introduction))
-        if excerpt.output:
+        if excerpt.table:
+            parts.append(_format_table(
+                excerpt.table.columns,
+                excerpt.table.rows[:excerpt.table.display_limit],
+            ))
+            if excerpt.table.omission_note:
+                parts.append(f"**Note:** {excerpt.table.omission_note}")
+        elif excerpt.output:
             fence = "`" * max(
                 3, max((len(m) for m in re.findall(r"`+", excerpt.output)), default=0) + 1
             )

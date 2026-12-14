@@ -805,8 +805,23 @@ def run_password_policy_checks(
                     f"Similarly, for the "
                     f"{step.title.removeprefix('Fine-grained password policy: ')} FGPP:"
                 )
+            table = None
+            output = step.output
+            if step.title != "Fine-grained password policies":
+                rows = []
+                for line in step.output.splitlines():
+                    if not line or line.startswith(("Target: ", "Source: ")):
+                        continue
+                    label, separator, value = line.partition(": ")
+                    if separator:
+                        rows.append((label, value))
+                    else:
+                        rows.append(("Status", line))
+                if rows:
+                    table = EvidenceTable("", ("Setting", "Value"), rows)
+                    output = ""
             finding.commentary_excerpts.append(
-                CommentaryExcerpt(introduction, step.output, "text")
+                CommentaryExcerpt(introduction, output, "text", table)
             )
         omitted = len(finding.screenshot_steps) - limit
         if omitted > 0:

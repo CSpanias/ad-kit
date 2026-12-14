@@ -786,7 +786,7 @@ def test_password_policy_screenshots_show_readable_observations_per_policy(monke
 
     default, unassigned, assigned = findings[0].screenshot_steps
     commentary = format_finding_sections(findings[0])["Commentary"]
-    assert commentary.index("The operator") < commentary.index("```text")
+    assert commentary.index("The operator") < commentary.index("| Setting | Value |")
     assert (
         "Domain Administrator credentials for `admin` were also used to query "
         "fine-grained password policies (FGPPs)"
@@ -796,14 +796,16 @@ def test_password_policy_screenshots_show_readable_observations_per_policy(monke
         "The following summaries show the captured LDAP policy results "
         "for the Default Password Policy:"
     )
-    assert commentary.index("Minimum Length: 8 characters") < (
+    assert commentary.index("| Minimum Length | 8 characters |") < (
         commentary.index("Minimum password length was 8")
     )
     assert "Similarly, for the Assigned FGPP:" in commentary
     assert "raw LDAP" not in commentary
-    assert "secret" not in "\n".join(
-        excerpt.output for excerpt in findings[0].commentary_excerpts
-    )
+    assert all(not excerpt.output and excerpt.table is not None
+               for excerpt in findings[0].commentary_excerpts)
+    assert all(excerpt.table.columns == ("Setting", "Value")
+               for excerpt in findings[0].commentary_excerpts)
+    assert "secret" not in commentary
     assert "Minimum Length: 8 characters" in default.output
     assert "Minimum Age: 0 minutes" in default.output
     assert all(step.table is None and not step.wrap and step.wide
@@ -830,6 +832,13 @@ def test_password_policy_screenshots_show_readable_observations_per_policy(monke
         'CN=Staff,DC=example,DC=test</mark>'
     ) in preview
     assert "Full evidence:" not in preview
+    report = render_html(findings)
+    assert "<th>Setting</th><th>Value</th>" in report
+    assert "<td>Minimum Length</td><td>8 characters</td>" in report
+    description = json_report.integration_finding(findings[0])["description"]
+    assert "| Setting | Value |" in description
+    assert "| Minimum Length | 8 characters |" in description
+    assert "```text" not in description
 
 
 def test_policy_inline_samples_are_bounded_without_losing_policy_discussion(monkeypatch):
@@ -861,8 +870,9 @@ def test_policy_inline_samples_are_bounded_without_losing_policy_discussion(monk
     policy.run_password_policy_checks("password")
 
     finding, = findings
-    blocks = [excerpt for excerpt in finding.commentary_excerpts if excerpt.output]
+    blocks = [excerpt for excerpt in finding.commentary_excerpts if excerpt.table]
     assert len(blocks) == 6
+    assert all(not excerpt.output for excerpt in blocks)
     assert [excerpt.introduction for excerpt in blocks] == [
         "The following summaries show the captured LDAP policy results "
         "for the Default Password Policy:",

@@ -32,11 +32,6 @@ DELEG-001:
     {subject} configured for unconstrained delegation, as shown in the
     captured LDAP results below:
 
-  commentary_note: |
-    No tickets were extracted or reused, and no delegation settings were
-    changed. The configuration alone does not establish that a privileged
-    user's TGT was present on an affected host.
-
   remediation: |
     Remove unnecessary unconstrained delegation and reduce credential exposure
     where applications still require delegated authentication:

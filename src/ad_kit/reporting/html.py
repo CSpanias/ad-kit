@@ -390,6 +390,7 @@ def _render_finding(finding: Finding) -> str:
                             f'{escape(excerpt.output)}</code></pre>'
                             if excerpt.output else ""
                         )
+                        + (_evidence_table(excerpt.table) if excerpt.table else "")
                         for excerpt in finding.commentary_excerpts
                     )
                     if finding.commentary_excerpts

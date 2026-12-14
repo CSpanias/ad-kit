@@ -877,7 +877,8 @@ def test_delegation_parses_enabled_accounts_from_netexec_table(monkeypatch):
         assert finding.commentary.count("The operator authenticated as `user`") == 1
         assert "`LDAPConnection`" in finding.commentary
         assert "{count}" not in finding.commentary
-        assert finding.commentary_note and finding.commentary_note_after_evidence
+        assert finding.commentary_note_after_evidence
+        assert bool(finding.commentary_note) is (finding.id != "DELEG-001")
         assert "\n\n- " in finding.remediation
         assert all(reference.startswith("[") for reference in finding.references)
     assert "identified three enabled accounts" in " ".join(findings[0].commentary.split())
