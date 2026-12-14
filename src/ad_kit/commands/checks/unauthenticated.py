@@ -578,7 +578,7 @@ def _writable_share_excerpt(output: str) -> str:
     rows, omissions = _bounded_writable_share_rows(_writable_share_rows(output))
     lines = [
         line for line in output.splitlines()
-        if line.startswith(("Target: ", "Method: "))
+        if line.startswith(("Target: ", "Method: ", "SMB server"))
     ]
     lines.append("")
     lines.extend(
@@ -668,6 +668,39 @@ def _anonymous_smb_list(results: list[dict]) -> EvidenceTable:
         ("Host",),
         rows,
     )
+
+
+def _consolidate_share_access(
+    entries: list[tuple[str, ShareAccess]],
+) -> tuple[list[tuple[str, ShareAccess]], dict[str, set[str]]]:
+    guids_by_name: dict[str, set[str]] = {}
+    for _, share in entries:
+        guid, name = share.get("server_guid"), share.get("server_name")
+        if guid and name:
+            guids_by_name.setdefault(name.rstrip(".").casefold(), set()).add(guid)
+
+    consolidated: list[tuple[str, ShareAccess]] = []
+    aliases: dict[str, set[str]] = {}
+    hosts: dict[tuple[str, str], str] = {}
+    seen: set[tuple[tuple[str, str], str, frozenset[str]]] = set()
+    for target, share in entries:
+        guid, name = share.get("server_guid"), share.get("server_name")
+        if guid and name:
+            normalized_name = name.rstrip(".").casefold()
+            identity = (guid, normalized_name)
+            host = hosts.setdefault(
+                identity,
+                name if len(guids_by_name[normalized_name]) == 1 else target,
+            )
+        else:
+            identity = ("", target.rstrip(".").casefold())
+            host = target
+        aliases.setdefault(host, set()).add(target)
+        key = (identity, share["name"].casefold(), frozenset(share["permissions"]))
+        if key not in seen:
+            seen.add(key)
+            consolidated.append((host, share))
+    return consolidated, aliases
 
 
 def _check_share_access(
@@ -1026,30 +1059,29 @@ def run_smb_checks(
     share_table.add_column("Shares", style="yellow")
     share_table.add_column("Permissions", style="yellow")
 
-    writable_shares = [
+    share_entries = [
         (result["host"], share)
         for result in share_access_results
         for share in result["shares"]
-        if any(permission.startswith("WRITE") for permission in share["permissions"])
     ]
+    writable_shares, writable_aliases = _consolidate_share_access([
+        (host, share) for host, share in share_entries
+        if any(permission.startswith("WRITE") for permission in share["permissions"])
+    ])
+    consolidated_shares, _ = _consolidate_share_access(share_entries)
     displayed_shares = False
-    for result in share_access_results:
-        grouped: dict[tuple[str, ...], list[str]] = {}
-        for share in result["shares"]:
-            if (
-                share["name"].casefold() in {"ipc$", "print$"}
-                and share["permissions"] == ("READ",)
-            ):
-                continue
-            grouped.setdefault(share["permissions"], []).append(share["name"])
-
+    grouped_access: dict[str, dict[tuple[str, ...], list[str]]] = {}
+    for host, share in consolidated_shares:
+        if (
+            share["name"].casefold() in {"ipc$", "print$"}
+            and share["permissions"] == ("READ",)
+        ):
+            continue
+        grouped_access.setdefault(host, {}).setdefault(share["permissions"], []).append(share["name"])
+    for host, grouped in grouped_access.items():
         for index, (permissions, names) in enumerate(grouped.items()):
             displayed_shares = True
-            share_table.add_row(
-                result["host"] if index == 0 else "",
-                Text(", ".join(names)),
-                ", ".join(permissions),
-            )
+            share_table.add_row(host if index == 0 else "", Text(", ".join(names)), ", ".join(permissions))
 
     console.print(share_table)
     if share_checks_run:
@@ -1177,18 +1209,29 @@ def run_smb_checks(
             }
         elif finding.id == "SMB-004":
             records = share_evidence
-            record_names = {f"smb-share-access-{host}" for host in finding.affected_assets}
+            record_names = {
+                f"smb-share-access-{alias}"
+                for host in finding.affected_assets
+                for alias in writable_aliases[host]
+            }
         else:
             continue
         matching = [record for record in records if record.name in record_names]
         if finding.id == "SMB-004":
+            canonical_hosts = {
+                alias: host for host, aliases in writable_aliases.items() for alias in aliases
+            }
+            samples: dict[str, CheckEvidence] = {}
+            for record in matching:
+                alias = record.name.removeprefix("smb-share-access-")
+                samples.setdefault(canonical_hosts[alias], record)
             dc_matches = [
-                record for record in matching
-                if record.name.removeprefix("smb-share-access-").rstrip(".").casefold() in dcs
+                record for host, record in samples.items()
+                if host.rstrip(".").casefold() in dcs
             ]
             host_matches = [
-                record for record in matching
-                if record.name.removeprefix("smb-share-access-").rstrip(".").casefold() not in dcs
+                record for host, record in samples.items()
+                if host.rstrip(".").casefold() not in dcs
             ]
             for group, singular, plural in (
                 (dc_matches, "DC", "DCs"), (host_matches, "host", "hosts"),
@@ -1197,6 +1240,10 @@ def run_smb_checks(
                     continue
                 record = group[0]
                 output = _writable_share_excerpt(record.stdout)
+                host = canonical_hosts[record.name.removeprefix("smb-share-access-")]
+                aliases = writable_aliases[host]
+                if len(aliases) > 1:
+                    output = "Tested aliases: " + ", ".join(sorted(aliases)) + "\n" + output
                 if len(group) > 1:
                     remaining = len(group) - 1
                     output += f"\n(+{remaining} more {count_form(remaining, singular, plural)})"

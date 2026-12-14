@@ -46,6 +46,7 @@ def test_share_access_uses_read_only_opens_and_reports_partial_errors(monkeypatc
         def getSMBServer(self):
             class Server:
                 _Session = {"SessionFlags": 0}
+                _Connection = {"ServerGuid": b"\x00" * 16}
             return Server()
 
         def listPath(self, name, path):
@@ -96,6 +97,81 @@ def test_share_access_uses_read_only_opens_and_reports_partial_errors(monkeypatc
     assert connections[0].closed
     evidence = (tmp_path / "smb-share-access-host.txt").read_text()
     assert "secret" not in evidence and "read failed" in evidence
+
+
+@pytest.mark.parametrize("guid,server_name,dialect,confirmed,error", [
+    (b"\x01" * 16, "dc.example.test", smb.smb3structs.SMB2_DIALECT_311, True, False),
+    (b"\x00" * 16, "dc.example.test", smb.smb3structs.SMB2_DIALECT_311, False, False),
+    (b"\x01" * 16, "", smb.smb3structs.SMB2_DIALECT_311, False, False),
+    (b"\x01", "dc.example.test", smb.smb3structs.SMB2_DIALECT_311, False, True),
+    (b"\x01" * 16, "dc.example.test", smb.smb.SMB_DIALECT, False, False),
+])
+def test_share_access_records_confirmed_server_identity_without_losing_permissions(
+    monkeypatch, tmp_path, guid, server_name, dialect, confirmed, error,
+):
+    class Connection:
+        def login(self, *_args):
+            pass
+
+        def isGuestSession(self):
+            return False
+
+        def getDialect(self):
+            return dialect
+
+        def getSMBServer(self):
+            class Server:
+                _Session = {"SessionFlags": 0}
+                _Connection = {"ServerGuid": guid}
+            return Server()
+
+        def getServerDNSHostName(self):
+            return server_name
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(smb, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(smb, "_resolve_host", lambda *_args: "192.0.2.2")
+    monkeypatch.setattr(smb, "SMBConnection", lambda *_args, **_kwargs: Connection())
+    monkeypatch.setattr(smb, "_share_names", lambda *_args: ([("Ventrus", 0)], None, False))
+    monkeypatch.setattr(smb, "_share_permissions", lambda *_args: (("READ", "WRITE"), []))
+    shares, errors = smb.smb_share_access_check("example.test", "dc", "user", "password")
+    assert shares[0]["permissions"] == ("READ", "WRITE")
+    assert shares[0].get("server_name") == ("DC.EXAMPLE.TEST" if confirmed else None)
+    assert shares[0].get("server_guid") == (guid.hex() if confirmed else None)
+    assert bool(errors) is error
+    if error:
+        assert "invalid server GUID" in errors[0]
+    evidence = (tmp_path / "smb-share-access-example.test.txt").read_text()
+    assert "Target: example.test" in evidence
+    assert ("SMB server: DC.EXAMPLE.TEST" in evidence) is confirmed
+    assert ("aliases kept separate" in evidence) is not confirmed
+
+
+@pytest.mark.parametrize("second_identity,second_permissions,rows", [
+    ({"server_guid": "one", "server_name": "DC.EXAMPLE.TEST"}, ("READ", "WRITE"), 1),
+    ({"server_guid": "two", "server_name": "DC.EXAMPLE.TEST"}, ("READ", "WRITE"), 2),
+    ({"server_guid": "one", "server_name": "OTHER.EXAMPLE.TEST"}, ("READ", "WRITE"), 2),
+    ({}, ("READ", "WRITE"), 2),
+    ({"server_guid": "one", "server_name": "DC.EXAMPLE.TEST"}, ("WRITE (ACL)",), 2),
+])
+def test_share_aliases_require_matching_server_identity_and_permissions(
+    second_identity, second_permissions, rows,
+):
+    entries = [
+        ("dc.example.test", {"name": "Ventrus", "permissions": ("READ", "WRITE"),
+                             "server_guid": "one", "server_name": "DC.EXAMPLE.TEST"}),
+        ("example.test", {"name": "ventrus", "permissions": second_permissions, **second_identity}),
+    ]
+    consolidated, aliases = unauthenticated._consolidate_share_access(entries)
+    assert len(consolidated) == rows
+    if rows == 1:
+        assert consolidated[0][0] == "DC.EXAMPLE.TEST"
+        assert aliases == {"DC.EXAMPLE.TEST": {"dc.example.test", "example.test"}}
+    else:
+        assert len(consolidated) == 2
+        assert consolidated[1][1]["permissions"] == second_permissions
 
 
 def test_share_access_rejects_guest_and_redacts_errors(monkeypatch, tmp_path):
@@ -350,7 +426,8 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     results.reset()
 
 
-def test_share_access_screenshot_shows_one_dc_and_one_host_sample(monkeypatch, tmp_path):
+@pytest.mark.parametrize("domain_alias", [False, True])
+def test_share_access_screenshot_shows_one_dc_and_one_host_sample(monkeypatch, tmp_path, domain_alias):
     results.reset()
     output = io.StringIO()
     monkeypatch.setattr(unauthenticated, "console", Console(file=output, width=200))
@@ -376,6 +453,14 @@ def test_share_access_screenshot_shows_one_dc_and_one_host_sample(monkeypatch, t
     )
     shares = {host: [{"name": "Writable", "permissions": ("READ", "WRITE")}]
               for host in ("dc-A", "dc-B", "host-A", "host-B")}
+    if domain_alias:
+        monkeypatch.setattr(
+            unauthenticated, "load_domain_computers",
+            lambda: ["dc-A", "example.test", "host-A", "host-B"],
+        )
+        shares["example.test"] = shares.pop("dc-B")
+        for host in ("dc-A", "example.test"):
+            shares[host][0].update({"server_guid": "one", "server_name": "dc-A"})
 
     def check(host, *_args):
         append_captured_evidence([
@@ -398,7 +483,15 @@ def test_share_access_screenshot_shows_one_dc_and_one_host_sample(monkeypatch, t
         "on both domain controllers and hosts"
     assert host_step.title == ""
     assert "Target: dc-A" in dc_step.output or "Target: dc-B" in dc_step.output
-    assert "+1 more DC" in dc_step.output
+    assert ("+1 more DC" in dc_step.output) is not domain_alias
+    if domain_alias:
+        assert "Tested aliases: dc-A, example.test" in dc_step.output
+        assert finding.evidence_table.rows == [
+            ("dc-A", "Writable", "READ, WRITE"),
+            ("host-A", "Writable", "READ, WRITE"),
+            ("host-B", "Writable", "READ, WRITE"),
+        ]
+        assert finding.affected_assets == ["dc-A", "host-A", "host-B"]
     assert "Target: host-A" in host_step.output or "Target: host-B" in host_step.output
     assert "+1 more host" in host_step.output
     assert not finding.commentary_excerpts

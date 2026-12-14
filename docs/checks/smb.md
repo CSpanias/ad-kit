@@ -139,6 +139,15 @@ remain in the probe evidence.
 Its screenshot evidence omits explicitly denied enumeration probes. Full
 per-host probe evidence remains in the evidence directory.
 
+Share-access results reached through different target names are consolidated
+only when SMB returns the same non-zero server GUID and DNS hostname.
+Identical share names and permission sets are then shown once under the
+server-reported hostname. Different permissions remain separate. DNS addresses,
+domain names, and share names alone are not used to infer duplicate servers.
+SMBv1 targets and connections without a confirmed identity remain separate.
+The writable-share evidence retains the tested aliases and all original
+per-target probe files; screenshot host counts reflect consolidated servers.
+
 For confirmed anonymous-enumeration findings, the console displays one
 current-run sample showing the actual probe and observed names, limited to 10
 per list. It prefers a DC and falls back to another host with share names.

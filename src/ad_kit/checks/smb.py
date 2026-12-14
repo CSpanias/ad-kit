@@ -3,7 +3,7 @@
 import errno
 import ipaddress
 import struct
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 import dns.exception
 import dns.resolver
@@ -21,6 +21,8 @@ from ad_kit.core.util import escape_evidence_value, parallel_items, unique_hosts
 class ShareAccess(TypedDict):
     name: str
     permissions: tuple[str, ...]
+    server_guid: NotRequired[str]
+    server_name: NotRequired[str]
 
 
 class NoHostAddressRecords(ValueError):
@@ -326,6 +328,20 @@ def _share_permissions(
     return tuple(permissions), errors
 
 
+def _share_server_identity(connection: SMBConnection) -> tuple[str, str] | None:
+    if connection.getDialect() == smb.SMB_DIALECT:
+        return None
+    guid = connection.getSMBServer()._Connection["ServerGuid"]
+    if not isinstance(guid, bytes) or len(guid) != 16:
+        raise ValueError("SMB negotiation returned an invalid server GUID.")
+    if not any(guid):
+        return None
+    name = connection.getServerDNSHostName().strip().rstrip(".")
+    if not name:
+        return None
+    return guid.hex(), name.upper()
+
+
 def smb_share_access_check(
     host: str, dc_ip: str, username: str, password: str, domain: str = "",
 ) -> tuple[list[ShareAccess], list[str]]:
@@ -356,6 +372,18 @@ def smb_share_access_check(
             & smb3structs.SMB2_SESSION_FLAG_IS_NULL
         ):
             raise ValueError("Standard User login was mapped to a null session.")
+        identity = None
+        try:
+            identity = _share_server_identity(connection)
+        except _ERRORS as error:
+            errors.append(f"SMB server identity could not be confirmed: {error}")
+        if identity:
+            lines.extend([
+                f"SMB server: {escape_evidence_value(identity[1])}",
+                f"SMB server GUID: {identity[0]}",
+            ])
+        else:
+            lines.append("SMB server identity: unavailable; aliases kept separate")
         entries, error, denied = _share_names(connection)
         if error:
             errors.append(error)
@@ -365,7 +393,10 @@ def smb_share_access_check(
             permissions, probe_errors = _share_permissions(connection, share_name, share_type)
             errors.extend(probe_errors)
             if permissions:
-                shares.append({"name": share_name, "permissions": permissions})
+                share: ShareAccess = {"name": share_name, "permissions": permissions}
+                if identity:
+                    share["server_guid"], share["server_name"] = identity
+                shares.append(share)
             reported = ", ".join(permissions) or "none confirmed"
             lines.append(f"Share: {share_name}; permissions: {reported}")
     except _ERRORS as error:
