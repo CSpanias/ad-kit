@@ -61,6 +61,7 @@ class DCSyncTrustee(TypedDict):
     rights: list[str]
     complete: bool
     account_status: NotRequired[Literal["enabled", "group", "unknown"]]
+    cloud_sync_account: NotRequired[str]
 
 
 class _ParsedTrustee(TypedDict):
@@ -215,6 +216,24 @@ def _account_status(attributes: dict[str, list[bytes]]) -> Literal["enabled", "d
     return "disabled" if flags & ACCOUNT_DISABLED else "enabled"
 
 
+def _cloud_sync_account(attributes: dict[str, list[bytes]]) -> str | None:
+    classes = attributes.get("objectclass", [])
+    if b"msds-groupmanagedserviceaccount" not in {value.lower() for value in classes}:
+        return None
+    names = attributes.get("samaccountname", [])
+    if len(names) != 1:
+        return None
+    account = names[0].decode("utf-8")
+    if not account.endswith("$") or len(account) == 1:
+        return None
+    expected_spn = f"AADConnectProvisioningAgentCredentialStore/{account[:-1]}".casefold()
+    spns = {
+        value.decode("utf-8").casefold()
+        for value in attributes.get("serviceprincipalname", [])
+    }
+    return account if expected_spn in spns else None
+
+
 def dcsync_check(
     dc_ip: str,
     domain: str,
@@ -281,7 +300,9 @@ def dcsync_check(
         try:
             entries = sid_entries(
                 f"dcsync-account-status-{start // 50 + 1}", dc_ip, domain, username, password,
-                [trustee["sid"] for trustee in batch], ["sAMAccountType", "userAccountControl"],
+                [trustee["sid"] for trustee in batch],
+                ["sAMAccountType", "userAccountControl", "objectClass",
+                 "sAMAccountName", "servicePrincipalName"],
             )
             search_error = None
         except CheckExecutionError as exc:
@@ -294,7 +315,9 @@ def dcsync_check(
                     raise ValueError(search_error)
                 if trustee_sid.upper() not in entries:
                     raise ValueError("LDAP did not return the trustee.")
-                status = _account_status(entries[trustee_sid.upper()])
+                attributes = entries[trustee_sid.upper()]
+                status = _account_status(attributes)
+                cloud_sync_account = _cloud_sync_account(attributes) if status == "enabled" else None
             except ValueError as exc:
                 record_incomplete(
                     "DCSync account status", trustee_sid, f"Account status unknown: {exc}"
@@ -304,6 +327,8 @@ def dcsync_check(
                 if status == "disabled":
                     continue
                 trustee["account_status"] = status
+                if cloud_sync_account:
+                    trustee["cloud_sync_account"] = cloud_sync_account
             filtered.append(trustee)
 
     return sorted(filtered, key=lambda trustee: trustee["name"].casefold())

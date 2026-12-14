@@ -231,7 +231,8 @@ def test_dcsync_check_reports_unexpected_trustees_and_excludes_defaults(
     ]
     assert searches == [(
         [f"{DOMAIN_SID}-2806"],
-        ["sAMAccountType", "userAccountControl"],
+        ["sAMAccountType", "userAccountControl", "objectClass",
+         "sAMAccountName", "servicePrincipalName"],
     )]
 
 
@@ -344,6 +345,100 @@ def test_saved_expected_sids_are_validated():
     ) == {f"{DOMAIN_SID}-1001"}
     with pytest.raises(ADKitError, match="Invalid expected DCSync SID"):
         privileged._expected_dcsync_sids({"expected_dcsync_sids": ["MSOL_example"]})
+
+
+@pytest.mark.parametrize("classes,spns,account,candidate", [
+    ([b"msDS-GroupManagedServiceAccount"],
+     [b"AADConnectProvisioningAgentCredentialStore/pGMSA_example"], b"pGMSA_example$", True),
+    ([b"MSDS-GROUPMANAGEDSERVICEACCOUNT"],
+     [b"aadconnectprovisioningagentcredentialstore/PGMSA_EXAMPLE"], b"pGMSA_example$", True),
+    ([b"user"], [b"AADConnectProvisioningAgentCredentialStore/pGMSA_example"],
+     b"pGMSA_example$", False),
+    ([b"msDS-ManagedServiceAccount"], [b"AADConnectProvisioningAgentCredentialStore/pGMSA_example"],
+     b"pGMSA_example$", False),
+    ([b"msDS-GroupManagedServiceAccount"], [], b"pGMSA_example$", False),
+    ([b"msDS-GroupManagedServiceAccount"],
+     [b"AADConnectProvisioningAgentCredentialStore/other"], b"pGMSA_example$", False),
+    ([b"msDS-GroupManagedServiceAccount"],
+     [b"AADConnectProvisioningAgentCredentialStore/pGMSA_example/other"], b"pGMSA_example$", False),
+    ([b"msDS-GroupManagedServiceAccount"],
+     [b"AADConnectProvisioningAgentCredentialStore/pGMSA_example"], b"pGMSA_example", False),
+])
+def test_cloud_sync_candidate_requires_gmsa_and_matching_spn(monkeypatch, classes, spns, account, candidate):
+    sid = f"{DOMAIN_SID}-2001"
+    acl = (
+        _ace(0, "1131f6aa-9c07-11d1-f79f-00c04fc2dcd2", "provAgentgMSA", sid)
+        + _ace(1, "1131f6ad-9c07-11d1-f79f-00c04fc2dcd2", "provAgentgMSA", sid)
+    )
+    entry = {
+        **_account_entry(), "objectclass": classes, "samaccountname": [account],
+        "serviceprincipalname": spns, "description": [b"Azure AD cloud sync service account"],
+    }
+    monkeypatch.setattr(dcsync, "domain_sid", lambda *_args: DOMAIN_SID)
+    monkeypatch.setattr(dcsync, "run_check", lambda *_args, **_kwargs: acl)
+
+    def search(*args):
+        assert {"objectClass", "sAMAccountName", "servicePrincipalName"} <= set(args[-1])
+        return {sid: entry}
+
+    monkeypatch.setattr(dcsync, "sid_entries", search)
+    trustees = dcsync.dcsync_check("dc", "example.test", "user", "password", set(), [])
+    assert len(trustees) == 1
+    assert trustees[0]["account_status"] == "enabled"
+    assert trustees[0].get("cloud_sync_account") == (account.decode() if candidate else None)
+    assert dcsync.dcsync_findings(trustees, operator="tester")
+
+
+@pytest.mark.parametrize("approve", [False, True])
+def test_cloud_sync_approval_persists_sid_and_keeps_saved_account_visible(monkeypatch, approve):
+    sid = f"{DOMAIN_SID}-2001"
+    session = {}
+    trustee = {
+        "name": "provAgentgMSA", "sid": sid, "rights": ["DS-Replication-Get-Changes"],
+        "complete": True, "account_status": "enabled", "cloud_sync_account": "pGMSA_example$",
+    }
+    prompts, saves, observations = [], [], []
+
+    def confirm(message, *, default):
+        assert default is False
+        assert "deployed Microsoft Entra Cloud Sync" in message
+        assert sid in message and "pGMSA_example$" in message
+        prompts.append(message)
+        return approve
+
+    monkeypatch.setattr(privileged.typer, "confirm", confirm)
+    monkeypatch.setattr(privileged, "save_session", lambda data: saves.append(dict(data)))
+    monkeypatch.setattr(privileged, "record_observation", observations.append)
+    monkeypatch.setattr(privileged, "console", Console(file=io.StringIO()))
+    expected = privileged._approve_cloud_sync_trustees(session, [trustee])
+    assert expected == ({sid} if approve else set())
+    assert len(prompts) == 1
+    assert saves == ([{"expected_dcsync_sids": [sid]}] if approve else [])
+    assert len(observations) == int(approve)
+    if approve:
+        assert sid in observations[0]
+        assert privileged._approve_cloud_sync_trustees(session, [trustee]) == {sid}
+        assert len(prompts) == len(saves) == 1
+        assert len(observations) == 2
+
+
+@pytest.mark.parametrize("changes", [
+    {"rights": ["GenericAll"]},
+    {"account_status": "unknown"},
+    {"name": "UNKNOWN"},
+    {"complete": False},
+    {"cloud_sync_account": ""},
+])
+def test_unverified_or_broad_rights_are_not_offered_for_cloud_sync_approval(monkeypatch, changes):
+    trustee = {
+        "name": "provAgentgMSA", "sid": f"{DOMAIN_SID}-2001",
+        "rights": ["DS-Replication-Get-Changes"], "complete": True,
+        "account_status": "enabled", "cloud_sync_account": "pGMSA_example$",
+        **changes,
+    }
+    monkeypatch.setattr(privileged.typer, "confirm", lambda *_args, **_kwargs: pytest.fail("Unexpected prompt"))
+    monkeypatch.setattr(privileged, "save_session", lambda *_args: pytest.fail("Unexpected save"))
+    assert privileged._approve_cloud_sync_trustees({}, [trustee]) == set()
 
 
 def test_no_finding_when_all_trustees_are_excluded():
@@ -477,7 +572,8 @@ def test_dcsync_output_and_findings(monkeypatch, unknown_count, cisco_complete, 
     session = {
         "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
         "expected_dcsync_sids": [
-            f"{DOMAIN_SID}-1001", f"{DOMAIN_SID}-1006", f"{DOMAIN_SID}-1010",
+            f"{DOMAIN_SID}-1001", f"{DOMAIN_SID}-1002", f"{DOMAIN_SID}-1006",
+            f"{DOMAIN_SID}-1010",
         ],
     }
     trustees = [
@@ -491,11 +587,13 @@ def test_dcsync_output_and_findings(monkeypatch, unknown_count, cisco_complete, 
         {"name": "Cisco_Connector", "sid": f"{DOMAIN_SID}-1006",
          "rights": ["right"], "complete": cisco_complete},
         {"name": "UNKNOWN", "sid": f"{DOMAIN_SID}-1007", "rights": ["right"], "complete": False},
+        {"name": "provAgentgMSA", "sid": f"{DOMAIN_SID}-1020", "rights": ["right"],
+         "complete": True, "account_status": "enabled", "cloud_sync_account": "pGMSA_example$"},
     ]
     if include_resolved:
         trustees.extend([
             {"name": "unexpected", "sid": f"{DOMAIN_SID}-1002",
-             "rights": ["right"], "complete": True},
+             "rights": ["right"], "complete": True, "account_status": "unknown"},
             {"name": "msolother", "sid": f"{DOMAIN_SID}-1005",
              "rights": ["right"], "complete": True},
         ])
@@ -525,6 +623,10 @@ def test_dcsync_output_and_findings(monkeypatch, unknown_count, cisco_complete, 
         "guest": {"enabled": False, "account_name": "guest"},
     }, []))
     monkeypatch.setattr(privileged, "load_dc_hostnames", lambda: [])
+    monkeypatch.setattr(privileged.typer, "confirm", lambda *_args, **_kwargs: True)
+    saves = []
+    monkeypatch.setattr(privileged, "save_session", lambda data: saves.append(dict(data)))
+    monkeypatch.setattr(privileged, "record_observation", lambda *_args: None)
     def check_dcsync(*_args):
         append_captured_evidence([CheckEvidence(
             "dcsync-rights", ["dacledit.py", "example/user:pw"],
@@ -537,6 +639,8 @@ def test_dcsync_output_and_findings(monkeypatch, unknown_count, cisco_complete, 
     monkeypatch.setattr(privileged, "dcsync_check", check_dcsync)
     privileged.run_privileged_group_checks("pw")
     text = output.getvalue()
+    assert len(saves) == 1 and f"{DOMAIN_SID}-1020" in saves[0]["expected_dcsync_sids"]
+    assert "Approved Cloud Sync replication account" in text
     assert f"{DOMAIN_SID}-1001" not in text
     assert (f"{DOMAIN_SID}-1002" in text) is include_resolved
     assert "partial" not in text
@@ -555,6 +659,7 @@ def test_dcsync_output_and_findings(monkeypatch, unknown_count, cisco_complete, 
         finding = next(finding for finding in findings if finding.id == "PRIV-005")
         rows = finding.evidence_table.rows
         assert len(rows) == total
+        assert all("provAgentgMSA" not in row[0] for row in rows)
         assert sum(row[0].startswith("UNKNOWN (") for row in rows) == unknown_count
         for i in range(unknown_count):
             assert f"`{DOMAIN_SID}-{1010 + i}`" in finding.commentary_note

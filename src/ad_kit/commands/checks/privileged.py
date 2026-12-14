@@ -1,12 +1,14 @@
 import re
 import shlex
 
+import typer
 from rich.table import Table
 
 from ad_kit.checks.adcs import SUPPORTED_ESC_CLASSES, SUPPORTED_ESC_FINDINGS, adcs_check
 from ad_kit.checks.builtin_accounts import builtin_accounts_check
 from ad_kit.checks.coercion import coercion_check, extract_hostname
 from ad_kit.checks.dcsync import (
+    DCSyncTrustee,
     dcsync_check,
     dcsync_findings,
     is_dcsync_ace_for_trustees,
@@ -49,8 +51,9 @@ from ad_kit.core.util import (
     escape_evidence_value,
     progress,
     require_session,
+    save_session,
 )
-from ad_kit.reporting.results import record_findings, record_incomplete
+from ad_kit.reporting.results import record_findings, record_incomplete, record_observation
 
 from .credentials import authenticate_standard_user
 
@@ -388,6 +391,42 @@ def _expected_dcsync_sids(session_data: dict) -> set[str]:
     return {sid.upper() for sid in saved}
 
 
+def _approve_cloud_sync_trustees(session_data: dict, trustees: list[DCSyncTrustee]) -> set[str]:
+    expected = _expected_dcsync_sids(session_data)
+    saved = set(expected)
+    observations: list[str] = []
+    for trustee in trustees:
+        account = trustee.get("cloud_sync_account")
+        sid = trustee["sid"].upper()
+        if (
+            not account
+            or not trustee["complete"]
+            or trustee.get("account_status") != "enabled"
+            or trustee["name"].strip().casefold() == "unknown"
+            or "GenericAll" in trustee["rights"]
+        ):
+            continue
+        if sid not in expected and not typer.confirm(
+            f"LDAP identified Cloud Sync candidate '{escape_evidence_value(account)}' ({sid}). "
+            "Confirm this account belongs to your deployed Microsoft Entra Cloud Sync service "
+            "and its replication rights are approved for this assessment?",
+            default=False,
+        ):
+            continue
+        expected.add(sid)
+        observations.append(
+            f"Approved Cloud Sync replication account: {escape_evidence_value(account)} ({sid})"
+        )
+    if expected != saved:
+        session_data["expected_dcsync_sids"] = sorted(expected)
+        save_session(session_data)
+    for observation in observations:
+        record_observation(observation)
+    if observations:
+        console.print(object_text(observations))
+    return expected
+
+
 def run_privileged_group_checks(
     std_pass: str | None = None,
 ) -> None:
@@ -522,7 +561,7 @@ def run_privileged_group_checks(
                 dc_hostnames,
             )
 
-    expected_dcsync_sids = _expected_dcsync_sids(session_data)
+    expected_dcsync_sids = _approve_cloud_sync_trustees(session_data, dcsync_trustees)
     dcsync_trustees = [
         trustee for trustee in dcsync_trustees
         if trustee["complete"]
@@ -532,6 +571,7 @@ def run_privileged_group_checks(
                 not is_msol_trustee(trustee)
                 and (
                     trustee["name"].strip().casefold() == "unknown"
+                    or trustee.get("account_status") == "unknown"
                     or trustee["name"].strip().rsplit("\\", 1)[-1].casefold()
                     == "cisco_connector"
                     or trustee["sid"].upper() not in expected_dcsync_sids

@@ -82,11 +82,24 @@ ad-kit:
   remain visible.
 
 Previously saved expected trustee SIDs remain excluded for resolved trustees
-other than `Cisco_Connector`; the check no longer prompts for selections.
+other than `Cisco_Connector`.
 Rerunning `ad-kit enum` creates a new session and resets those saved selections.
 Unresolved trustees with both core rights are shown in the console table and
 retained in the finding with their SIDs, even if they were previously selected.
+Previously approved trustees with unknown LDAP account status also remain flagged.
 An unresolved SID does not necessarily indicate a deleted account.
+
+Enabled group managed service accounts (gMSAs) are identified as Microsoft Entra
+Cloud Sync candidates only when LDAP returns the gMSA object class and an
+`AADConnectProvisioningAgentCredentialStore/<account>` SPN matching their
+`sAMAccountName` without its trailing `$`. Names and descriptions alone do not
+qualify an account for exclusion. For each new candidate with the core replication
+rights, the operator is asked to confirm that it belongs to the deployed Cloud
+Sync service and that those rights are approved. The default answer is no.
+Approved SIDs are saved in the assessment session's `expected_dcsync_sids` list
+and recorded as observations. Declined candidates remain findings; unresolved
+identities and domain-wide `GenericAll` remain flagged and are not offered for
+approval. Full LDAP and DACL evidence is retained.
 
 Trustees named `MSOL_*` are automatically excluded. Microsoft Entra Connect
 express setup creates an `MSOL_`-prefixed Active Directory Domain Services (AD DS) Connector account, and password
