@@ -29,7 +29,7 @@ def integration_finding(finding: Finding) -> dict[str, str]:
         assets = _format_table(("Asset",), [(asset,) for asset in finding.affected_assets])
         description = "\n\n".join(part for part in (description, assets) if part)
     if finding.commentary_note and not finding.commentary_note_after_evidence:
-        note = "Note: " + format_paragraphs(finding.commentary_note).strip()
+        note = "**Note**: " + format_paragraphs(finding.commentary_note).strip()
         description = "\n\n".join(part for part in (description, note) if part)
     excerpts = format_commentary_excerpts(finding)
     description = "\n\n".join(part for part in (description, excerpts) if part)
@@ -41,7 +41,7 @@ def integration_finding(finding: Finding) -> dict[str, str]:
         evidence = format_evidence(finding, "")
         description = "\n\n".join(part for part in (description, evidence) if part)
     if finding.commentary_note and finding.commentary_note_after_evidence:
-        note = "Note: " + format_paragraphs(finding.commentary_note).strip()
+        note = "**Note**: " + format_paragraphs(finding.commentary_note).strip()
         description = "\n\n".join(part for part in (description, note) if part)
     if finding.technical_details:
         details = "#### Technical details\n\n" + format_paragraphs(finding.technical_details)

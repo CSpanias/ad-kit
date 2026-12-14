@@ -339,7 +339,7 @@ def test_share_table_and_finding_only_include_write_related_permissions(monkeypa
     json.reset()
     json.collect([finding])
     description = json.get_findings()[0]["description"]
-    assert "Note: No files were created or modified for this check." in description
+    assert "**Note**: No files were created or modified for this check." in description
     assert "suggesting files may be created there" in description
     assert "may allow the user to grant themselves write access" in description
     for export in (rendered, report, description):
@@ -419,7 +419,9 @@ def test_share_access_screenshot_shows_one_dc_and_one_host_sample(monkeypatch, t
 
 
 @pytest.mark.parametrize(("permissions", "expected"), [
+    (("READ", "WRITE"), True),
     (("WRITE (ACL)",), True),
+    (("WRITE (SUBDIR)",), True),
     (("READ",), False),
 ])
 def test_share_finding_single_share_or_none(monkeypatch, tmp_path, permissions, expected):
@@ -437,6 +439,7 @@ def test_share_finding_single_share_or_none(monkeypatch, tmp_path, permissions, 
         "host": "192.0.2.10", "signing": "[green]✓ Enabled[/green]",
         "smbv1": "[green]✓ Disabled[/green]", "null_auth": False,
         "anonymous_shares": None, "anonymous_users": None, "anonymous_incomplete": [],
+        "configuration_incomplete": ["configuration probe incomplete"],
     })
     monkeypatch.setattr(unauthenticated, "smb_share_access_check", lambda *_args: (
         [{"name": "share", "permissions": permissions}], []
@@ -452,7 +455,12 @@ def test_share_finding_single_share_or_none(monkeypatch, tmp_path, permissions, 
             markdown.format_paragraphs(finding.commentary_note)
         )
         assert finding.evidence_table is not None
-        assert finding.evidence_table.rows == [("192.0.2.10", "share", "WRITE (ACL)")]
+        assert finding.evidence_table.rows == [("192.0.2.10", "share", ", ".join(permissions))]
+        description = json.integration_finding(finding)["description"]
+        for permission in ("WRITE", "WRITE (ACL)", "WRITE (SUBDIR)"):
+            assert (f"`{permission}` indicates" in description) == (permission in permissions)
+        assert "could not be fully assessed" not in description
+        assert results.incomplete_count() > 0
     results.reset()
 
 

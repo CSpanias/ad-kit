@@ -40,7 +40,7 @@ from ad_kit.core.evidence_view import (
 )
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import CommentaryExcerpt, EvidenceTable, Finding, ScreenshotStep
-from ad_kit.core.findings import load_finding
+from ad_kit.core.findings import load_finding, load_finding_definition
 from ad_kit.core.util import (
     count_form,
     count_text,
@@ -1110,6 +1110,15 @@ def run_smb_checks(
     if writable_shares:
 
         finding = load_finding("smb", "SMB-004")
+        permission_notes = load_finding_definition("smb", "SMB-004")["permission_notes"]
+        reported_permissions = {
+            permission for _, share in writable_shares for permission in share["permissions"]
+        }
+        finding.commentary_note = "\n\n".join([
+            finding.commentary_note.strip(),
+            *(note for permission, note in permission_notes.items()
+              if permission in reported_permissions),
+        ])
         finding.commentary = finding.commentary.format(
             share_description=count_form(
                 len(writable_shares),
@@ -1153,9 +1162,10 @@ def run_smb_checks(
         "SMB-004": "Write-related SMB share permissions",
     }
     for finding in findings:
-        finding.commentary_note = "\n\n".join(filter(
-            None, (finding.commentary_note, assessment_note)
-        ))
+        if finding.id != "SMB-004":
+            finding.commentary_note = "\n\n".join(filter(
+                None, (finding.commentary_note, assessment_note)
+            ))
         finding.commentary_note_after_evidence = True
         if finding.id in {"SMB-001", "SMB-002"}:
             records = config_evidence
@@ -1223,9 +1233,13 @@ def run_smb_checks(
                 ))
         if finding.screenshot_steps:
             if finding.id != "SMB-004":
-                finding.commentary_evidence_intro = (
+                introduction = (
                     "The following summaries show a sample of the captured SMB results:"
                 )
+                if finding.id == "SMB-001":
+                    finding.commentary_excerpts_introduction = introduction
+                else:
+                    finding.commentary_evidence_intro = introduction
                 for step in finding.screenshot_steps:
                     output = (
                         step.output.replace(std_pass, "[REDACTED]") if std_pass else step.output

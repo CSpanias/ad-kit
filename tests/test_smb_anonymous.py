@@ -765,6 +765,11 @@ def test_smb_signing_finding_summarises_affected_systems(
         commentary = markdown.format_paragraphs(finding.commentary)
         assert expected.removesuffix(":") + "." in commentary
         assert "NTLM authentication" in commentary
+        description = markdown.format_finding_sections(finding)["Commentary"]
+        introduction = "The following summaries show a sample of the captured SMB results:"
+        assert f"\n\n{introduction}\n\n```text" in description
+        assert f"<p>{introduction}</p>" in html.render_html([finding])
+        assert "No NTLM relay attack was attempted." not in description
         assert sorted(finding.affected_assets) == sorted(unsigned)
         assert "Affected Assets" not in markdown.format_findings([finding])
         assert "Affected Assets" not in html.render_html([finding])
@@ -797,7 +802,7 @@ def test_smb_signing_finding_summarises_affected_systems(
         assert finding.screenshot_steps[0].table is None
         assert not finding.technical_details
         assert finding.commentary_note_after_evidence
-        assert "NTLM relay attack was attempted." in markdown.format_paragraphs(
+        assert "NTLM relay attack was attempted." not in markdown.format_paragraphs(
             finding.commentary_note
         )
         assert "one host could not be fully assessed" in finding.commentary_note
@@ -1166,7 +1171,7 @@ def test_smb_anonymous_note_follows_uniform_account_list_in_all_exports(monkeypa
         assert "- DC1\n- DC2" in rendered and "DC1 (513 users)" not in rendered
         assert rendered.index("- DC2") < rendered.index("**Note**: " + note)
         assert report.index("<li>DC2</li>") < report.index("<strong>Note</strong>: " + note)
-        assert description.index("- DC2") < description.index("Note: " + note)
+        assert description.index("- DC2") < description.index("**Note**: " + note)
         assert "No share names were observed" not in rendered
     finally:
         results.reset()

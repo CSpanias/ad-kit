@@ -17,7 +17,7 @@ from ad_kit.commands.checks import policy
 from ad_kit.core.checks import CheckEvidence, capture_check_evidence
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding
-from ad_kit.reporting import html
+from ad_kit.reporting import html, json
 
 
 def entry(name, flags):
@@ -110,8 +110,10 @@ def test_direct_password_queries_preserve_findings_and_evidence(
     note = " ".join(findings[0].commentary_note.split())
     assert "`userAccountControl` (UAC)" in commentary
     assert "shorter than the configured minimum, or even a blank password" in commentary
-    assert "Accounts with names ending in `$`" in commentary
-    assert "machine account passwords are typically managed by the operating system" in commentary
+    assert "Accounts with names ending in `$`" not in commentary
+    assert "machine account passwords are typically managed by the operating system" not in commentary
+    assert "The returned account names and flags identified" not in commentary
+    assert "Accounts with names ending in `$`" in note
     assert "does not establish the length of an account's current password" in note
     assert "whether it can authenticate with a blank password" in note
     assert findings[0].evidence_in_commentary
@@ -177,6 +179,10 @@ def test_password_not_required_screenshot_limits_accounts_only(
     assert "Accounts with names ending in `$`" in " ".join(
         finding.commentary_note.split()
     )
+    description = json.integration_finding(finding)["description"]
+    assert "**Note**: The flag does not establish" in description
+    assert description.count("Accounts with names ending in `$`") == 1
+    assert "The returned account names and flags identified" not in description
     assert "secret" not in step.output
     assert step.table is None and step.wide and not step.wrap
     assert not step.highlighted_rows
