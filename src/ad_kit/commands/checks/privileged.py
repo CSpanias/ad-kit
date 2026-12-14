@@ -1435,9 +1435,10 @@ def run_coercion_checks(
             ))
             if std_pass:
                 output = output.replace(std_pass, "[REDACTED]")
-            findings[0].commentary_evidence_intro = (
-                "The captured command and a sample of the NetExec results were:"
-            )
-            findings[0].commentary_excerpts.append(CommentaryExcerpt("", output, "bash"))
+            findings[0].commentary_excerpts.append(CommentaryExcerpt(
+                "The captured command and a sample of the NetExec results were:",
+                output,
+                "bash",
+            ))
 
     record_findings(findings)

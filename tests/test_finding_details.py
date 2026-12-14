@@ -1557,6 +1557,10 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, host_count, 
     if host_count:
         excerpt, = recorded[0].commentary_excerpts
         assert excerpt.language == "bash"
+        introduction = "The captured command and a sample of the NetExec results were:"
+        description = integration_finding(recorded[0])["description"]
+        assert f"could be reached and bound to.\n\n{introduction}\n\n```bash" in description
+        assert f"<p>{introduction}</p>" in render_html(recorded)
         assert "$ nxc" in excerpt.output and "DC1 VULNERABLE" in excerpt.output
         assert "DC2 VULNERABLE" not in excerpt.output
         assert "password" not in excerpt.output
