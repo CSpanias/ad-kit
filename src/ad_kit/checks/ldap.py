@@ -430,7 +430,7 @@ def _cbt_bind(
         connection.login(user=username, password=password, domain=domain)
         return "success", "bind succeeded"
     except _ERRORS as exc:
-        message = f"{type(exc).__name__}: {exc}"
+        message = escape_evidence_value(f"{type(exc).__name__}: {exc}")
         if isinstance(exc, LDAPSessionError):
             if _diagnostic(str(exc), "80090346"):
                 return "cbt-rejected", message

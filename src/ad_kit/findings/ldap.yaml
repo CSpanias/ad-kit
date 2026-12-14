@@ -65,13 +65,11 @@ LDAP-002:
   commentary: |
     Lightweight Directory Access Protocol (LDAP) is used to authenticate
     clients and access directory information in Active Directory environments.
-    LDAP channel binding helps verify that supported authentication is tied to
-    the specific Transport Layer Security (TLS) connection over which it occurs.
 
-    Lightweight Directory Access Protocol (LDAP) channel binding links
-    supported authentication attempts to the specific Transport Layer Security
-    (TLS) connection over which they occur. This helps a domain controller (DC)
-    distinguish an authentication attempt made over the original secure
+    LDAP channel binding links supported authentication attempts to the
+    specific Transport Layer Security (TLS) connection over which they occur.
+    This helps a domain controller (DC) distinguish an authentication attempt
+    made over the original secure
     connection from one relayed over a different connection.
 
     When channel binding is not enforced, an attacker who can obtain or

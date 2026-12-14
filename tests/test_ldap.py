@@ -300,7 +300,9 @@ def test_channel_binding_interprets_both_probe_responses(monkeypatch, first, sec
 
 @pytest.mark.parametrize(("message", "expected"), [
     ("invalidCredentials: data 80090346", "cbt-rejected"),
+    ("invalidCredentials: data 80090346, v4563\x00", "cbt-rejected"),
     ("invalidCredentials: data 52e", "invalid-credentials"),
+    ("invalidCredentials: data 52e, v4563\x00", "invalid-credentials"),
     ("invalidCredentials: data 533", "unknown"),
 ])
 def test_cbt_bind_classifies_ldap_errors_and_closes(monkeypatch, message, expected):
@@ -313,7 +315,10 @@ def test_cbt_bind_classifies_ldap_errors_and_closes(monkeypatch, message, expect
     )
 
     assert status == expected
-    assert message in response
+    assert message.rstrip("\x00") in response
+    assert "\x00" not in response
+    if message.endswith("\x00"):
+        assert response.endswith(r"\x00")
     assert connection.channel_binding_value == b"1123456789abcdef"
     assert connection.closed
 
