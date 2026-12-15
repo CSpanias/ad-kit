@@ -1,3 +1,4 @@
+import ast
 import re
 import shlex
 
@@ -838,14 +839,28 @@ def run_delegation_checks(
             ),
             new_card=True, wide=True, wrap=False,
         ))
-        if finding.id == "DELEG-001":
-            finding.show_evidence = False
-            finding.show_excerpts_when_evidence_hidden = True
-        else:
-            finding.commentary_evidence_intro = (
-                "A summary of the captured LDAP delegation results was:"
-            )
-        finding.commentary_excerpts.append(CommentaryExcerpt("", "\n".join(lines), "text"))
+        if finding.id in {"DELEG-002", "DELEG-003"}:
+            targets = []
+            for row in evidence_table.rows:
+                if finding.id == "DELEG-003" and "Protocol Transition" not in row[1]:
+                    continue
+                selected = select_ldap_objects(
+                    delegation_evidence.stdout, "sAMAccountName",
+                    [row[0].rsplit("\\", 1)[-1]], limit=1, keep_header=False,
+                )
+                for line in selected.splitlines():
+                    key, separator, value = line.strip().partition(": ")
+                    if separator and key.casefold() == "msds-allowedtodelegateto":
+                        target = ast.literal_eval(value)
+                        if not isinstance(target, str):
+                            raise ValueError("Invalid delegation target in LDAP evidence.")
+                        targets.append((row[0], redact(target)))
+            if targets:
+                finding.additional_evidence_tables.append(EvidenceTable(
+                    "The following delegation targets were reported:",
+                    ("Account", "Delegation Target"),
+                    targets,
+                ))
     record_findings(findings)
 
 def _table_names(finding) -> list[str]:

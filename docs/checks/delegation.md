@@ -46,6 +46,9 @@ distinguishes configuration from demonstrated impersonation and retains
 captured enumeration errors. Remediation uses a direct introduction followed
 by action bullets, with descriptively labelled references.
 
+The commentary lists affected accounts or relationships and, where available,
+delegation targets. It does not repeat sampled LDAP output in a code block.
+
 Screenshot evidence uses compact captured-output cards rather than tables,
 showing up to five accounts or principal-to-resource references. Relevant
 delegation types, privileged groups, and captured account flags or target
