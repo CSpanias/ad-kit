@@ -73,7 +73,9 @@ credential management must be assessed in context.
 The finding's commentary, recommendations, and references are selected for
 the settings below the ad-kit baseline; compliant or unknown settings do not
 produce recommendations. Commentary explains each flagged setting and its
-potential impact. For a short minimum password age, it explains password
+potential impact. PASS-001 reports minimum password age in days, matching the
+Microsoft setting; intervals shorter than one day are reported as less than
+one day. For a short minimum password age, it explains password
 cycling in the context of that policy's reported password history. Review the
 baseline and each finding in the context of the organisation's requirements
 and other password controls.

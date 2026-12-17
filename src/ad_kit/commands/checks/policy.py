@@ -455,6 +455,20 @@ def run_password_policy_checks(
             else value if setting == "minimum_length"
             else prose_value(value)
         }
+        if setting == "minimum_age":
+            age_minutes = duration_to_minutes(value)
+            if age_minutes is not None:
+                age_days, remaining_minutes = divmod(age_minutes, 1440)
+                if age_minutes == 0:
+                    format_values["value"] = "zero days"
+                elif age_days == 0:
+                    format_values["value"] = "less than one day"
+                elif remaining_minutes:
+                    format_values["value"] = (
+                        f"{count_form(age_days, 'day', 'days')} and less than one day"
+                    )
+                else:
+                    format_values["value"] = count_form(age_days, "day", "days")
         if setting == "minimum_length":
             format_values["character_word"] = count_form(int(value), "character", "characters")
         elif setting == "password_history":

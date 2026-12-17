@@ -1436,7 +1436,7 @@ def test_zero_pso_minimum_age_is_reported_as_exact_value(monkeypatch):
     values, _ = _assess_policy()
     findings, incomplete = _run_policy(monkeypatch, values)
     assert not incomplete
-    assert "Minimum password age was 0 minutes" in _policy_commentary(findings[0])
+    assert "Minimum password age was zero days" in _policy_commentary(findings[0])
     assert findings[0].remediation.startswith(
         "Review the affected fine-grained password policies against "
     )
@@ -1710,7 +1710,7 @@ def test_minimum_age_below_baseline_reports_actual_value(monkeypatch):
     values, assessed = _assess_policy(minimum_age="30 minutes")
     assert assessed["minimum_age"].startswith("[red]")
     findings, _ = _run_policy(monkeypatch, values)
-    assert "Minimum password age was 30 minutes" in _policy_commentary(findings[0])
+    assert "Minimum password age was less than one day" in _policy_commentary(findings[0])
     assert any("minimum-password-age" in url for url in findings[0].references)
 
 
