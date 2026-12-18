@@ -539,15 +539,20 @@ def run_check(
                 raise CheckExecutionError(
                     name, display_command, stderr="Kerberos clock skew; check time on the DC."
                 )
-            print_warning(
-                f"Kerberos clock skew detected for {kerberos_dc}. Synchronizing changes "
-                "this machine's clock using unauthenticated DC time and may affect other services."
-            )
-            console.print()
-            sync_clock = typer.confirm(
-                "Synchronize this machine's clock and retry once?", default=False
-            )
-            console.print()
+            was_quiet = console.quiet
+            console.quiet = False
+            try:
+                print_warning(
+                    f"Kerberos clock skew detected for {kerberos_dc}. Synchronizing changes "
+                    "this machine's clock using unauthenticated DC time and may affect other services."
+                )
+                console.print()
+                sync_clock = typer.confirm(
+                    "Synchronize this machine's clock and retry once?", default=False
+                )
+                console.print()
+            finally:
+                console.quiet = was_quiet
             if not sync_clock:
                 raise CheckExecutionError(
                     name, display_command, stderr="Kerberos clock skew; synchronization declined."

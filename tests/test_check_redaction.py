@@ -2,12 +2,15 @@ import io
 import struct
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 
 import pytest
 from rich.console import Console
+from rich.file_proxy import FileProxy
 
-from ad_kit.core import checks
+from ad_kit.commands import check
+from ad_kit.core import checks, util
+from ad_kit.core import console as console_helpers
 from ad_kit.core.exceptions import CheckExecutionError
 
 
@@ -42,6 +45,97 @@ def test_kerberos_skew_prompts_and_retries_with_evidence(monkeypatch, tmp_path, 
     evidence = (tmp_path / "evidence" / "pre2k.txt").read_text(encoding="utf-8")
     assert "KRB_AP_ERR_SKEW" in evidence and "success" in evidence
     assert "secret" not in evidence
+
+
+@pytest.mark.parametrize("answer", ["n", "y"])
+def test_kerberos_skew_prompt_is_visible_during_quiet_progress(monkeypatch, tmp_path, answer):
+    output = io.StringIO()
+    console = Console(file=output, force_terminal=False)
+    console.quiet = True
+    proxy = FileProxy(console, io.StringIO())
+    prompts = []
+    calls = []
+    synced = []
+
+    def run(command, **_kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(
+            command, 0, stdout="KRB_AP_ERR_SKEW" if len(calls) == 1 else "success", stderr=""
+        )
+
+    class Input(io.StringIO):
+        def isatty(self):
+            return True
+
+        def readline(self, *args):
+            prompts.append(output.getvalue())
+            return super().readline(*args)
+
+    monkeypatch.setattr(checks, "console", console)
+    monkeypatch.setattr(console_helpers, "console", console)
+    monkeypatch.setattr(checks, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(checks.subprocess, "run", run)
+    monkeypatch.setattr(sys, "stdin", Input(answer + "\n"))
+    monkeypatch.setattr(checks, "_sync_clock_to_dc", synced.append)
+
+    with redirect_stdout(proxy):
+        if answer == "n":
+            with pytest.raises(CheckExecutionError, match="synchronization declined"):
+                checks.run_check(
+                    "kerberoast", ["tool"], kerberos_dc="192.0.2.10", show_progress=False
+                )
+        else:
+            assert checks.run_check(
+                "kerberoast", ["tool"], kerberos_dc="192.0.2.10", show_progress=False
+            ) == "success"
+
+    assert "Kerberos clock skew detected" in prompts[0]
+    assert "Synchronize this machine's clock and retry once?" in prompts[0]
+    assert synced == (["192.0.2.10"] if answer == "y" else [])
+    assert console.quiet is True
+
+
+def test_kerberos_skew_prompt_is_visible_during_check_progress(monkeypatch, tmp_path):
+    output = io.StringIO()
+    console = Console(file=output, force_terminal=True, width=200)
+    ui = Console(file=output, force_terminal=True, width=200)
+    seen = []
+
+    class Input(io.StringIO):
+        def isatty(self):
+            return True
+
+        def readline(self, *args):
+            seen.append(output.getvalue())
+            return super().readline(*args)
+
+    monkeypatch.setattr(sys, "stdin", Input("n\n"))
+    monkeypatch.setattr(check, "console", console)
+    monkeypatch.setattr(check, "ui", ui)
+    monkeypatch.setattr(checks, "console", console)
+    monkeypatch.setattr(console_helpers, "console", console)
+    monkeypatch.setattr(util, "console", console)
+    monkeypatch.setattr(checks, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        checks.subprocess, "run",
+        lambda command, **_kwargs: subprocess.CompletedProcess(
+            command, 1, stdout="KRB_AP_ERR_SKEW", stderr=""
+        ),
+    )
+    check.results.reset()
+    try:
+        with redirect_stdout(output):
+            with check._tracking(1):
+                check._run_step(
+                    "kerberoast",
+                    lambda: checks.run_check("kerberoast", ["tool"], kerberos_dc="192.0.2.10"),
+                    None,
+                )
+    finally:
+        check.results.reset()
+
+    assert "Kerberos clock skew detected" in seen[0]
+    assert "Synchronize this machine's clock and retry once?" in seen[0]
 
 
 @pytest.mark.parametrize("case", ["declined", "noninteractive", "sync-failed", "retry-skew"])

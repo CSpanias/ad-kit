@@ -3,7 +3,9 @@ import types
 from contextlib import nullcontext
 
 import pytest
+import typer
 from rich.console import Console
+from typer.testing import CliRunner
 
 from ad_kit.commands import check
 from ad_kit.commands.checks import credentials
@@ -305,6 +307,22 @@ def test_declined_credentials_skip_dependent_checks_without_prompting(monkeypatc
         assert credentials.domain_admin_available() is False
         with pytest.raises(CheckExecutionError):
             credentials.authenticate_standard_user()
+
+
+def test_declined_domain_admin_prompt_is_separated_from_check_output(monkeypatch):
+    monkeypatch.setattr(check, "_credential_batch", _real_batch)
+    monkeypatch.setattr(check, "ui", Console(force_terminal=False, width=200))
+    app = typer.Typer()
+
+    @app.command()
+    def run():
+        with check._credential_batch(["dns"]):
+            check.ui.print("! ldap  coverage gap")
+
+    result = CliRunner().invoke(app, input="n\nn\n")
+
+    assert result.exit_code == 0
+    assert "[Y/n]: n\n\n! ldap  coverage gap" in result.output
 
 
 def test_check_summary_marks_findings(monkeypatch):
