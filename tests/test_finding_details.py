@@ -1,4 +1,5 @@
 import io
+import socket
 import struct
 from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
@@ -1281,6 +1282,7 @@ def test_privileged_groups_resolve_nested_and_primary_members(monkeypatch, tmp_p
         def __init__(self):
             self.searches = []
             self.closed = False
+            self._socket = SimpleNamespace(settimeout=lambda _timeout: None)
 
         def login(self, **kwargs):
             pass
@@ -1336,6 +1338,8 @@ def test_privileged_group_search_failure_is_incomplete_and_redacted(monkeypatch,
     monkeypatch.setattr(privileged_helpers, "require_session", lambda: {"domain": "example.test"})
 
     class Connection:
+        _socket = SimpleNamespace(settimeout=lambda _timeout: None)
+
         def login(self, **kwargs):
             pass
 
@@ -1358,6 +1362,43 @@ def test_privileged_group_search_failure_is_incomplete_and_redacted(monkeypatch,
     assert connection.closed
 
 
+@pytest.mark.parametrize("stage", ["authentication", "search"])
+def test_privileged_group_ldap_timeout_is_reported(monkeypatch, tmp_path, stage):
+    monkeypatch.setattr(privileged_helpers, "require_session", lambda: {"domain": "example.test"})
+    monkeypatch.setattr(privileged_helpers, "_LDAP_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(privileged_helpers, "get_evidence_dir", lambda: tmp_path)
+    client, server = socket.socketpair()
+
+    class Connection:
+        _socket = client
+        closed = False
+
+        def login(self, **kwargs):
+            if stage == "authentication":
+                self._socket.recv(1)
+
+        def search(self, **kwargs):
+            self._socket.recv(1)
+
+        def close(self):
+            self._socket.close()
+            self.closed = True
+
+    connection = Connection()
+    monkeypatch.setattr(privileged_helpers, "LDAPConnection", lambda *_args, **_kwargs: connection)
+    monkeypatch.setattr(privileged_helpers, "verify_ldap_identity", lambda *_args: "u:EXAMPLE\\user")
+    try:
+        with pytest.raises(CheckExecutionError, match="timed out after"):
+            privileged_helpers.get_privileged_group_members("dc", "user", "secret")
+    finally:
+        server.close()
+
+    assert connection.closed
+    evidence = (tmp_path / "privileged-groups.txt").read_text(encoding="utf-8")
+    assert stage in evidence and "timed out after" in evidence
+    assert "secret" not in evidence
+
+
 @pytest.mark.parametrize("failure", ["identity", "badmember", "unexpected", "duplicate"])
 def test_privileged_groups_reject_unverifiable_results(monkeypatch, tmp_path, failure):
     monkeypatch.setattr(privileged_helpers, "require_session", lambda: {"domain": "example.test"})
@@ -1365,6 +1406,7 @@ def test_privileged_groups_reject_unverifiable_results(monkeypatch, tmp_path, fa
 
     class Connection:
         closed = False
+        _socket = SimpleNamespace(settimeout=lambda _timeout: None)
 
         def login(self, **kwargs):
             pass
@@ -1406,6 +1448,8 @@ def test_privileged_groups_escape_filters_and_fall_back_to_dn(monkeypatch, tmp_p
     member_dn = r"CN=Unknown\*User,DC=example,DC=test"
 
     class Connection:
+        _socket = SimpleNamespace(settimeout=lambda _timeout: None)
+
         def login(self, **kwargs):
             pass
 

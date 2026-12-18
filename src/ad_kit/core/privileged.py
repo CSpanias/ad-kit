@@ -46,6 +46,7 @@ PRIVILEGED_GROUPS = (
 )
 
 _EVIDENCE_NAME = "privileged-groups"
+_LDAP_TIMEOUT_SECONDS = 30
 # OID for the LDAP_MATCHING_RULE_IN_CHAIN rule; applied to memberOf so AD walks
 # the full nested-group chain server-side instead of returning only direct members.
 _NESTED_MATCH_RULE = "1.2.840.113556.1.4.1941"
@@ -138,15 +139,21 @@ def get_privileged_group_members_with_types(
         "and primary-group members",
     ]
     connection = None
+    stage = "connection"
     try:
         base_dn = domain_base_dn(domain)
         connection = LDAPConnection(f"ldap://{domain}", baseDN=base_dn, dstIp=dc_ip)
+        # Impacket does not expose a timeout for its LDAP socket.
+        connection._socket.settimeout(_LDAP_TIMEOUT_SECONDS)
+        stage = "authentication"
         connection.login(user=username, password=password, domain=domain)
         identity = verify_ldap_identity(connection, username)
         evidence.append(f"Bind response: authenticated as {ascii(identity)}")
 
         def search(search_filter: str, attributes: list[str], *, base: str = base_dn,
                    scope: int = 2) -> list[SearchResultEntry]:
+            nonlocal stage
+            stage = f"LDAP search ({search_filter})"
             evidence.append(
                 f"Search base: {ascii(base)}; filter: {ascii(search_filter)}; "
                 f"attributes: {', '.join(attributes)}"
@@ -229,7 +236,12 @@ def get_privileged_group_members_with_types(
                     for member in members
                 )
     except (LDAPSessionError, OSError, SSL.Error, EOFError, PyAsn1Error, ValueError) as exc:
-        message = str(exc).replace(password, "[REDACTED]") if password else str(exc)
+        if isinstance(exc, TimeoutError):
+            message = f"Privileged group {stage} timed out after {_LDAP_TIMEOUT_SECONDS} seconds."
+        else:
+            message = str(exc)
+        if password:
+            message = message.replace(password, "[REDACTED]")
         evidence.append(f"Error: {type(exc).__name__}: {message}")
         output = "\n".join(evidence)
         if password:

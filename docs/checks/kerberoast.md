@@ -33,7 +33,8 @@ groups, querying the monitored groups together.
 The results table lists each affected account once and adds a Privileged
 Group column when direct, nested, or primary-group membership is identified.
 If membership cannot be assessed, it is shown as unknown and recorded as
-incomplete; the account finding is retained.
+incomplete; the account finding is retained. The privileged-group LDAP socket
+uses a 30-second timeout for each response after the connection is established.
 
 Finding commentary includes the redacted captured command and a summary of SPN
 entries. Up to five affected accounts are shown in full; for more than five,
