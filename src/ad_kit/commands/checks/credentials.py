@@ -28,6 +28,11 @@ def domain_admin_available() -> bool | None:
     return (_preset_da is not None) if _batch else None
 
 
+def standard_user_available() -> bool | None:
+    """Return whether Standard User credentials can be used; None outside batch mode."""
+    return (_preset_std is not None) if _batch else None
+
+
 def authenticate_standard_user(*, trailing_blank: bool = True) -> str:
     """
     Prompt for and validate Standard User credentials.

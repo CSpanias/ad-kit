@@ -33,6 +33,7 @@ from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
 from ad_kit.core.util import (
+    ensure_assessment_session,
     escape_evidence_value,
     parallel_items,
     require_session,
@@ -585,7 +586,10 @@ def _check_controller(
 
 def ldap_check() -> tuple[list[LDAPResult], list[Finding]]:
     """Check each discovered Domain Controller and aggregate findings."""
-    session = require_session()
+    try:
+        session = require_session()
+    except (RuntimeError, ValueError, OSError):
+        session = ensure_assessment_session()
     domain = session.get("domain")
     if not isinstance(domain, str) or not re.fullmatch(
         r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", domain.rstrip(".")

@@ -79,3 +79,22 @@ def test_missing_inventory_does_not_prevent_other_checks(monkeypatch, tmp_path):
     assert "missing inventory" in (tmp_path / "ad-kit_findings_smb_ldap.html").read_text(
         encoding="utf-8"
     )
+
+
+def test_unauthenticated_checks_do_not_request_standard_password(monkeypatch):
+    confirms = []
+    monkeypatch.setattr(
+        check.typer,
+        "confirm",
+        lambda *args, **kwargs: confirms.append(args[0]) or True,
+    )
+    monkeypatch.setattr(
+        check,
+        "authenticate_standard_user",
+        lambda **_kwargs: pytest.fail("Standard User authentication should not be requested"),
+    )
+
+    with check._credential_batch(["ldap", "smb", "asreproast"]):
+        pass
+
+    assert confirms == []

@@ -45,6 +45,7 @@ from ad_kit.core.util import (
     count_form,
     count_text,
     escape_evidence_value,
+    ensure_assessment_session,
     get_artefacts_dir,
     parallel_items,
     progress,
@@ -55,7 +56,7 @@ from ad_kit.core.util import (
 )
 from ad_kit.reporting.results import record_findings, record_incomplete
 
-from .credentials import authenticate_standard_user
+from .credentials import authenticate_standard_user, standard_user_available
 
 _SCREENSHOT_LIMIT = 5
 
@@ -828,10 +829,18 @@ def run_smb_checks(
         needed.
     """
 
-    session_data = require_session()
-    require_collected_data(
-        session_data, "domain_computers_exported", "Domain computer"
-    )
+    try:
+        session_data = require_session()
+    except (RuntimeError, ValueError, OSError):
+        session_data = ensure_assessment_session()
+    if session_data.get("session_source") != "check-fallback":
+        require_collected_data(
+            session_data, "domain_computers_exported", "Domain computer"
+        )
+    try:
+        hosts = load_domain_computers()
+    except (FileNotFoundError, OSError):
+        hosts = load_dc_hostnames()
 
     findings = []
 
@@ -843,7 +852,7 @@ def run_smb_checks(
     anonymous_failed_hosts = []
 
     hosts, no_dns_hosts, dns_errors = filter_hosts_without_dns(
-        load_domain_computers(), session_data["dc_ip"], session_data.get("domain", "")
+        hosts, session_data["dc_ip"], session_data.get("domain", "")
     )
     for host, error in dns_errors:
         record_incomplete("SMB DNS lookup", host, error, notify=False)
@@ -1100,7 +1109,7 @@ def run_smb_checks(
     share_checks_run = False
     if hosts:
         if standard_user:
-            if std_pass is None:
+            if std_pass is None and standard_user_available() is None:
                 try:
                     console.print()
                     std_pass = authenticate_standard_user(trailing_blank=False)
@@ -1408,8 +1417,12 @@ def run_asreproast_checks(
     group membership.
     """
 
-    session_data = require_session()
-    require_collected_data(session_data, "domain_users_exported", "Domain user")
+    try:
+        session_data = require_session()
+    except (RuntimeError, ValueError, OSError):
+        session_data = ensure_assessment_session()
+    if session_data.get("session_source") != "check-fallback":
+        require_collected_data(session_data, "domain_users_exported", "Domain user")
 
     print_section("AS-REP Roasting")
 
@@ -1477,36 +1490,37 @@ def run_asreproast_checks(
     record_findings(findings)
     groups: dict[str, list[str]] | None = {}
     if asrep_results["accounts"]:
-        try:
-            if std_pass is None:
-                console.print()
-                std_pass = authenticate_standard_user()
-
-            with progress(
-                "Checking AS-REP roastable accounts for privileged group "
-                "membership..."
-            ):
-                groups, privileged_findings = (
-                    asreproast_privileged_check(
-                        session_data["dc_ip"],
-                        asrep_results["accounts"],
-                        session_data["standard_user"],
-                        std_pass,
+        if std_pass is None and standard_user_available() is None:
+            console.print()
+            std_pass = authenticate_standard_user()
+        if std_pass is not None:
+            try:
+                with progress(
+                    "Checking AS-REP roastable accounts for privileged group "
+                    "membership..."
+                ):
+                    groups, privileged_findings = (
+                        asreproast_privileged_check(
+                            session_data["dc_ip"],
+                            asrep_results["accounts"],
+                            session_data["standard_user"],
+                            std_pass,
+                        )
                     )
-                )
-            for finding in privileged_findings:
-                add_asrep_evidence(finding)
-            record_findings(privileged_findings)
-        except CheckExecutionError as exc:
-            record_incomplete("AS-REP privileged membership", "", str(exc))
+                for finding in privileged_findings:
+                    add_asrep_evidence(finding)
+                record_findings(privileged_findings)
+            except CheckExecutionError as exc:
+                record_incomplete("AS-REP privileged membership", "", str(exc))
+                groups = None
+                for finding in findings:
+                    finding.commentary_note = "\n\n".join(filter(None, (
+                        finding.commentary_note,
+                        "Privileged group membership could not be fully assessed; see the "
+                        "assessment's incomplete-check results.",
+                    )))
+        else:
             groups = None
-            for finding in findings:
-                finding.commentary_note = "\n\n".join(filter(None, (
-                    finding.commentary_note,
-                    "Privileged group membership could not be fully assessed; see the "
-                    "assessment's incomplete-check results.",
-                )))
-
     console.print(account_group_table(asrep_results["accounts"], groups))
 
     return std_pass

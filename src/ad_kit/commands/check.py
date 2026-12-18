@@ -23,7 +23,11 @@ from rich.table import Table
 from ad_kit.checks.ldap import ldap_connection_scope
 from ad_kit.core.console import console as console
 from ad_kit.core.exceptions import ADKitError
-from ad_kit.core.util import count_form, get_artefacts_dir, require_session
+from ad_kit.core.util import (
+    count_form,
+    get_artefacts_dir,
+    require_session,
+)
 from ad_kit.reporting import results
 
 from .checks.credentials import (
@@ -218,7 +222,8 @@ def _credentials_panel(modules: list[str], std_checks: list[str], da_checks: lis
 @contextmanager
 def _credential_batch(modules: list[str]) -> Iterator[None]:
     """Ask once for the credentials the selected checks may need."""
-    std_checks = [m for m in modules if m != "ldap"]
+    unauthenticated_optional = {"ldap", "smb", "asreproast"}
+    std_checks = [m for m in modules if m not in unauthenticated_optional]
     da_checks = [m for m in modules if m in _DA_CHECKS]
     std_pass: str | None = None
     da: tuple[str, str] | None = None
@@ -368,6 +373,8 @@ def _export_domain(csacyber: bool) -> str | None:
             "SureFormat export requires a domain in session metadata. Run 'ad-kit enum'."
         )
     return domain.strip()
+
+
 
 
 @ldap_connection_scope()

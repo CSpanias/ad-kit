@@ -84,6 +84,47 @@ def save_session(
     )
 
 
+def ensure_assessment_session() -> dict:
+    """Prompt for a DC and create minimal session metadata when enum was not run."""
+    try:
+        return require_session()
+    except (RuntimeError, ValueError, OSError):
+        pass
+
+    dc_ip_prompt = typer.prompt("Domain Controller IP Address")
+    try:
+        dc_ip = str(ipaddress.ip_address(dc_ip_prompt.strip()))
+    except ValueError as exc:
+        raise ValueError("A valid Domain Controller IP address is required.") from exc
+
+    from ad_kit.commands.enum import identify_domain_controller
+
+    try:
+        dc_hostname, domain = identify_domain_controller(dc_ip)
+        dc_fqdn = f"{dc_hostname}.{domain}"
+    except (RuntimeError, OSError, ValueError):
+        domain = typer.prompt("Active Directory domain").strip().rstrip(".")
+        dc_fqdn = dc_ip
+
+    session = {
+        "domain": domain,
+        "dc_ip": dc_ip,
+        "dc_hostname": dc_fqdn,
+        "dc_ips": [dc_ip],
+        "dc_hostnames": [dc_fqdn],
+        "domain_users_exported": False,
+        "domain_computers_exported": False,
+        "session_source": "check-fallback",
+    }
+    save_session(session)
+    artefacts_dir = get_artefacts_dir()
+    (artefacts_dir / "dc-hostnames.txt").write_text(
+        dc_fqdn + "\n",
+        encoding="utf-8",
+    )
+    return session
+
+
 def generate_scp_command(
     files: list[Path],
     *,
