@@ -83,6 +83,12 @@ def test_missing_inventory_does_not_prevent_other_checks(monkeypatch, tmp_path):
 
 def test_unauthenticated_checks_do_not_request_standard_password(monkeypatch):
     confirms = []
+    ensured = []
+    monkeypatch.setattr(
+        check,
+        "ensure_assessment_session",
+        lambda: ensured.append(True) or {},
+    )
     monkeypatch.setattr(
         check.typer,
         "confirm",
@@ -98,3 +104,4 @@ def test_unauthenticated_checks_do_not_request_standard_password(monkeypatch):
         pass
 
     assert confirms == []
+    assert ensured == [True]

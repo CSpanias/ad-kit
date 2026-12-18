@@ -241,6 +241,21 @@ def test_asreproast_finding_counts_use_correct_grammar(monkeypatch, tmp_path, co
     )
 
 
+def test_asreproast_without_enum_uses_all_accounts(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(asreproast, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        asreproast,
+        "run_check",
+        lambda _name, args, **_kwargs: seen.append(args),
+    )
+
+    asreproast.asreproast_check("192.0.2.1", "example.test")
+
+    assert "-usersfile" not in seen[0]
+    assert "-all" in seen[0]
+
+
 def test_asreproast_captured_output_redacts_hashes(monkeypatch, tmp_path):
     (tmp_path / "domain-users-filtered.txt").write_text("alice\n", encoding="utf-8")
     (tmp_path / "asreproastable-users.txt").write_text(

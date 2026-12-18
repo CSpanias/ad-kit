@@ -87,7 +87,19 @@ def save_session(
 def ensure_assessment_session() -> dict:
     """Prompt for a DC and create minimal session metadata when enum was not run."""
     try:
-        return require_session()
+        session = require_session()
+        dc_ip = session.get("dc_ip")
+        dc_hostname = session.get("dc_hostname")
+        if (
+            isinstance(dc_ip, str)
+            and dc_ip.strip()
+            and isinstance(dc_hostname, str)
+            and dc_hostname.strip()
+        ):
+            dc_file = get_artefacts_dir() / "dc-hostnames.txt"
+            if not dc_file.is_file():
+                dc_file.write_text(dc_hostname.strip() + "\n", encoding="utf-8")
+        return session
     except (RuntimeError, ValueError, OSError):
         pass
 

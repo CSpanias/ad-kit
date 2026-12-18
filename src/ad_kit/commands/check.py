@@ -25,6 +25,7 @@ from ad_kit.core.console import console as console
 from ad_kit.core.exceptions import ADKitError
 from ad_kit.core.util import (
     count_form,
+    ensure_assessment_session,
     get_artefacts_dir,
     require_session,
 )
@@ -223,6 +224,11 @@ def _credentials_panel(modules: list[str], std_checks: list[str], da_checks: lis
 def _credential_batch(modules: list[str]) -> Iterator[None]:
     """Ask once for the credentials the selected checks may need."""
     unauthenticated_optional = {"ldap", "smb", "asreproast"}
+    if unauthenticated_optional.intersection(modules):
+        try:
+            ensure_assessment_session()
+        except (ADKitError, OSError, ValueError, RuntimeError) as exc:
+            ui.print(f"[yellow]![/yellow] {exc}")
     std_checks = [m for m in modules if m not in unauthenticated_optional]
     da_checks = [m for m in modules if m in _DA_CHECKS]
     std_pass: str | None = None

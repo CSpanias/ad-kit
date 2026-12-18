@@ -72,31 +72,25 @@ def asreproast_check(
         / "domain-users-filtered.txt"
     )
 
-    if not users_file.exists():
-
-        raise RuntimeError(
-            "Filtered domain user list not found. Run 'ad-kit enum' before "
-            "executing AS-REP roasting checks."
-        )
-
     output_file = (
         get_artefacts_dir()
         / "asreproastable-users.txt"
     )
 
-    run_check(
-        "asreproast",
-        [
-            "GetNPUsers.py",
-            f"{domain}/",
-            "-dc-ip", dc_ip,
-            "-format", "hashcat",
-            "-outputfile", str(output_file),
-            "-usersfile", str(users_file),
-            "-no-pass",
-        ],
-        kerberos_dc=dc_ip,
-    )
+    args = [
+        "GetNPUsers.py",
+        f"{domain}/",
+        "-dc-ip", dc_ip,
+        "-format", "hashcat",
+        "-outputfile", str(output_file),
+        "-no-pass",
+    ]
+    if users_file.is_file():
+        args.extend(["-usersfile", str(users_file)])
+    else:
+        args.append("-all")
+
+    run_check("asreproast", args, kerberos_dc=dc_ip)
 
     if not output_file.exists():
 
