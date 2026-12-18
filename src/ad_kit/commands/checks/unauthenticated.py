@@ -44,8 +44,8 @@ from ad_kit.core.findings import load_finding, load_finding_definition
 from ad_kit.core.util import (
     count_form,
     count_text,
-    escape_evidence_value,
     ensure_assessment_session,
+    escape_evidence_value,
     get_artefacts_dir,
     parallel_items,
     progress,
