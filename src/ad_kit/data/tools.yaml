@@ -57,9 +57,7 @@ rusthound:
   description: BloodHound data collector
 
 kerbrute:
-  installer: github_release
-  repo: CSpanias/kerbrute
-  asset_pattern: linux_amd64
-  binary_name: kerbrute
-  check_command: kerbrute
+  installer: uv
+  source: git+https://github.com/CSpanias/kerbrute-python
+  check_command: kerbrute-python
   description: Kerberos enumeration toolkit

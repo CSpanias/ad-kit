@@ -11,17 +11,18 @@ from ad_kit.commands.tools import install as install_commands
 from ad_kit.core.exceptions import InstallationError
 from ad_kit.installers import github, uv
 from ad_kit.models import Tool
+from ad_kit.registry import ToolRegistry
 
 
 def release_tool():
     return Tool(
-        name="kerbrute",
+        name="rusthound",
         installer="github_release",
-        description="Kerberos enumeration",
-        repo="CSpanias/kerbrute",
-        asset_pattern="linux_amd64",
-        binary_name="kerbrute",
-        check_command="kerbrute",
+        description="BloodHound data collector",
+        repo="g0h4n/RustHound-CE",
+        asset_pattern="Linux-gnu-x86_64",
+        binary_name="rusthound-ce",
+        check_command="rusthound-ce",
     )
 
 
@@ -88,7 +89,7 @@ def test_github_reinstall_replaces_only_managed_path_and_reports_shadowing(
     managed.mkdir()
     external = tmp_path / "external"
     external.write_bytes(b"old")
-    destination = managed / "kerbrute"
+    destination = managed / "rusthound-ce"
     destination.symlink_to(external)
     monkeypatch.setattr(github, "INSTALL_DIR", managed)
     monkeypatch.setattr(github, "which", lambda _: str(external))
@@ -97,7 +98,7 @@ def test_github_reinstall_replaces_only_managed_path_and_reports_shadowing(
 
     installer = github.GitHubReleaseInstaller()
     release = Mock(return_value={
-        "assets": [{"name": "kerbrute_linux_amd64", "browser_download_url": "https://example.test"}]
+        "assets": [{"name": "rusthound-Linux-gnu-x86_64", "browser_download_url": "https://example.test"}]
     })
     monkeypatch.setattr(installer, "_get_latest_release", release)
 
@@ -112,7 +113,7 @@ def test_github_reinstall_replaces_only_managed_path_and_reports_shadowing(
     assert destination.is_symlink()
 
     installer.install(release_tool(), force=True)
-    release.assert_called_once_with("CSpanias/kerbrute")
+    release.assert_called_once_with("g0h4n/RustHound-CE")
     assert destination.read_bytes() == b"new"
     assert not destination.is_symlink()
     assert external.read_bytes() == b"old"
@@ -120,13 +121,13 @@ def test_github_reinstall_replaces_only_managed_path_and_reports_shadowing(
 
 
 def test_github_failed_forced_download_preserves_existing_binary(monkeypatch, tmp_path):
-    destination = tmp_path / "kerbrute"
+    destination = tmp_path / "rusthound-ce"
     destination.write_bytes(b"old")
     monkeypatch.setattr(github, "INSTALL_DIR", tmp_path)
     monkeypatch.setattr(github, "which", lambda _: str(destination))
     installer = github.GitHubReleaseInstaller()
     monkeypatch.setattr(installer, "_get_latest_release", lambda _: {
-        "assets": [{"name": "kerbrute_linux_amd64", "browser_download_url": "https://example.test"}]
+        "assets": [{"name": "rusthound-Linux-gnu-x86_64", "browser_download_url": "https://example.test"}]
     })
     monkeypatch.setattr(
         github.subprocess, "run", Mock(side_effect=subprocess.CalledProcessError(1, "wget"))
@@ -143,9 +144,9 @@ def test_github_failed_forced_download_preserves_existing_binary(monkeypatch, tm
     {},
     {"assets": None},
     {"assets": ["invalid"]},
-    {"assets": [{"name": "kerbrute_linux_amd64"}]},
+    {"assets": [{"name": "rusthound-Linux-gnu-x86_64"}]},
     {"assets": [{"name": "", "browser_download_url": "https://example.test"}]},
-    {"assets": [{"name": "kerbrute_linux_amd64", "browser_download_url": None}]},
+    {"assets": [{"name": "rusthound-Linux-gnu-x86_64", "browser_download_url": None}]},
 ])
 def test_github_invalid_release_metadata_is_reported(monkeypatch, data):
     response = Mock()
@@ -153,7 +154,7 @@ def test_github_invalid_release_metadata_is_reported(monkeypatch, data):
     monkeypatch.setattr(github.requests, "get", Mock(return_value=response))
 
     with pytest.raises(ValueError, match="GitHub release.*invalid"):
-        github.GitHubReleaseInstaller()._get_latest_release("CSpanias/kerbrute")
+        github.GitHubReleaseInstaller()._get_latest_release("g0h4n/RustHound-CE")
 
     response.raise_for_status.assert_called_once()
 
@@ -163,18 +164,18 @@ def test_github_release_metadata_preserves_asset_details(monkeypatch):
     response.json.return_value = {
         "tag_name": "v1.0.4",
         "assets": [{
-            "name": "kerbrute_linux_amd64",
-            "browser_download_url": "https://example.test/kerbrute",
+            "name": "rusthound-Linux-gnu-x86_64",
+            "browser_download_url": "https://example.test/rusthound-ce",
             "size": 123,
         }],
     }
     monkeypatch.setattr(github.requests, "get", Mock(return_value=response))
 
-    release = github.GitHubReleaseInstaller()._get_latest_release("CSpanias/kerbrute")
+    release = github.GitHubReleaseInstaller()._get_latest_release("g0h4n/RustHound-CE")
 
     assert release == {"assets": [{
-        "name": "kerbrute_linux_amd64",
-        "browser_download_url": "https://example.test/kerbrute",
+        "name": "rusthound-Linux-gnu-x86_64",
+        "browser_download_url": "https://example.test/rusthound-ce",
     }]}
 
 
@@ -187,3 +188,28 @@ def test_uv_missing_source_fails_before_running_command(monkeypatch):
         uv.UVInstaller().install(tool)
 
     run.assert_not_called()
+
+
+def test_kerbrute_registry_uses_python_uv_source():
+    tool = ToolRegistry().get_tool("kerbrute")
+
+    assert tool.installer == "uv"
+    assert tool.source == "git+https://github.com/CSpanias/kerbrute-python"
+    assert tool.check_command == "kerbrute-python"
+
+
+def test_uv_installer_uses_git_source(monkeypatch):
+    tool = Tool(
+        name="kerbrute",
+        installer="uv",
+        description="Kerberos enumeration toolkit",
+        source="git+https://github.com/CSpanias/kerbrute-python",
+        check_command="kerbrute-python",
+    )
+    run = Mock(return_value=SimpleNamespace(returncode=0, stderr=""))
+    monkeypatch.setattr(uv.subprocess, "run", run)
+    monkeypatch.setattr(uv, "which", lambda _: None)
+
+    uv.UVInstaller().install(tool)
+
+    assert run.call_args.args[0][-1] == tool.source
