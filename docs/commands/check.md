@@ -27,7 +27,9 @@ Before checks start, ad-kit shows a Credentials panel listing which checks need
 no credentials, the Standard User password, or Domain Administrator
 credentials (with the reason, for example password-policy Fine-Grained Password Policy (FGPP) assessment or
 Machine Account Quota (MAQ)/Domain Name System (DNS) cleanup). It then asks once for each and reuses them for the whole run,
-so checks never prompt again. Declining the Standard User password skips the
+so checks do not prompt for credentials again. AutoLogon may separately ask
+permission to change the RemoteRegistry service for each account and host.
+Declining the Standard User password skips the
 checks that need it; declining Domain Administrator credentials skips only the
 optional Domain Administrator (DA) steps (MAQ and DNS cleanup then needs manual follow-up).
 `ldap` needs no credentials; the unauthenticated parts of `smb` (signing,
@@ -45,6 +47,9 @@ Commands return a nonzero exit status for invalid input or a check that could
 not run. Remaining checks still execute and reports are written with coverage
 gaps. An incomplete observation alone does not necessarily mean a check failed
 to run; review the incomplete checks in the HTML report.
+AutoLogon is an exception: unsuccessful routes are console-only diagnostics,
+with no coverage gap or clean-result claim. Supplied DA credentials can run its
+fallback even without Standard User credentials.
 
 Before checks start, an advisory preflight warns about known missing local tools,
 session data and required inventory files. It does not test connectivity, tool
@@ -176,5 +181,6 @@ includes them.
 | Machine Account Quota | `ad-kit check maq` | Machine account creation quota |
 | Tombstone | `ad-kit check tombstone` | Deleted Active Directory (AD) object access |
 | Local Administrator | `ad-kit check local-admin` | Local admin access on domain hosts |
+| AutoLogon | `ad-kit check autologon` | Plaintext Winlogon password storage via SMB or WinRM |
 | LDAP Info Exposure | `ad-kit check ldap-info` | Sensitive LDAP attribute exposure |
 | Authentication Coercion | `ad-kit check coercion` | Coercion attack paths |

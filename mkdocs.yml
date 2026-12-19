@@ -66,6 +66,7 @@ nav:
     - Machine Account Quota: checks/maq.md
     - Tombstone: checks/tombstone.md
     - Local Administrator: checks/local-admin.md
+    - AutoLogon: checks/autologon.md
     - LDAP Info Exposure: checks/ldap-info.md
     - Authentication Coercion: checks/coercion.md
   - Findings: findings/index.md

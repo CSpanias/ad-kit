@@ -1,0 +1,63 @@
+AUTOLOGON-001:
+  id: AUTOLOGON-001
+  title: Winlogon Password Readable by Standard User
+  commentary: |
+    Windows AutoLogon can store an account password in plaintext in the
+    Winlogon registry key. Access to this value can expose credentials for
+    use on the host or other systems where the account is authorised.
+
+    The operator accessed the Winlogon registry using Standard User credentials
+    and identified a nonempty `DefaultPassword` value on the affected hosts.
+    SMB access used `Impacket`
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/dcerpc/v5/rrp.py));
+    WinRM access used `pypsrp`
+    ([source](https://github.com/jborean93/pypsrp)).
+    The password was not captured, displayed, or tested.
+  commentary_note: |
+    A nonempty password is reported even when AutoLogon is disabled.
+    Any approved RemoteRegistry service changes were temporary; restoration
+    failures are displayed separately in the console.
+  remediation: |
+    Reduce the exposure of stored AutoLogon credentials:
+
+    - Remove plaintext Winlogon passwords and disable unnecessary AutoLogon.
+    - Rotate the exposed account password after removing the stored value.
+    - Restrict registry and remote-management access to authorised accounts.
+    - Where AutoLogon is essential, use a dedicated least-privileged account
+      and assess alternatives that do not store its password in this key.
+  references:
+    - "[Microsoft - Configure Windows to automate logon](https://learn.microsoft.com/en-us/troubleshoot/windows-server/user-profiles-and-logon/turn-on-automatic-logon)"
+    - "[Microsoft - Autologon](https://learn.microsoft.com/en-us/sysinternals/downloads/autologon)"
+
+AUTOLOGON-002:
+  id: AUTOLOGON-002
+  title: Plaintext Winlogon Password Storage
+  commentary: |
+    Windows AutoLogon can store an account password in plaintext in the
+    Winlogon registry key. Unnecessary credential storage increases the
+    impact of host compromise and may expose an account used elsewhere.
+
+    After the Standard User routes could not complete, or no Standard User
+    credentials were available, the operator accessed the Winlogon registry
+    using supplied Domain Administrator credentials and identified a nonempty
+    `DefaultPassword` value on the affected hosts. SMB access used `Impacket`
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/dcerpc/v5/rrp.py));
+    WinRM access used `pypsrp`
+    ([source](https://github.com/jborean93/pypsrp)).
+    The password was not captured, displayed, or tested.
+  commentary_note: |
+    This finding identifies plaintext storage, not demonstrated Standard User
+    exposure. A nonempty password is reported even when AutoLogon is disabled.
+    Any approved RemoteRegistry service changes were temporary; restoration
+    failures are displayed separately in the console.
+  remediation: |
+    Reduce unnecessary plaintext credential storage:
+
+    - Remove plaintext Winlogon passwords and disable unnecessary AutoLogon.
+    - Rotate the stored account password after removing the value.
+    - Avoid using privileged accounts for AutoLogon.
+    - Where AutoLogon is essential, use a dedicated least-privileged account
+      and assess alternatives that do not store its password in this key.
+  references:
+    - "[Microsoft - Configure Windows to automate logon](https://learn.microsoft.com/en-us/troubleshoot/windows-server/user-profiles-and-logon/turn-on-automatic-logon)"
+    - "[Microsoft - Autologon](https://learn.microsoft.com/en-us/sysinternals/downloads/autologon)"

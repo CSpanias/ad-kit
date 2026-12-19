@@ -37,7 +37,7 @@ from .checks.credentials import (
     end_batch,
     start_batch,
 )
-from .checks.hosts import run_nopac_checks, run_scriptpath_checks
+from .checks.hosts import run_autologon_checks, run_nopac_checks, run_scriptpath_checks
 from .checks.policy import (
     run_dns_checks,
     run_local_admin_checks,
@@ -178,6 +178,9 @@ def _report_step(module: str, findings: int, incomplete: int, observations: int)
         observation = "; ".join(results.observations_since(observations))
         prefix = f"{escape(observation)}; " if observation else ""
         line = f"[red]●[/red] {module:<24}[red]{prefix}{count:<12}[/red][dim]{ids}[/dim]"
+    elif module == "autologon":
+        text = "; ".join(details) or "No finding reported"
+        line = f"[yellow]![/yellow] {module:<24}[yellow]{escape(text)}[/yellow]"
     else:
         observation = "; ".join(details)
         text = f"{observation}; clean" if observation else "clean"
@@ -187,6 +190,7 @@ def _report_step(module: str, findings: int, incomplete: int, observations: int)
 
 
 _DA_CHECKS = {
+    "autologon": "Winlogon registry fallback after Standard User routes fail",
     "pass-pol": "fine-grained password policy assessment",
     "maq": "clean-up of the test machine account",
     "dns": "clean-up of the test DNS record",
@@ -324,6 +328,9 @@ def _run_authed(
 
 
 AVAILABLE_CHECKS: dict[str, CheckDefinition] = {
+    "autologon": CheckDefinition(
+        _with_password(lambda password: run_autologon_checks(password)), False
+    ),
     "ldap": CheckDefinition(_without_password(lambda: run_ldap_checks()), False),
     "tombstone": CheckDefinition(
         _with_password(lambda password: run_tombstone_checks(password)), True
@@ -475,6 +482,8 @@ def _run_all_checks(*, csacyber: bool, excluded: set[str], export_images: bool =
         std_pass = _run_step("smb", lambda: run_smb_checks(), None)
     if "asreproast" not in excluded:
         std_pass = _run_authed("asreproast", run_asreproast_checks, std_pass)
+    if "autologon" not in excluded:
+        _run_step("autologon", lambda: run_autologon_checks(std_pass), std_pass)
 
     authenticated_checks = (
         ("local-admin", run_local_admin_checks),

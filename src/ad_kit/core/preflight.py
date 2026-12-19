@@ -20,6 +20,10 @@ CHECK_TOOLS: dict[str, tuple[tuple[str, ...], str]] = {
 }
 
 CHECK_IMPACTS = {
+    "autologon": (
+        "AutoLogon executes read-only PowerShell over WinRM if SMB fails; "
+        "RemoteRegistry changes require separate per-account approval."
+    ),
     "maq": "MAQ may create a temporary computer account and attempt to remove it.",
     "dns": "DNS may create a temporary DNS record and attempt to remove it.",
     "asreproast": "AS-REP roasting requests and saves crackable Kerberos responses.",
@@ -170,6 +174,8 @@ def confirm_check_impact(modules: list[str]) -> bool:
         print_info("Selected checks query or probe targets; no test object creation is planned.")
         return True
     print_warning("Active checks may probe targets or create temporary objects: " + ", ".join(active) + ".")
+    if "autologon" in modules:
+        print_warning(CHECK_IMPACTS["autologon"])
     if "maq" in modules or "dns" in modules:
         print_warning("Cleanup can fail; manual removal may be required.")
     console.print()

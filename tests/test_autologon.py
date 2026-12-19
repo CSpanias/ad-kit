@@ -1,0 +1,435 @@
+import io
+import json
+from types import SimpleNamespace
+
+import pytest
+from impacket.dcerpc.v5.rpcrt import DCERPCException
+from rich.console import Console
+
+from ad_kit.checks import autologon
+from ad_kit.commands import check
+from ad_kit.commands.checks import credentials, hosts
+from ad_kit.reporting import results
+
+
+@pytest.fixture(autouse=True)
+def isolate_results():
+    results.reset()
+    credentials.end_batch()
+    yield
+    results.reset()
+    credentials.end_batch()
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "expected_calls", "expected_role"),
+    [
+        ([True], ["Standard User/SMB"], "Standard User"),
+        ([False], ["Standard User/SMB"], "Standard User"),
+        ([None, True], ["Standard User/SMB", "Standard User/WinRM"], "Standard User"),
+        (
+            [None, None, True],
+            ["Standard User/SMB", "Standard User/WinRM", "Domain Administrator/SMB"],
+            "Domain Administrator",
+        ),
+        (
+            [None, None, None, True],
+            [
+                "Standard User/SMB", "Standard User/WinRM",
+                "Domain Administrator/SMB", "Domain Administrator/WinRM",
+            ],
+            "Domain Administrator",
+        ),
+        (
+            [None, None, None, None],
+            [
+                "Standard User/SMB", "Standard User/WinRM",
+                "Domain Administrator/SMB", "Domain Administrator/WinRM",
+            ],
+            None,
+        ),
+    ],
+)
+def test_fallback_stops_at_first_completed_query(
+    monkeypatch, outcomes, expected_calls, expected_role,
+):
+    responses = iter(outcomes)
+    calls = []
+    diagnostics = []
+
+    def probe(method):
+        def run(host, address, domain, username, password, role, *_args):
+            calls.append(f"{role}/{method}")
+            present = next(responses)
+            return (
+                autologon.AutoLogonResult(present, False, role, method)
+                if present is not None else None
+            )
+        return run
+
+    monkeypatch.setattr(autologon, "_smb", probe("SMB"))
+    monkeypatch.setattr(autologon, "_winrm", probe("WinRM"))
+    result = autologon.autologon_check(
+        "host", "192.0.2.1", "example.test",
+        ("user", "secret"), ("admin", "admin-secret"), lambda _: False, diagnostics.append,
+    )
+    assert calls == expected_calls
+    assert (result.role if result else None) == expected_role
+    assert results.incomplete_count() == 0
+    if result is None:
+        assert "not assessed" in diagnostics[-1]
+
+
+@pytest.fixture
+def service(monkeypatch):
+    events = []
+    state = {"state": autologon.scmr.SERVICE_STOPPED, "start": autologon.scmr.SERVICE_DISABLED}
+    rpc = SimpleNamespace(disconnect=lambda: events.append("disconnect"))
+    monkeypatch.setattr(autologon, "_rpc", lambda *_args: rpc)
+    monkeypatch.setattr(
+        autologon.scmr, "hROpenSCManagerW", lambda *_args, **_kwargs: {"lpScHandle": "manager"}
+    )
+    monkeypatch.setattr(
+        autologon.scmr, "hROpenServiceW",
+        lambda *_args, **_kwargs: {"lpServiceHandle": "service"},
+    )
+    monkeypatch.setattr(
+        autologon.scmr, "hRQueryServiceStatus",
+        lambda *_args: {"lpServiceStatus": {"dwCurrentState": state["state"]}},
+    )
+    monkeypatch.setattr(
+        autologon.scmr, "hRQueryServiceConfigW",
+        lambda *_args: {"lpServiceConfig": {"dwStartType": state["start"]}},
+    )
+    monkeypatch.setattr(
+        autologon.scmr, "hRCloseServiceHandle",
+        lambda *_args: events.append("close"),
+    )
+
+    def configure(*_args, dwStartType):
+        events.append(("configure", dwStartType))
+        state["start"] = dwStartType
+
+    def start(*_args):
+        events.append("start")
+        state["state"] = autologon.scmr.SERVICE_RUNNING
+
+    def stop(*_args):
+        events.append("stop")
+        state["state"] = autologon.scmr.SERVICE_STOPPED
+
+    monkeypatch.setattr(autologon.scmr, "hRChangeServiceConfigW", configure)
+    monkeypatch.setattr(autologon.scmr, "hRStartServiceW", start)
+    monkeypatch.setattr(autologon.scmr, "hRControlService", stop)
+    monkeypatch.setattr(
+        autologon, "_registry_read",
+        lambda _connection, role, _notify:
+        autologon.AutoLogonResult(True, False, role, "SMB/RRP"),
+    )
+    return state, events
+
+
+@pytest.mark.parametrize("role", ["Standard User", "Domain Administrator"])
+@pytest.mark.parametrize("approved", [False, True])
+def test_service_changes_need_account_specific_approval_and_restore(
+    service, role, approved,
+):
+    state, events = service
+    prompts = []
+    result = autologon._service_retry(
+        object(), "host", role, True,
+        lambda message: prompts.append(message) or approved,
+        lambda message: pytest.fail(message),
+    )
+    assert len(prompts) == 1
+    assert role in prompts[0]
+    assert state == {
+        "state": autologon.scmr.SERVICE_STOPPED,
+        "start": autologon.scmr.SERVICE_DISABLED,
+    }
+    assert (result is not None) == approved
+    if approved:
+        assert events.index("start") < events.index("stop")
+        assert ("configure", autologon.scmr.SERVICE_DEMAND_START) in events
+        assert ("configure", autologon.scmr.SERVICE_DISABLED) in events
+    else:
+        assert events == []
+
+
+@pytest.mark.parametrize("running", [False, True])
+def test_available_service_inspection_does_not_modify_without_approval(service, running):
+    state, events = service
+    if running:
+        state["state"] = autologon.scmr.SERVICE_RUNNING
+    prompts = []
+    autologon._service_retry(
+        object(), "host", "Standard User", False,
+        lambda message: prompts.append(message) or False, lambda _: None,
+    )
+    assert len(prompts) == (0 if running else 1)
+    assert not any(event in events for event in ("start", "stop"))
+
+
+def test_failed_read_still_restores_service(monkeypatch, service):
+    state, events = service
+
+    def failed_read(*_args):
+        raise DCERPCException(error_code=5)
+
+    monkeypatch.setattr(autologon, "_registry_read", failed_read)
+    diagnostics = []
+    assert autologon._service_retry(
+        object(), "host", "Standard User", True, lambda _: True, diagnostics.append,
+    ) is None
+    assert state["state"] == autologon.scmr.SERVICE_STOPPED
+    assert state["start"] == autologon.scmr.SERVICE_DISABLED
+    assert "stop" in events
+    assert "attempt failed" in diagnostics[0]
+
+
+def test_cleanup_failure_is_explicit_and_does_not_discard_finding(monkeypatch, service):
+    state, events = service
+
+    def failed_stop(*_args):
+        raise DCERPCException(error_code=5)
+
+    monkeypatch.setattr(autologon.scmr, "hRControlService", failed_stop)
+    diagnostics = []
+    result = autologon._service_retry(
+        object(), "host", "Domain Administrator", True, lambda _: True, diagnostics.append,
+    )
+    assert result.password_present
+    assert "CLEANUP FAILED" in diagnostics[0]
+    assert state["start"] == autologon.scmr.SERVICE_DISABLED
+    assert ("configure", autologon.scmr.SERVICE_DISABLED) in events
+
+
+def test_service_query_denial_prompts_but_never_changes_unknown_state(monkeypatch, service):
+    _state, events = service
+
+    def denied(*_args, **_kwargs):
+        raise DCERPCException(error_code=5)
+
+    monkeypatch.setattr(autologon.scmr, "hROpenServiceW", denied)
+    prompts, diagnostics = [], []
+    assert autologon._service_retry(
+        object(), "host", "Standard User", True,
+        lambda message: prompts.append(message) or True, diagnostics.append,
+    ) is None
+    assert len(prompts) == 1
+    assert "no service changes made" in diagnostics[0]
+    assert "start" not in events
+
+
+@pytest.mark.parametrize("present", [False, True])
+@pytest.mark.parametrize("close_failure", [False, True])
+def test_smb_registry_query_never_exports_password(monkeypatch, present, close_failure):
+    rpc = SimpleNamespace(disconnect=lambda: None)
+    monkeypatch.setattr(autologon, "_rpc", lambda *_args: rpc)
+    monkeypatch.setattr(autologon.rrp, "hOpenLocalMachine", lambda *_args: {"phKey": "root"})
+    monkeypatch.setattr(
+        autologon.rrp, "hBaseRegOpenKey",
+        lambda *_args, **_kwargs: {"phkResult": "key"},
+    )
+    def close(*_args):
+        if close_failure:
+            raise DCERPCException(error_code=5)
+
+    monkeypatch.setattr(autologon.rrp, "hBaseRegCloseKey", close)
+    queried = []
+
+    def query(_rpc, _key, name):
+        queried.append(name)
+        if name == "DefaultPassword":
+            if not present:
+                raise DCERPCException(error_code=autologon.system_errors.ERROR_FILE_NOT_FOUND)
+            return autologon.rrp.REG_SZ, "Recovered-Secret!\x00"
+        return autologon.rrp.REG_SZ, "0\x00"
+
+    monkeypatch.setattr(autologon.rrp, "hBaseRegQueryValue", query)
+    diagnostics = []
+    result = autologon._registry_read(object(), "Standard User", diagnostics.append)
+    assert result.password_present == present
+    assert result.enabled is False
+    assert "Recovered-Secret!" not in repr(result)
+    assert queried == ["DefaultPassword", "AutoAdminLogon"]
+    if close_failure:
+        assert len(diagnostics) == 2
+        assert "access denied" in diagnostics[0]
+
+
+@pytest.fixture
+def winrm(monkeypatch):
+    clients = []
+    payload = {"password_present": True, "enabled": False}
+
+    class Client:
+        def __init__(self, address, **kwargs):
+            clients.append(kwargs)
+            self.wsman = SimpleNamespace(close=lambda: None)
+
+    class PowerShell:
+        state = autologon.PSInvocationState.COMPLETED
+        had_errors = False
+
+        def __init__(self, _pool):
+            self.output = [json.dumps(payload)]
+
+        def add_script(self, script):
+            pass
+
+        def add_cmdlet(self, _name):
+            return self
+
+        def add_parameter(self, _name):
+            return self
+
+        def begin_invoke(self):
+            pass
+
+    class Pool:
+        def __init__(self, _wsman):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+    monkeypatch.setattr(autologon, "Client", Client)
+    monkeypatch.setattr(autologon, "PowerShell", PowerShell)
+    monkeypatch.setattr(autologon, "RunspacePool", Pool)
+    return clients, payload, PowerShell
+
+
+def test_winrm_returns_only_validated_metadata(winrm):
+    clients, _payload, _powershell = winrm
+    result = autologon._winrm(
+        "host", "192.0.2.1", "example.test", "user", "secret", "Standard User",
+        lambda message: pytest.fail(message),
+    )
+    assert result == autologon.AutoLogonResult(True, False, "Standard User", "WinRM")
+    assert clients[0]["encryption"] == "always"
+    assert clients[0]["cert_validation"] is True
+    assert clients[0]["connection_timeout"] == 10
+    assert clients[0]["read_timeout"] == 15
+
+
+def test_invalid_winrm_response_does_not_leak_password(winrm):
+    clients, payload, _powershell = winrm
+    payload["password"] = "Recovered-Secret!"
+    diagnostics = []
+    assert autologon._winrm(
+        "host", "192.0.2.1", "example.test", "user", "secret", "Standard User",
+        diagnostics.append,
+    ) is None
+    assert [client["port"] for client in clients] == [5986, 5985]
+    assert "Recovered-Secret!" not in repr(diagnostics)
+
+
+def test_winrm_polling_has_deadline(monkeypatch, winrm):
+    _clients, _payload, powershell = winrm
+    powershell.state = autologon.PSInvocationState.RUNNING
+    stopped = []
+    monkeypatch.setattr(powershell, "stop", lambda _: stopped.append(True), raising=False)
+    times = iter([0, 31, 40, 71])
+    monkeypatch.setattr(autologon.time, "monotonic", lambda: next(times))
+    diagnostics = []
+    assert autologon._winrm(
+        "host", "192.0.2.1", "example.test", "user", "secret", "Standard User",
+        diagnostics.append,
+    ) is None
+    assert stopped == [True, True]
+    assert all("TimeoutError" in message for message in diagnostics)
+
+
+@pytest.mark.parametrize("role", ["Standard User", "Domain Administrator", None])
+def test_runner_reports_only_detections_and_never_a_gap(monkeypatch, tmp_path, role):
+    monkeypatch.setattr(hosts, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "user",
+    })
+    (tmp_path / "dc-hostnames.txt").write_text("dc.example.test\n", encoding="utf-8")
+    monkeypatch.setattr(hosts, "_resolve_host", lambda *_args: "192.0.2.1")
+    credentials.start_batch("std-secret", ("admin", "da-secret"))
+    observed = []
+
+    def assess(host, address, domain, standard_user, domain_admin, confirm, notify):
+        observed.append((standard_user, domain_admin))
+        assert "std-secret" in standard_user
+        assert "da-secret" in domain_admin
+        assert confirm("Try service changes?") is False
+        return autologon.AutoLogonResult(True, False, role, "WinRM") if role else None
+
+    monkeypatch.setattr(hosts, "autologon_check", assess)
+    monkeypatch.setattr(hosts.typer, "confirm", lambda _message, default: default)
+    output = io.StringIO()
+    monkeypatch.setattr(check, "ui", Console(file=output))
+    check._run_step("autologon", lambda: hosts.run_autologon_checks("std-secret"), None)
+    assert len(observed) == 1  # Known DC hostname and address are deduplicated.
+    assert results.incomplete_count() == 0
+    assert results.finding_count() == (0 if role is None else 1)
+    assert "clean" not in output.getvalue()
+    if role:
+        from ad_kit.reporting import json as json_report
+
+        expected = "AUTOLOGON-001" if role == "Standard User" else "AUTOLOGON-002"
+        assert results.finding_ids_since(0) == [expected]
+        assert "dc.example.test" in json_report.get_findings()[0]["description"]
+        evidence = (tmp_path / "autologon-dc.example.test.txt").read_text()
+        assert "std-secret" not in evidence
+        assert "da-secret" not in evidence
+        assert "present and nonempty" in evidence
+    else:
+        assert not list(tmp_path.glob("autologon-*.txt"))
+
+
+def test_da_only_selected_check_does_not_require_standard_user(monkeypatch, tmp_path):
+    monkeypatch.setattr(hosts, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "user",
+    })
+    credentials.start_batch(None, ("admin", "secret"))
+    supplied = []
+    monkeypatch.setattr(
+        hosts, "autologon_check",
+        lambda host, address, domain, standard, admin, *_args:
+        supplied.append((standard, admin)),
+    )
+    monkeypatch.setattr(hosts, "_resolve_host", lambda *_args: "192.0.2.1")
+    check.AVAILABLE_CHECKS["autologon"].runner(None)
+    assert supplied == [(None, ("admin", "secret"))]
+    assert results.incomplete_count() == 0
+
+
+def test_service_prompt_visible_inside_progress(monkeypatch, tmp_path):
+    import typer
+    from typer.testing import CliRunner
+
+    app = typer.Typer()
+    monkeypatch.setattr(hosts, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "user",
+    })
+    monkeypatch.setattr(hosts, "_resolve_host", lambda *_args: "192.0.2.1")
+    approvals = []
+
+    def assess(host, address, domain, standard, admin, confirm, notify):
+        approvals.append(confirm("Try enabling RemoteRegistry as Standard User?"))
+        approvals.append(confirm("Try enabling RemoteRegistry as Domain Administrator?"))
+
+    monkeypatch.setattr(hosts, "autologon_check", assess)
+
+    @app.command()
+    def run():
+        credentials.start_batch("secret", ("admin", "admin-secret"))
+        with check._tracking(1):
+            check._run_step("autologon", lambda: hosts.run_autologon_checks("secret"), None)
+
+    response = CliRunner().invoke(app, [], input="n\ny\n")
+    assert response.exit_code == 0, response.output
+    assert "Try enabling RemoteRegistry as Standard User?" in response.output
+    assert "Try enabling RemoteRegistry as Domain Administrator?" in response.output
+    assert approvals == [False, True]

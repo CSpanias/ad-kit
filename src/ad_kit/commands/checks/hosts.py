@@ -1,16 +1,139 @@
 import re
 
+import dns.exception
+import typer
 from rich.table import Table
 
+from ad_kit.checks.autologon import autologon_check
 from ad_kit.checks.nopac import nopac_check, nopac_status_label
 from ad_kit.checks.scriptpath import scriptpath_check
+from ad_kit.checks.smb import _resolve_host
 from ad_kit.core.checks import capture_check_evidence, format_check_evidence, get_evidence_dir
-from ad_kit.core.console import console, print_info, print_section
-from ad_kit.core.finding import CommentaryExcerpt, ScreenshotStep
-from ad_kit.core.util import count_form, escape_evidence_value, progress, require_session
-from ad_kit.reporting.results import record_findings, record_incomplete
+from ad_kit.core.console import console, print_info, print_section, print_warning
+from ad_kit.core.exceptions import ADKitError
+from ad_kit.core.finding import CommentaryExcerpt, EvidenceTable, Finding, ScreenshotStep
+from ad_kit.core.findings import load_finding
+from ad_kit.core.util import (
+    count_form,
+    escape_evidence_value,
+    get_artefacts_dir,
+    progress,
+    require_session,
+    unique_hosts,
+)
+from ad_kit.reporting.results import record_findings, record_incomplete, record_observation
 
-from .credentials import authenticate_standard_user
+from .credentials import (
+    authenticate_domain_admin,
+    authenticate_standard_user,
+    domain_admin_available,
+    standard_user_available,
+)
+
+
+def run_autologon_checks(std_pass: str | None = None) -> None:
+    """Assess discovered computers sequentially so service prompts stay interactive."""
+    was_quiet = console.quiet
+    console.quiet = False
+    try:
+        _run_autologon_checks(std_pass)
+    except (ADKitError, OSError, ValueError, RuntimeError) as error:
+        print_warning(f"AutoLogon not assessed: {error}")
+        record_observation("No finding reported; AutoLogon could not be assessed")
+    finally:
+        console.quiet = was_quiet
+
+
+def _run_autologon_checks(std_pass: str | None) -> None:
+    session = require_session()
+    standard_user = None
+    username = session.get("standard_user")
+    if username and (std_pass is not None or standard_user_available() is not False):
+        if std_pass is None:
+            std_pass = authenticate_standard_user(trailing_blank=False)
+        standard_user = (username, std_pass)
+    domain_admin = None
+    if domain_admin_available() is True:
+        domain_admin = authenticate_domain_admin()
+    if standard_user is None and domain_admin is None:
+        print_warning("AutoLogon not assessed: no credentials were supplied.")
+        record_observation("No finding reported; no credentials supplied")
+        return
+
+    hosts = list(session.get("dc_hostnames") or [])
+    if session.get("dc_hostname"):
+        hosts.append(session["dc_hostname"])
+    for filename in ("domain-computers.txt", "dc-hostnames.txt"):
+        path = get_artefacts_dir() / filename
+        if path.is_file():
+            hosts.extend(path.read_text(encoding="utf-8").splitlines())
+    hosts.extend(session.get("dc_ips") or [session["dc_ip"]])
+    targets = unique_hosts(hosts)
+    # Do not assess the same DC twice when both its hostname and IP are known.
+    addresses: set[str] = set()
+    findings: dict[str, Finding] = {}
+    assessed = attempted = 0
+
+    def confirm(message: str) -> bool:
+        console.print()
+        print_warning("Service changes may affect other users; restoration can fail.")
+        approved = typer.confirm(message, default=False)
+        console.print()
+        return approved
+
+    for host in targets:
+        try:
+            address = _resolve_host(host, session["dc_ip"], session["domain"])
+        except (OSError, ValueError, dns.exception.DNSException) as error:
+            print_warning(f"{host}: AutoLogon target resolution failed ({type(error).__name__}).")
+            continue
+        if address in addresses:
+            continue
+        addresses.add(address)
+        attempted += 1
+        result = autologon_check(
+            host, address, session["domain"], standard_user, domain_admin, confirm, print_warning
+        )
+        if result is None:
+            continue
+        assessed += 1
+        if not result.password_present:
+            continue
+        finding_id = "AUTOLOGON-001" if result.role == "Standard User" else "AUTOLOGON-002"
+        finding = findings.get(finding_id)
+        if finding is None:
+            finding = load_finding("autologon", finding_id)
+            finding.evidence_table = EvidenceTable(
+                "The following hosts contained a nonempty Winlogon password value:",
+                ("Host", "Access", "Method", "AutoLogon enabled"),
+                [],
+            )
+            finding.show_affected_assets = False
+            finding.evidence_in_commentary = True
+            findings[finding_id] = finding
+        finding.affected_assets.append(host)
+        row = (host, result.role, result.method, "Yes" if result.enabled else "No")
+        if finding.evidence_table is None:
+            raise RuntimeError("AutoLogon evidence table was not initialised.")
+        finding.evidence_table.rows.append(row)
+        output = (
+            f"Target: {host}\nAccess: {result.role}\nMethod: {result.method}\n"
+            f"AutoLogon enabled: {row[-1]}\nDefaultPassword: present and nonempty "
+            "(value not captured)"
+        )
+        finding.screenshot_steps.append(ScreenshotStep("Winlogon password storage", output))
+        safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", host)
+        try:
+            (get_evidence_dir() / f"autologon-{safe_name}.txt").write_text(
+                output + "\n", encoding="utf-8"
+            )
+        except OSError as error:
+            print_warning(f"{host}: AutoLogon evidence could not be saved ({type(error).__name__}).")
+    record_findings(list(findings.values()))
+    record_observation(
+        f"Winlogon registry assessed on {assessed}/{attempted} targets; "
+        "unsuccessful routes omitted from report"
+    )
 
 
 def run_nopac_checks(
