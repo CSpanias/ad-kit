@@ -77,7 +77,9 @@ def _run_autologon_checks(std_pass: str | None) -> None:
     def confirm(message: str) -> bool:
         console.print()
         print_warning("Service changes may affect other users; restoration can fail.")
-        approved = typer.confirm(message, default=False)
+        # Rich's live stdout proxy buffers prompts without a newline.
+        console.print(f"{message} [y/N]:", markup=False)
+        approved = typer.confirm("", default=False, show_default=False, prompt_suffix="")
         console.print()
         return approved
 

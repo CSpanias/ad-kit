@@ -1,10 +1,13 @@
 import io
 import json
+import sys
+from contextlib import redirect_stdout
 from types import SimpleNamespace
 
 import pytest
 from impacket.dcerpc.v5.rpcrt import DCERPCException
 from rich.console import Console
+from rich.text import Text
 
 from ad_kit.checks import autologon
 from ad_kit.commands import check
@@ -364,7 +367,7 @@ def test_runner_reports_only_detections_and_never_a_gap(monkeypatch, tmp_path, r
         return autologon.AutoLogonResult(True, False, role, "WinRM") if role else None
 
     monkeypatch.setattr(hosts, "autologon_check", assess)
-    monkeypatch.setattr(hosts.typer, "confirm", lambda _message, default: default)
+    monkeypatch.setattr(hosts.typer, "confirm", lambda _message, default, **_kwargs: default)
     output = io.StringIO()
     monkeypatch.setattr(check, "ui", Console(file=output))
     check._run_step("autologon", lambda: hosts.run_autologon_checks("std-secret"), None)
@@ -433,3 +436,43 @@ def test_service_prompt_visible_inside_progress(monkeypatch, tmp_path):
     assert "Try enabling RemoteRegistry as Standard User?" in response.output
     assert "Try enabling RemoteRegistry as Domain Administrator?" in response.output
     assert approvals == [False, True]
+
+
+@pytest.mark.parametrize("answer", ["n", "y"])
+@pytest.mark.parametrize("role", ["Standard User", "Domain Administrator"])
+def test_service_prompt_visible_before_terminal_reads_input(monkeypatch, tmp_path, answer, role):
+    from rich.file_proxy import FileProxy
+
+    output = io.StringIO()
+    console = Console(file=output, force_terminal=True, width=240)
+    ui = Console(file=output, force_terminal=True, width=240)
+    seen = []
+    approvals = []
+
+    # Linux readline can read from the terminal without flushing Rich's proxy.
+    def read_input(_prompt):
+        seen.append(output.getvalue())
+        return answer
+
+    monkeypatch.setitem(hosts.typer.confirm.__globals__, "visible_prompt_func", read_input)
+    monkeypatch.setattr(hosts, "console", console)
+    monkeypatch.setattr(check, "console", console)
+    monkeypatch.setattr(check, "ui", ui)
+    monkeypatch.setattr(hosts, "print_warning", console.print)
+    monkeypatch.setattr(hosts, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "user",
+    })
+    monkeypatch.setattr(hosts, "_resolve_host", lambda *_args: "192.0.2.1")
+
+    def assess(host, address, domain, standard, admin, confirm, notify):
+        assert isinstance(sys.stdout, FileProxy)
+        approvals.append(confirm(f"Try enabling RemoteRegistry as {role}?"))
+
+    monkeypatch.setattr(hosts, "autologon_check", assess)
+    credentials.start_batch("secret", None)
+    with redirect_stdout(output), check._tracking(1):
+        check._run_step("autologon", lambda: hosts.run_autologon_checks("secret"), None)
+    assert f"Try enabling RemoteRegistry as {role}? [y/N]" in Text.from_ansi(seen[0]).plain
+    assert approvals == [answer == "y"]
+    assert console.quiet is False

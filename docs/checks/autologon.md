@@ -27,6 +27,8 @@ Standard User and Domain Administrator attempts require independent approval.
 The original service state and startup configuration must be readable before
 any changes are made. The check attempts to restore both afterward and prints
 cleanup failures requiring manual action. Queries and prompts run sequentially.
+The service approval question is printed on its own line before input begins,
+so it remains visible while the assessment progress display is active.
 
 WinRM attempts HTTPS on port 5986 with certificate validation, then HTTP on
 port 5985 with NTLM message encryption.
