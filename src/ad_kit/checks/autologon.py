@@ -145,6 +145,7 @@ def _service_retry(
     unavailable: bool,
     confirm: Callable[[str], bool],
     notify: Callable[[str], None],
+    service_control: Callable[[str, str], None] | None = None,
 ) -> AutoLogonResult | None:
     rpc = None
     manager = service = None
@@ -206,6 +207,14 @@ def _service_retry(
             except DCERPCException:
                 changed_start = False
                 raise
+            configured_start = scmr.hRQueryServiceConfigW(
+                rpc, service
+            )["lpServiceConfig"]["dwStartType"]
+            if configured_start != scmr.SERVICE_DEMAND_START:
+                raise ValueError("RemoteRegistry startup configuration was not changed.")
+            notify(f"{host}: {role} successfully enabled RemoteRegistry.")
+            if service_control is not None:
+                service_control(role, "Enabled")
         started = True
         try:
             scmr.hRStartServiceW(rpc, service)
@@ -213,6 +222,9 @@ def _service_retry(
             started = False
             raise
         _wait_service(rpc, service, scmr.SERVICE_RUNNING)
+        notify(f"{host}: {role} successfully started RemoteRegistry.")
+        if service_control is not None:
+            service_control(role, "Started")
         return _registry_read(connection, role, notify)
     except _ERRORS as error:
         notify(f"{host}: {role} RemoteRegistry attempt failed ({_diagnostic(error)}).")
@@ -256,6 +268,7 @@ def _service_retry(
 def _smb(
     host: str, address: str, domain: str, username: str, password: str, role: str,
     confirm: Callable[[str], bool], notify: Callable[[str], None],
+    service_control: Callable[[str, str], None] | None = None,
 ) -> AutoLogonResult | None:
     connection = None
     try:
@@ -270,7 +283,8 @@ def _smb(
         except _ERRORS as error:
             notify(f"{host}: {role} SMB registry read failed ({_diagnostic(error)}).")
             return _service_retry(
-                connection, host, role, _error_code(error) in _UNAVAILABLE, confirm, notify
+                connection, host, role, _error_code(error) in _UNAVAILABLE,
+                confirm, notify, service_control,
             )
     except _ERRORS as error:
         notify(f"{host}: {role} SMB connection/login failed ({_diagnostic(error)}).")
@@ -339,6 +353,7 @@ def autologon_check(
     host: str, address: str, domain: str,
     standard_user: tuple[str, str] | None, domain_admin: tuple[str, str] | None,
     confirm: Callable[[str], bool], notify: Callable[[str], None],
+    service_control: Callable[[str, str], None] | None = None,
 ) -> AutoLogonResult | None:
     """Stop at the first completed assessment, including a negative result."""
     for role, credentials in (
@@ -347,11 +362,16 @@ def autologon_check(
         if credentials is None:
             continue
         username, password = credentials
-        result = _smb(host, address, domain, username, password, role, confirm, notify)
+        result = _smb(
+            host, address, domain, username, password, role, confirm, notify, service_control
+        )
         if result is not None:
             return result
         result = _winrm(host, address, domain, username, password, role, notify)
         if result is not None:
             return result
-    notify(f"{host}: AutoLogon not assessed; no finding or coverage gap will be reported.")
+    notify(
+        f"{host}: Winlogon password storage not assessed; "
+        "no credential finding or coverage gap will be reported."
+    )
     return None

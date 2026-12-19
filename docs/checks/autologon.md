@@ -44,9 +44,20 @@ The registry query is read-only and does not change AutoLogon configuration.
 without claiming Standard User exposure. A stored password is reported even
 when AutoLogon is disabled. Password values are never included in console
 output, evidence, or reports, and are not tested or reused.
+Successful queries explicitly print the password-presence status and AutoLogon
+enabled status separately. A disabled AutoLogon setting does not imply that
+the password value is absent.
+
+`AUTOLOGON-003` is a separate service-permission finding, created only when
+Standard User credentials actually enable RemoteRegistry (confirmed by
+querying its startup configuration) or start it (confirmed by querying its
+running state). Approval, denied attempts, and DA service changes alone do not
+create this finding. It remains reportable even if the subsequent registry
+query fails or finds no password, and does not claim credential exposure.
 
 Unsuccessful routes appear only as console diagnostics. If all routes fail,
-no finding or coverage gap is recorded, and the result is not labelled clean.
+no credential finding or coverage gap is recorded, and the result is not labelled clean.
+Any independently confirmed Standard User service-control finding is retained.
 This is a limited Winlogon storage check: it does not extract LSA secrets used
 by Sysinternals AutoLogon, so an absent registry password is not proof that
 AutoLogon credentials are absent in every storage mechanism.

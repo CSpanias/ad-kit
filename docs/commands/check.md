@@ -181,6 +181,6 @@ includes them.
 | Machine Account Quota | `ad-kit check maq` | Machine account creation quota |
 | Tombstone | `ad-kit check tombstone` | Deleted Active Directory (AD) object access |
 | Local Administrator | `ad-kit check local-admin` | Local admin access on domain hosts |
-| AutoLogon | `ad-kit check autologon` | Plaintext Winlogon password storage via SMB or WinRM |
+| AutoLogon | `ad-kit check autologon` | Winlogon password storage and confirmed Standard User RemoteRegistry control |
 | LDAP Info Exposure | `ad-kit check ldap-info` | Sensitive LDAP attribute exposure |
 | Authentication Coercion | `ad-kit check coercion` | Coercion attack paths |

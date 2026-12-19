@@ -139,10 +139,12 @@ def test_service_changes_need_account_specific_approval_and_restore(
 ):
     state, events = service
     prompts = []
+    confirmed_actions = []
     result = autologon._service_retry(
         object(), "host", role, True,
         lambda message: prompts.append(message) or approved,
-        lambda message: pytest.fail(message),
+        lambda _message: None,
+        lambda account, action: confirmed_actions.append((account, action)),
     )
     assert len(prompts) == 1
     assert role in prompts[0]
@@ -152,11 +154,13 @@ def test_service_changes_need_account_specific_approval_and_restore(
     }
     assert (result is not None) == approved
     if approved:
+        assert confirmed_actions == [(role, "Enabled"), (role, "Started")]
         assert events.index("start") < events.index("stop")
         assert ("configure", autologon.scmr.SERVICE_DEMAND_START) in events
         assert ("configure", autologon.scmr.SERVICE_DISABLED) in events
     else:
         assert events == []
+        assert confirmed_actions == []
 
 
 @pytest.mark.parametrize("running", [False, True])
@@ -187,7 +191,7 @@ def test_failed_read_still_restores_service(monkeypatch, service):
     assert state["state"] == autologon.scmr.SERVICE_STOPPED
     assert state["start"] == autologon.scmr.SERVICE_DISABLED
     assert "stop" in events
-    assert "attempt failed" in diagnostics[0]
+    assert any("attempt failed" in message for message in diagnostics)
 
 
 def test_cleanup_failure_is_explicit_and_does_not_discard_finding(monkeypatch, service):
@@ -202,7 +206,7 @@ def test_cleanup_failure_is_explicit_and_does_not_discard_finding(monkeypatch, s
         object(), "host", "Domain Administrator", True, lambda _: True, diagnostics.append,
     )
     assert result.password_present
-    assert "CLEANUP FAILED" in diagnostics[0]
+    assert any("CLEANUP FAILED" in message for message in diagnostics)
     assert state["start"] == autologon.scmr.SERVICE_DISABLED
     assert ("configure", autologon.scmr.SERVICE_DISABLED) in events
 
@@ -359,7 +363,7 @@ def test_runner_reports_only_detections_and_never_a_gap(monkeypatch, tmp_path, r
     credentials.start_batch("std-secret", ("admin", "da-secret"))
     observed = []
 
-    def assess(host, address, domain, standard_user, domain_admin, confirm, notify):
+    def assess(host, address, domain, standard_user, domain_admin, confirm, notify, service_control):
         observed.append((standard_user, domain_admin))
         assert "std-secret" in standard_user
         assert "da-secret" in domain_admin
@@ -385,6 +389,7 @@ def test_runner_reports_only_detections_and_never_a_gap(monkeypatch, tmp_path, r
         assert "std-secret" not in evidence
         assert "da-secret" not in evidence
         assert "present and nonempty" in evidence
+        assert "AutoLogon enabled: No" in evidence
     else:
         assert not list(tmp_path.glob("autologon-*.txt"))
 
@@ -419,7 +424,7 @@ def test_service_prompt_visible_inside_progress(monkeypatch, tmp_path):
     monkeypatch.setattr(hosts, "_resolve_host", lambda *_args: "192.0.2.1")
     approvals = []
 
-    def assess(host, address, domain, standard, admin, confirm, notify):
+    def assess(host, address, domain, standard, admin, confirm, notify, service_control):
         approvals.append(confirm("Try enabling RemoteRegistry as Standard User?"))
         approvals.append(confirm("Try enabling RemoteRegistry as Domain Administrator?"))
 
@@ -465,7 +470,7 @@ def test_service_prompt_visible_before_terminal_reads_input(monkeypatch, tmp_pat
     })
     monkeypatch.setattr(hosts, "_resolve_host", lambda *_args: "192.0.2.1")
 
-    def assess(host, address, domain, standard, admin, confirm, notify):
+    def assess(host, address, domain, standard, admin, confirm, notify, service_control):
         assert isinstance(sys.stdout, FileProxy)
         approvals.append(confirm(f"Try enabling RemoteRegistry as {role}?"))
 
@@ -476,3 +481,98 @@ def test_service_prompt_visible_before_terminal_reads_input(monkeypatch, tmp_pat
     assert f"Try enabling RemoteRegistry as {role}? [y/N]" in Text.from_ansi(seen[0]).plain
     assert approvals == [answer == "y"]
     assert console.quiet is False
+
+
+@pytest.mark.parametrize(
+    ("role", "password_present", "service_actions", "expected_ids"),
+    [
+        ("Standard User", None, [], []),
+        ("Standard User", False, [], []),
+        ("Domain Administrator", False, [], []),
+        ("Standard User", None, ["Enabled"], ["AUTOLOGON-003"]),
+        ("Standard User", False, ["Started"], ["AUTOLOGON-003"]),
+        ("Standard User", True, ["Enabled", "Started"], ["AUTOLOGON-003", "AUTOLOGON-001"]),
+        ("Domain Administrator", None, ["Enabled", "Started"], []),
+        ("Domain Administrator", True, ["Enabled", "Started"], ["AUTOLOGON-002"]),
+    ],
+)
+def test_only_confirmed_password_or_standard_user_control_generates_findings(
+    monkeypatch, tmp_path, role, password_present, service_actions, expected_ids,
+):
+    monkeypatch.setattr(hosts, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "user",
+    })
+    monkeypatch.setattr(hosts, "_resolve_host", lambda *_args: "192.0.2.1")
+    credentials.start_batch("std-secret", ("admin", "da-secret"))
+    messages = []
+    monkeypatch.setattr(hosts, "print_info", messages.append)
+
+    def assess(host, address, domain, standard, admin, confirm, notify, service_control):
+        for action in service_actions:
+            service_control(role, action)
+        if password_present is not None:
+            return autologon.AutoLogonResult(password_present, False, role, "WinRM")
+        return None
+
+    monkeypatch.setattr(hosts, "autologon_check", assess)
+    hosts.run_autologon_checks("std-secret")
+    assert results.finding_ids_since(0) == expected_ids
+    assert results.incomplete_count() == 0
+    from ad_kit.reporting import json as json_report
+
+    exported = json_report.get_findings()
+    assert [finding["id"] for finding in exported] == sorted(expected_ids)
+    if "AUTOLOGON-003" in expected_ids:
+        service_finding = next(f for f in exported if f["id"] == "AUTOLOGON-003")
+        assert "not AutoLogon" in service_finding["description"]
+        assert "192.0.2.1" in service_finding["description"]
+    if password_present is not None:
+        assert "registry query completed via WinRM" in messages[0]
+        assert "AutoLogon enabled: No" in messages[0]
+        expected_status = "present and nonempty" if password_present else "absent or empty"
+        assert expected_status in messages[0]
+    assert "std-secret" not in repr(exported) + repr(messages)
+    assert "da-secret" not in repr(exported) + repr(messages)
+
+
+@pytest.mark.parametrize("denied_operation", ["configure", "start", "read"])
+def test_service_control_is_recorded_only_after_confirmed_changes(
+    monkeypatch, service, denied_operation,
+):
+    state, _events = service
+    confirmed = []
+    diagnostics = []
+
+    def denied(*_args, **_kwargs):
+        raise DCERPCException(error_code=5)
+
+    if denied_operation == "configure":
+        monkeypatch.setattr(autologon.scmr, "hRChangeServiceConfigW", denied)
+    elif denied_operation == "start":
+        monkeypatch.setattr(autologon.scmr, "hRStartServiceW", denied)
+    else:
+        monkeypatch.setattr(autologon, "_registry_read", denied)
+    assert autologon._service_retry(
+        object(), "host", "Standard User", True, lambda _: True, diagnostics.append,
+        lambda role, action: confirmed.append((role, action)),
+    ) is None
+    expected = {
+        "configure": [],
+        "start": [("Standard User", "Enabled")],
+        "read": [("Standard User", "Enabled"), ("Standard User", "Started")],
+    }
+    assert confirmed == expected[denied_operation]
+    assert state["start"] == autologon.scmr.SERVICE_DISABLED
+    assert state["state"] == autologon.scmr.SERVICE_STOPPED
+
+
+def test_unconfirmed_service_configuration_does_not_generate_control_event(monkeypatch, service):
+    monkeypatch.setattr(autologon.scmr, "hRChangeServiceConfigW", lambda *_args, **_kwargs: None)
+    confirmed = []
+    assert autologon._service_retry(
+        object(), "host", "Standard User", True, lambda _: True, lambda _: None,
+        lambda role, action: confirmed.append((role, action)),
+    ) is None
+    assert confirmed == []

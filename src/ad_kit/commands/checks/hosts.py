@@ -93,12 +93,51 @@ def _run_autologon_checks(std_pass: str | None) -> None:
             continue
         addresses.add(address)
         attempted += 1
+        service_actions: set[str] = set()
+
+        def service_control(role: str, action: str) -> None:
+            if role == "Standard User":
+                service_actions.add(action)
+
         result = autologon_check(
-            host, address, session["domain"], standard_user, domain_admin, confirm, print_warning
+            host, address, session["domain"], standard_user, domain_admin,
+            confirm, print_warning, service_control,
         )
+        if service_actions:
+            finding = findings.get("AUTOLOGON-003")
+            if finding is None:
+                finding = load_finding("autologon", "AUTOLOGON-003")
+                finding.evidence_table = EvidenceTable(
+                    "Standard User credentials performed the following service changes:",
+                    ("Host", "Service", "Confirmed actions"),
+                    [],
+                )
+                finding.show_affected_assets = False
+                finding.evidence_in_commentary = True
+                findings[finding.id] = finding
+            if finding.evidence_table is None:
+                raise RuntimeError("AutoLogon service evidence table was not initialised.")
+            actions = ", ".join(sorted(service_actions))
+            finding.affected_assets.append(host)
+            finding.evidence_table.rows.append((host, "RemoteRegistry", actions))
+            finding.screenshot_steps.append(ScreenshotStep(
+                "Standard User service control",
+                f"Target: {host}\nAccess: Standard User\nService: RemoteRegistry\n"
+                f"Confirmed actions: {actions}\n"
+                "Service control alone does not demonstrate AutoLogon credential exposure.",
+            ))
         if result is None:
             continue
         assessed += 1
+        password_status = (
+            "present and nonempty (value not captured)"
+            if result.password_present else "absent or empty"
+        )
+        print_info(
+            f"{host}: {result.role} registry query completed via {result.method}. "
+            f"DefaultPassword: {password_status}. "
+            f"AutoLogon enabled: {'Yes' if result.enabled else 'No'}."
+        )
         if not result.password_present:
             continue
         finding_id = "AUTOLOGON-001" if result.role == "Standard User" else "AUTOLOGON-002"
@@ -107,20 +146,23 @@ def _run_autologon_checks(std_pass: str | None) -> None:
             finding = load_finding("autologon", finding_id)
             finding.evidence_table = EvidenceTable(
                 "The following hosts contained a nonempty Winlogon password value:",
-                ("Host", "Access", "Method", "AutoLogon enabled"),
+                ("Host", "Access", "Method", "AutoLogon enabled", "DefaultPassword"),
                 [],
             )
             finding.show_affected_assets = False
             finding.evidence_in_commentary = True
             findings[finding_id] = finding
         finding.affected_assets.append(host)
-        row = (host, result.role, result.method, "Yes" if result.enabled else "No")
+        row = (
+            host, result.role, result.method, "Yes" if result.enabled else "No",
+            "Present and nonempty (value not captured)",
+        )
         if finding.evidence_table is None:
             raise RuntimeError("AutoLogon evidence table was not initialised.")
         finding.evidence_table.rows.append(row)
         output = (
             f"Target: {host}\nAccess: {result.role}\nMethod: {result.method}\n"
-            f"AutoLogon enabled: {row[-1]}\nDefaultPassword: present and nonempty "
+            f"AutoLogon enabled: {row[3]}\nDefaultPassword: present and nonempty "
             "(value not captured)"
         )
         finding.screenshot_steps.append(ScreenshotStep("Winlogon password storage", output))

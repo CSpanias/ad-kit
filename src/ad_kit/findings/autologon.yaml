@@ -29,6 +29,37 @@ AUTOLOGON-001:
     - "[Microsoft - Configure Windows to automate logon](https://learn.microsoft.com/en-us/troubleshoot/windows-server/user-profiles-and-logon/turn-on-automatic-logon)"
     - "[Microsoft - Autologon](https://learn.microsoft.com/en-us/sysinternals/downloads/autologon)"
 
+AUTOLOGON-003:
+  id: AUTOLOGON-003
+  title: Standard User RemoteRegistry Service Control
+  commentary: |
+    RemoteRegistry allows authorised clients to access a host's registry
+    remotely. Permission to enable or start this service should be restricted
+    because it can make registry access available where it was previously
+    disabled or stopped.
+
+    After obtaining approval, the operator used Standard User credentials and
+    `Impacket`
+    ([source](https://github.com/fortra/impacket/blob/master/impacket/dcerpc/v5/scmr.py))
+    to enable or start RemoteRegistry on the affected hosts. Successful changes
+    were confirmed by querying the service startup configuration or running state.
+  commentary_note: |
+    This finding demonstrates service-control permissions, not AutoLogon
+    credential exposure. Credential findings are reported separately only
+    after a nonempty Winlogon password value is read. Restoration of the
+    original service state and startup configuration was attempted; failures
+    requiring manual action are displayed in the console.
+  remediation: |
+    Restrict unnecessary RemoteRegistry service-control permissions:
+
+    - Review the service security descriptor and remove unneeded Standard User
+      permissions to change its configuration or start it.
+    - Keep RemoteRegistry disabled or stopped where remote registry access is
+      not operationally required.
+    - Restrict remote service management and monitor unexpected service changes.
+  references:
+    - "[Microsoft - Service Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/services/service-security-and-access-rights)"
+
 AUTOLOGON-002:
   id: AUTOLOGON-002
   title: Plaintext Winlogon Password Storage
