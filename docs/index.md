@@ -18,7 +18,6 @@ The toolkit is intended to provide a repeatable methodology for conducting AD se
 - Secure Copy Protocol (SCP) command generation for artefact retrieval
 - Automated Active Directory security assessment checks
 - Offline HTML and JSON findings reports with supporting evidence
-- Optional PNG exports of screenshot evidence
 
 ## Installation
 

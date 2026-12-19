@@ -25,11 +25,6 @@ class EvidenceTable:
         ]
 
 
-@dataclass
-class ScreenshotEvidence:
-    summary: str
-    fields: list[tuple[str, str]]
-    highlighted_field: str = ""
 
 
 @dataclass
@@ -40,28 +35,6 @@ class CommentaryExcerpt:
     table: EvidenceTable | None = None
 
 
-@dataclass
-class ScreenshotStep:
-    title: str
-    output: str = ""
-    highlights: tuple[str, ...] = ()
-    new_card: bool = False
-    """Start a new screenshot card at this step instead of appending to the
-    previous one. Steps of the same finding default to sharing a single card
-    (used for sequential narratives such as MAQ's numbered steps); set this
-    for an unrelated step, such as a finding's second, independent evidence
-    item."""
-    wide: bool = False
-    """Render this step's card with a wider max-width, for evidence whose
-    lines wrap heavily in the default card width."""
-    wrap: bool = True
-    """Whether this step's output wraps at the card width.
-    Screenshot table cells do not wrap."""
-    width: int | None = None
-    """Set the card width in pixels for narrow evidence. Image cards with
-    tables may expand beyond this width to keep table cells unwrapped."""
-    table: EvidenceTable | None = None
-    highlighted_rows: tuple[int, ...] = ()
 
 
 @dataclass
@@ -140,11 +113,6 @@ class Finding:
         evidence_introduction:
             Optional introduction to the evidence list.
 
-        screenshot_evidence:
-            Optional structured evidence cards for the HTML report.
-
-        screenshot_steps:
-            Ordered, redacted check output for the HTML screenshot view.
     """
 
     id: str
@@ -163,8 +131,6 @@ class Finding:
     commentary_note: str = ""
     show_evidence: bool = True
     evidence_in_commentary: bool = False
-    screenshot_evidence: list[ScreenshotEvidence] = field(default_factory=list)
-    screenshot_steps: list[ScreenshotStep] = field(default_factory=list)
     show_evidence_heading: bool = True
     additional_evidence_tables: list[EvidenceTable] = field(default_factory=list)
     technical_details: str = ""

@@ -690,7 +690,7 @@ def test_enumeration_retrieves_only_current_run_files(
         )
 
     monkeypatch.setattr(enum, "run_rusthound", collect)
-    monkeypatch.setattr(enum.subprocess, "run", dump)
+    monkeypatch.setattr(subprocess, "run", dump)
     assert enum.run_enumeration() is (collection_succeeded and dump_succeeded)
     expected = []
     if collection_succeeded:
@@ -732,7 +732,7 @@ def test_ntds_failover_discards_partial_output_and_preserves_success(monkeypatch
         dump.write_text(NTDS_RECORD)
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr(enum.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     result = enum._dump_ntds(
         "EXAMPLE.TEST", "admin", "secret", ["192.0.2.1", "192.0.2.1", "192.0.2.2"], tmp_path,
     )
@@ -744,7 +744,13 @@ def test_ntds_failover_discards_partial_output_and_preserves_success(monkeypatch
         else "No valid NTDS" in warning
         for warning in warnings
     )
-    assert list(tmp_path.iterdir()) == [old_dump]
+    assert set(tmp_path.iterdir()) == {old_dump, tmp_path / "evidence"}
+    transcripts = sorted((tmp_path / "evidence").glob("enum-ntds-*.txt"))
+    assert len(transcripts) == 2
+    for transcript in transcripts:
+        contents = transcript.read_text()
+        assert "secretsdump.py" in contents and "Return code: 0" in contents
+        assert "secret" not in contents.replace("secretsdump.py", "")
 
 
 @pytest.mark.parametrize(
@@ -772,11 +778,12 @@ def test_ntds_rejects_failed_or_incomplete_attempts(monkeypatch, tmp_path, failu
             stderr="",
         )
 
-    monkeypatch.setattr(enum.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     assert enum._dump_ntds("EXAMPLE.TEST", "admin", "secret", ["192.0.2.1"], tmp_path) is None
     assert old_dump.read_text() == "previous"
     assert warnings
-    assert list(tmp_path.iterdir()) == [old_dump]
+    assert set(tmp_path.iterdir()) == {old_dump, tmp_path / "evidence"}
+    assert (tmp_path / "evidence" / "enum-ntds-192.0.2.1.txt").is_file()
 
 
 def test_ntds_authentication_failure_stops_retry_and_redacts_secrets(monkeypatch, tmp_path):
@@ -792,7 +799,7 @@ def test_ntds_authentication_failure_stops_retry_and_redacts_secrets(monkeypatch
             stderr="",
         )
 
-    monkeypatch.setattr(enum.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     assert enum._dump_ntds(
         "EXAMPLE.TEST", "admin", "secret", ["192.0.2.1", "192.0.2.2"], tmp_path,
     ) is None
@@ -826,7 +833,7 @@ def test_ntds_reports_debug_only_early_failure_and_retries_other_dc(monkeypatch,
             command, 0, stdout="[+] Routine debug details\n" + NTDS_RECORD, stderr="",
         )
 
-    monkeypatch.setattr(enum.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     result = enum._dump_ntds(
         "EXAMPLE.TEST", "admin", "secret", ["192.0.2.1", "192.0.2.2"], tmp_path,
     )
@@ -854,7 +861,7 @@ def test_ntds_debug_authentication_failure_stops_retry(monkeypatch, tmp_path):
             stderr="",
         )
 
-    monkeypatch.setattr(enum.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     assert enum._dump_ntds(
         "EXAMPLE.TEST", "admin", "secret", ["192.0.2.1", "192.0.2.2"], tmp_path,
     ) is None
@@ -872,7 +879,7 @@ def test_missing_secretsdump_is_reported_without_retry(monkeypatch, tmp_path):
         calls.append(True)
         raise FileNotFoundError("secretsdump.py not found")
 
-    monkeypatch.setattr(enum.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     assert enum._dump_ntds(
         "EXAMPLE.TEST", "admin", "secret", ["192.0.2.1", "192.0.2.2"], tmp_path,
     ) is None

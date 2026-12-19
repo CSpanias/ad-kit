@@ -105,15 +105,6 @@ The SMB signing and SMBv1 findings list affected systems together, tagging
 DCs. Per-host probe evidence remains in the evidence directory. Incomplete
 checks are also recorded in the HTML report.
 
-All four findings use compact captured-output excerpts for screenshot evidence,
-with a soft-gray card and highlighted observations rather than a table. Signing
-and SMBv1 samples highlight the relevant negotiation result. Enumeration samples
-highlight returned names, retain session identity and partial errors, and bound
-each list with an explicit omission count. Share-access evidence identifies the
-operator account and highlights write-related permissions, sampling one DC and
-one other host where available. Additional sampled-out hosts are counted, while
-the finding retains its complete affected-asset list.
-
 Method context and linked Impacket class names appear in the finding commentary
 alongside the bounded probe summaries, rather than a separate Technical details
 section. Each narrative explains the
@@ -136,7 +127,7 @@ and share counts per affected asset; identical complete user counts are stated
 once, while partial counts are marked incomplete. Counts are not combined into
 a deduplicated domain-wide total. Session identity details, when verified,
 remain in the probe evidence.
-Its screenshot evidence omits explicitly denied enumeration probes. Full
+Full
 per-host probe evidence remains in the evidence directory.
 
 Share-access results reached through different target names are consolidated
@@ -146,7 +137,7 @@ server-reported hostname. Different permissions remain separate. DNS addresses,
 domain names, and share names alone are not used to infer duplicate servers.
 SMBv1 targets and connections without a confirmed identity remain separate.
 The writable-share evidence retains the tested aliases and all original
-per-target probe files; screenshot host counts reflect consolidated servers.
+per-target probe files.
 
 For confirmed anonymous-enumeration findings, the console displays one
 current-run sample showing the actual probe and observed names, limited to 10

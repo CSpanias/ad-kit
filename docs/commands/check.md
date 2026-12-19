@@ -81,7 +81,7 @@ coercion NetExec modules also run concurrently within the limit.
 MAQ and DNS display current-run command evidence in the HTML report. LDAP and
 SMB each display one anonymous enumeration sample with up to ten result rows;
 the checks still cover every target. Known passwords are redacted; review
-other potentially sensitive output before sharing screenshots.
+other potentially sensitive output before sharing reports.
 
 Report filenames identify the checks in the current run:
 
@@ -104,40 +104,6 @@ The command includes all files in `ad-kit/`, including artefacts from previous
 runs and potentially sensitive data such as NTDS hashes; recursive SCP follows
 symbolic links. It may overwrite files in an existing local `ad-kit/` directory.
 The existing ZIP/NTDS retrieval option in `ad-kit enum` is unchanged.
-
-## Screenshot evidence
-
-The HTML report includes a collapsed **Screenshot evidence** view for each
-finding, whether or not image export is enabled. To save captured evidence cards
-as PNG images as well, add `--screenshot-images`:
-
-```bash
-ad-kit check all --screenshot-images
-ad-kit check ldap smb --screenshot-images
-```
-
-Before preflight or assessment checks start, ad-kit checks for Playwright and
-its Chromium browser. If either is missing, it offers to install the missing
-dependencies (default yes), using `uv` for Playwright in ad-kit's current
-Python environment and Playwright's installer for Chromium. Declining, an
-installation failure, or an unusable Chromium stops the assessment. To run
-without images, omit `--screenshot-images`.
-
-The check is repeated on each image-enabled run. Updating a `uv`-installed
-ad-kit can replace its tool environment and remove the separately installed
-Playwright package, so the installation prompt may appear again.
-
-After checks finish, captured cards are exported to `ad-kit/images/`. A finding
-with one card uses `<FINDING-ID>.png`; multiple cards use
-`<FINDING-ID>-1.png`, `<FINDING-ID>-2.png`, and so on. Findings without
-captured screenshot-ready output have a placeholder in the HTML report but
-do not produce a PNG. Matching image filenames are overwritten, but older
-images not generated in the current run are not removed.
-
-If image rendering fails after the checks, ad-kit warns and may leave partial
-images; the HTML report is still written. Screenshot evidence and other
-artefacts can contain sensitive assessment data. Review images before sharing
-and protect them like the rest of the report.
 
 ## Reports and coverage
 

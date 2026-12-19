@@ -12,7 +12,7 @@ def test_rusthound_redacts_password_from_failure_output(monkeypatch, tmp_path):
     monkeypatch.setattr(rusthound, "print_success", lambda *_args: None)
     monkeypatch.setattr(rusthound, "print_error", errors.append)
     monkeypatch.setattr(
-        rusthound.subprocess,
+        subprocess,
         "run",
         lambda command, **_kwargs: subprocess.CompletedProcess(
             command,
@@ -30,3 +30,8 @@ def test_rusthound_redacts_password_from_failure_output(monkeypatch, tmp_path):
     )
     assert password not in "\n".join(errors)
     assert "[REDACTED]" in "\n".join(errors)
+    evidence = (tmp_path / "evidence" / "enum-rusthound.txt").read_text()
+    assert "Return code: 1" in evidence
+    assert "Started UTC:" in evidence and "Completed UTC:" in evidence
+    assert "Authentication failed for [REDACTED]" in evidence
+    assert password not in evidence

@@ -64,7 +64,7 @@ ad-kit:
   The findings report the observed account names, and Administrator guidance
   depends on whether its name matches the English default. This comparison does not establish whether
   an account was renamed from a localised default name.
-  When both accounts are enabled, the HTML report and screenshot combine them
+  When both accounts are enabled, the HTML report combines them
   with Administrator first;
   JSON and SureFormat retain their separate finding IDs.
 - Reads the domain DACL with
@@ -176,26 +176,12 @@ Tool names link to their implementation, and
 limitations follow the evidence as closing notes rather than a separate
 Technical details section.
 
-Screenshot evidence uses soft-grey captured-output cards with focused proof
-highlights rather than tables. PRIV-001 shows the derived review output for
-up to five flagged groups, with an explicit count of any omitted groups.
-
 Built-in account cards retain the SID-derived identity, account name,
 `userAccountControl` value, and enabled-state interpretation. When both
 accounts are enabled, the HTML report uses one shared context, method,
 closing note, and remediation introduction, with both account cards.
 JSON and SureFormat retain their separate finding IDs and canonical account
 table metadata, without repeating that table in the rendered descriptions.
-
-PRIV-005 screenshots include
-only applicable replication or domain-wide full-control ACEs for the affected
-trustees. The finding lists each principal and SID, identifies domain-wide
-`GenericAll` separately, and notes
-unverified account statuses in the closing note. Wide screenshot cards
-preserve command and ACE lines without wrapping, with a bounded sample and
-explicit omission counts.
-No directory replication or credential extraction is performed. Other ACEs remain
-available in the saved raw evidence.
 
 ## Tooling
 

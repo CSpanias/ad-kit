@@ -42,15 +42,6 @@ attribute result cannot be parsed, the table directs the user to the saved
 evidence. The finding's affected-attribute table also uses masked previews;
 saved LDAP output retains the returned values.
 
-Screenshot evidence combines target and source context with up to five affected
-attribute previews in a compact output card, rather than a table. Additional
-affected attributes are counted, while the finding retains its full masked
-table, without duplicating its attribute types in commentary bullets.
-Account names and attribute names are highlighted; the existing value
-redaction is preserved. Routine bind, filter, and search-response diagnostics
-are omitted from the screenshot, while captured errors remain visible and
-the saved LDAP evidence is unchanged.
-
 The finding explains directory attribute access and its risks before describing
 the operator's authenticated search. The operator's username and linked
 Impacket class appear in the commentary, with limitations after the evidence

@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
@@ -417,7 +418,48 @@ def _sync_clock_to_dc(dc: str) -> None:
     command = ["date", "--set", f"@{timestamp:.6f}"]
     if os.geteuid() != 0:
         command.insert(0, "sudo")
-    subprocess.run(command, check=True)
+    result = run_logged_command(
+        "clock-sync", command, cwd=get_artefacts_dir(), sensitive_values=[],
+        evidence_directory=get_evidence_dir(),
+    )
+    result.check_returncode()
+
+
+def run_logged_command(
+    name: str, command: list[str], *, cwd: Path,
+    sensitive_values: list[str], evidence_directory: Path,
+) -> subprocess.CompletedProcess[str]:
+    """Preserve enumeration command transcripts without changing their return semantics."""
+    evidence_directory.mkdir(parents=True, exist_ok=True)
+    evidence_file = evidence_directory / f"{name}.txt"
+    started = datetime.now(UTC).isoformat()
+    display_command = command[1:]
+    for secret in sorted(filter(None, sensitive_values), key=len, reverse=True):
+        display_command = [argument.replace(secret, "[REDACTED]") for argument in display_command]
+    display = shlex.join([command[0], *display_command])
+    header = f"Started UTC: {started}\nWorking directory: {cwd}\n$ {display}"
+    try:
+        result = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
+    except OSError as error:
+        evidence_file.write_text(
+            f"{header}\nCompleted UTC: {datetime.now(UTC).isoformat()}\n"
+            f"Result: command could not start ({type(error).__name__})\n",
+            encoding="utf-8",
+        )
+        raise
+    output = result.stdout
+    stderr = result.stderr
+    for secret in sorted(filter(None, sensitive_values), key=len, reverse=True):
+        output = output.replace(secret, "[REDACTED]")
+        stderr = stderr.replace(secret, "[REDACTED]")
+    transcript = (
+        f"{header}\nCompleted UTC: {datetime.now(UTC).isoformat()}\n"
+        f"Return code: {result.returncode}\n\n[stdout]\n{output}\n\n[stderr]\n{stderr}"
+    )
+    with evidence_file.open("w", encoding="utf-8") as evidence:
+        evidence_file.chmod(0o600)
+        evidence.write(transcript + "\n")
+    return result
 
 
 def run_check(
@@ -497,6 +539,7 @@ def run_check(
 
     evidence_file = get_evidence_dir() / f"{name}.txt"
     for attempt in range(2):
+        started = datetime.now(UTC).isoformat()
         try:
             if nxc_progress and show_progress and console.is_terminal:
                 result = _run_nxc_with_progress(command)
@@ -507,11 +550,21 @@ def run_check(
                 )
                 with activity:
                     result = subprocess.run(command, capture_output=True, text=True)
-        except FileNotFoundError as exc:
+        except OSError as exc:
+            evidence_file.write_text(
+                f"Started UTC: {started}\n$ {shlex.join(display_command)}\n"
+                f"Completed UTC: {datetime.now(UTC).isoformat()}\n"
+                f"Result: command could not start ({type(exc).__name__})\n",
+                encoding="utf-8",
+            )
             raise CheckExecutionError(
                 name=name,
                 command=display_command,
-                stderr=f"command not found: {command[0]}",
+                stderr=(
+                    f"command not found: {command[0]}"
+                    if isinstance(exc, FileNotFoundError)
+                    else f"command could not start: {type(exc).__name__}"
+                ),
             ) from exc
 
         output = result.stdout
@@ -520,7 +573,11 @@ def run_check(
             output = output.replace(secret, "[REDACTED]")
             error_output = error_output.replace(secret, "[REDACTED]")
 
-        evidence = f"$ {shlex.join(display_command)}\n\n {output}"
+        evidence = (
+            f"$ {shlex.join(display_command)}\n\n"
+            f"Started UTC: {started}\nCompleted UTC: {datetime.now(UTC).isoformat()}\n"
+            f"Return code: {result.returncode}\n\n[stdout]\n{output}"
+        )
         if error_output:
             evidence += f"\n\n[stderr]\n{error_output}"
         if attempt:

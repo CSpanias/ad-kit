@@ -7,10 +7,9 @@ from rich.console import Console
 from ad_kit.checks import kerberoast, ldap, nopac
 from ad_kit.commands import check
 from ad_kit.commands.checks import policy, privileged, unauthenticated
-from ad_kit.core import console as console_helpers
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import CommentaryExcerpt, EvidenceTable, Finding, ScreenshotStep
-from ad_kit.reporting import results, sureformat
+from ad_kit.core.finding import EvidenceTable, Finding
+from ad_kit.reporting import results
 
 
 @contextmanager
@@ -22,44 +21,16 @@ def failure(name):
     return CheckExecutionError(name, [], returncode=2, stderr="command failed")
 
 
-@pytest.mark.parametrize("export_images", [False, True])
-def test_final_incomplete_warning_is_separated_from_evidence(monkeypatch, tmp_path, export_images):
+def test_final_incomplete_warning_is_separated_from_evidence(monkeypatch, tmp_path):
     results.reset()
     output = io.StringIO()
     monkeypatch.setattr(results, "console", Console(file=output, width=160))
     monkeypatch.setattr(results, "print_warning", lambda message: print(message, file=output))
-    monkeypatch.setattr(results.screenshots, "export_screenshot_images", lambda *_args: 0)
     results.record_incomplete("Coercion", "DC", "probe failed", notify=False)
     print("SPOOLER service enabled", file=output)
-    results.write_reports(tmp_path, export_images=export_images)
+    results.write_reports(tmp_path)
     assert "SPOOLER service enabled\n\nAssessment incomplete: 1 coverage gap." in output.getvalue()
     results.reset()
-
-
-def test_image_success_and_incomplete_warning_are_adjacent_before_mapping_warning(
-    monkeypatch, tmp_path,
-):
-    results.reset()
-    output = io.StringIO()
-    console = Console(file=output, color_system=None, width=200)
-    monkeypatch.setattr(results, "console", console)
-    monkeypatch.setattr(console_helpers, "console", console)
-    monkeypatch.setattr(sureformat, "console", console)
-    monkeypatch.setattr(results.screenshots, "export_screenshot_images", lambda *_args: 25)
-    results.record_findings([Finding("DELEG-003", "Delegation", "Details.", "")])
-    results.record_incomplete("Coercion", "DC", "probe failed", notify=False)
-    console.print("Running coercion")
-
-    try:
-        results.write_reports(tmp_path, domain="example.test", export_images=True)
-        assert output.getvalue() == (
-            "Running coercion\n\n"
-            f"[+] Wrote 25 screenshot-evidence images to {tmp_path / 'images'}\n"
-            "[!] Assessment incomplete: 1 coverage gap. See the HTML report for details.\n"
-            "\n[!] No SureFormat mapping found for finding: DELEG-003\n"
-        )
-    finally:
-        results.reset()
 
 
 def test_html_folds_base_finding_into_privileged_variant(tmp_path):
@@ -90,138 +61,8 @@ def test_html_folds_base_finding_into_privileged_variant(tmp_path):
     results.reset()
 
 
-def test_folding_keeps_only_privileged_screenshot():
-    from ad_kit.core.finding import CommentaryExcerpt
-
-    base = Finding("KERB-001", "Kerberoast", "", "")
-    variant = Finding("KERB-002", "Kerberoast", "", "")
-    base.commentary_evidence_intro = "The captured entries were:"
-    base.commentary_excerpts = [CommentaryExcerpt("", "SPN: HTTP/server", "text")]
-    base.technical_details = "All accounts query."
-    variant.technical_details = "Privileged accounts query."
-    base.screenshot_steps = [ScreenshotStep(
-        "Accounts", "Source: LDAP",
-        table=EvidenceTable("", ("Account",), [("ordinary",)]),
-    )]
-    variant.screenshot_steps = [ScreenshotStep(
-        "Accounts", "Source: LDAP",
-        table=EvidenceTable("", ("Account",), [("privileged",)]),
-    )]
-
-    folded = results._fold_base_findings([base, variant])
-
-    assert folded[0].screenshot_steps == variant.screenshot_steps
-    assert folded[0].technical_details == "Privileged accounts query."
-    assert folded[0].commentary_excerpts == base.commentary_excerpts
-    assert folded[0].commentary_evidence_intro == base.commentary_evidence_intro
-    variant.screenshot_steps = list(base.screenshot_steps)
-    assert results._fold_base_findings([base, variant])[0].screenshot_steps == base.screenshot_steps
 
 
-def test_builtin_account_findings_combine_only_in_html_and_screenshots(monkeypatch, tmp_path):
-    import json
-
-    from ad_kit.core.findings import load_finding, load_finding_definition
-    from ad_kit.reporting import json as json_report
-    from ad_kit.reporting.html import screenshot_card_image_pages
-    from ad_kit.reporting.markdown import format_finding_sections
-
-    guest = load_finding("privileged_excessive", "PRIV-003")
-    admin = load_finding("privileged_excessive", "PRIV-004")
-    definition = load_finding_definition("privileged_excessive", "PRIV-004")
-    method = definition["account_method"].format(
-        operator="tester", account_status=(
-            "the accounts `RenamedAdmin` and `Guest`, "
-            "confirming that both were enabled"
-        ),
-    )
-    for finding, label, name, rid in (
-        (guest, "Guest", "Guest", "501"),
-        (admin, "Administrator", "RenamedAdmin", "500"),
-    ):
-        finding.evidence_table = EvidenceTable(
-            "Enabled:", ("Account", "sAMAccountName"), [(label, name)],
-        )
-        finding.evidence_in_commentary = True
-        finding.show_evidence = False
-        finding.commentary = finding.commentary.format(
-            account_context=definition["account_context"], account_method=method,
-        )
-        finding.technical_details = "- Filter: `(objectSid=...)`"
-        finding.screenshot_steps = [ScreenshotStep(label, f"RID: {rid}\nStatus: Enabled")]
-        finding.commentary_excerpts = [
-            CommentaryExcerpt("", f"Account: {label}\nsAMAccountName: {name}", "text")
-        ]
-
-    folded = results._fold_builtin_accounts([admin, guest])
-    assert len(folded) == 1
-    combined = folded[0]
-    assert combined.id == "PRIV-003-004"
-    assert combined.evidence_table is None
-    assert combined.commentary.count("The operator authenticated") == 1
-    status_sentence = combined.commentary.split(
-        "`ACCOUNTDISABLE` flag was not set for", 1
-    )[1].split(".", 1)[0]
-    assert "`RenamedAdmin` and `Guest`" in status_sentence
-    assert "RID" not in status_sentence
-    assert "\n\nAn enabled `Guest`" not in combined.commentary
-    assert combined.commentary_excerpts_introduction == (
-        "Summaries of the captured LDAP account status for both accounts is listed below:"
-    )
-    assert all(not excerpt.introduction for excerpt in combined.commentary_excerpts)
-    assert len(combined.commentary_excerpts) == 2
-    rendered_commentary = format_finding_sections(combined)["Commentary"]
-    assert rendered_commentary.count("```text") == 2
-    assert "Summaries of the captured LDAP account status for both accounts is listed below:" in (
-        rendered_commentary
-    )
-    assert combined.remediation.count("\n\n") == 1
-    assert "\n- Disable" in combined.remediation
-    assert "For the Guest account:" not in combined.remediation
-    assert "For the Administrator account:" not in combined.remediation
-    assert "| Account |" not in format_finding_sections(combined)["Commentary"]
-    assert combined.references == list(dict.fromkeys([*admin.references, *guest.references]))
-    assert combined.commentary.index("Compromise of the built-in `Administrator`") < (
-        combined.commentary.index("An enabled `Guest`")
-    )
-    assert combined.remediation.index("Administrator account with") < (
-        combined.remediation.index("Guest account status")
-    )
-    assert combined.remediation.index("Consider disabling the Administrator") < (
-        combined.remediation.index("Guest account status")
-    )
-    pages = screenshot_card_image_pages(combined)
-    assert len(pages) == 1
-    assert pages[0].index("RID: 500") < pages[0].index("RID: 501")
-    assert results._fold_builtin_accounts([guest]) == [guest]
-    assert results._fold_builtin_accounts([admin]) == [admin]
-
-    captured_images = []
-    monkeypatch.setattr(
-        results.screenshots, "export_screenshot_images",
-        lambda findings, _directory: captured_images.extend(findings) or 0,
-    )
-    results.reset()
-    try:
-        results.record_findings([admin, guest])
-        results.write_reports(tmp_path, domain="example.test", export_images=True)
-        results.write_reports(tmp_path, run_name="json")
-        report = (tmp_path / "ad-kit_findings_all.html").read_text(encoding="utf-8")
-        xml = (tmp_path / "ad-kit_findings_all.xml").read_text(encoding="utf-8")
-        json_output = json.loads(
-            (tmp_path / "ad-kit_findings_json.json").read_text(encoding="utf-8")
-        )
-        assert "PRIV-003-004 - Built-in Administrator and Guest Accounts Enabled" in report
-        assert "SC-10676" in xml and "SC-4958" in xml
-        assert [finding["id"] for finding in json_report.get_findings()] == [
-            "PRIV-003", "PRIV-004",
-        ]
-        assert [finding["id"] for finding in json_output["findings"]] == [
-            "PRIV-003", "PRIV-004",
-        ]
-        assert [finding.id for finding in captured_images] == ["PRIV-003-004"]
-    finally:
-        results.reset()
 
 
 def test_smb_keeps_successes_and_reports_each_incomplete_host(monkeypatch, tmp_path):

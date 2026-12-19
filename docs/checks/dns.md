@@ -52,11 +52,6 @@ incomplete confirmation and cleanup without implying success. Limitations
 follow as a closing note, distinguishing record creation from existing-record
 modification and directory confirmation from DNS resolution.
 
-Screenshot evidence retains the redacted commands and captured responses in
-soft-grey output cards rather than tables. Creation, confirmation, and cleanup
-proof is highlighted, including administrator cleanup when attempted. The
-creation command remains unwrapped.
-
 ## How it works
 
 Active Directory-integrated DNS zones are stored in the AD database and

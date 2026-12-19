@@ -198,29 +198,12 @@ def test_current_command_evidence_includes_cleanup_without_replaying(
     html = render_html(recorded)
     assert '<pre class="commentary-excerpt"><code>$ bloodyAD' in html
     assert "<h3>Evidence</h3>" not in html
-    preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
-    preview = preview.split("</details>")[0]
-    assert "1. Creating a DNS record" in preview
-    assert "2. Checking the DNS record via LDAP" in preview
-    assert "successfully added" in preview and "successfully removed" in preview
-    assert "standard-secret" not in preview and "admin-secret" not in preview
-    creation = recorded[0].screenshot_steps[0]
-    assert all(step.table is None for step in recorded[0].screenshot_steps)
-    assert not creation.wrap
-    assert all(step.wrap for step in recorded[0].screenshot_steps[1:])
-    assert "$ bloodyAD" in creation.output
-    assert "successfully added" in creation.output
-    step = next(step for step in recorded[0].screenshot_steps if step.title.startswith("2."))
-    assert "Record: ad-kit-ffff.example.test" in step.output
-    assert "A values: 192.0.2.1\nResult: confirmed" in step.output
     assert not recorded[0].technical_details
     assert recorded[0].commentary_note_after_evidence
     assert "standard user account `user`" in sections["Commentary"]
     assert sections["Commentary"].index("was confirmed via") < (
         sections["Commentary"].index("**Note**:")
     )
-    assert '<mark class="screenshot-proof">confirmed</mark>' in preview
-    assert 'class="screenshot-table"' not in preview
     assert (
         '`bloodyAD` (<a href="https://github.com/CravateRouge/bloodyAD" target="_blank" '
         'rel="noopener noreferrer">source</a>)'
@@ -756,89 +739,6 @@ def test_policy_method_and_closing_notes_replace_query_details(
     assert 'href="https://github.com/fortra/impacket/' in report
 
 
-def test_password_policy_screenshots_show_readable_observations_per_policy(monkeypatch):
-    values, _ = _assess_policy(minimum_length="8", minimum_age="0 minutes")
-    _patch_ldap_search(monkeypatch, [
-        _pso_entry(name="Unassigned", minimum_age="0"),
-        _pso_entry(name="Assigned", applies_to=["CN=Staff,DC=example,DC=test"]),
-    ])
-    policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
-
-    def captured(name):
-        checks.append_captured_evidence([checks.CheckEvidence(name, [], "raw LDAP", "")])
-
-    def default_policy(*_args):
-        captured("password-policy")
-        return values
-
-    def fine_grained(*_args):
-        captured("password-policy-fine-grained")
-        return policies, None
-
-    monkeypatch.setattr(policy, "require_session", lambda: {"dc_ip": "dc", "standard_user": "user"})
-    monkeypatch.setattr(policy, "progress", no_progress)
-    monkeypatch.setattr(policy, "password_policy_check", default_policy)
-    monkeypatch.setattr(policy, "fine_grained_password_policies", fine_grained)
-    findings = []
-    monkeypatch.setattr(policy, "record_findings", findings.extend)
-    monkeypatch.setattr(policy, "record_incomplete", lambda *_args, **_kwargs: None)
-    policy.run_password_policy_checks("password")
-
-    default, unassigned, assigned = findings[0].screenshot_steps
-    commentary = format_finding_sections(findings[0])["Commentary"]
-    assert commentary.index("The operator") < commentary.index("| Setting | Value |")
-    assert (
-        "Domain Administrator credentials for `admin` were also used to query "
-        "fine-grained password policies (FGPPs)"
-    ) in findings[0].commentary
-    assert findings[0].commentary.index("\n\nDomain Administrator credentials") > 0
-    assert findings[0].commentary_excerpts[0].introduction == (
-        "The following summaries show the captured LDAP policy results "
-        "for the Default Password Policy:"
-    )
-    assert commentary.index("| Minimum Length | 8 characters |") < (
-        commentary.index("Minimum password length was 8")
-    )
-    assert "Similarly, for the Assigned FGPP:" in commentary
-    assert "raw LDAP" not in commentary
-    assert all(not excerpt.output and excerpt.table is not None
-               for excerpt in findings[0].commentary_excerpts)
-    assert all(excerpt.table.columns == ("Setting", "Value")
-               for excerpt in findings[0].commentary_excerpts)
-    assert "secret" not in commentary
-    assert "Minimum Length: 8 characters" in default.output
-    assert "Minimum Age: 0 minutes" in default.output
-    assert all(step.table is None and not step.wrap and step.wide
-               for step in (default, unassigned, assigned))
-    assert "Full evidence:" not in default.output
-    assert "raw LDAP" not in default.output
-    assert "ad-kit baseline" not in default.output
-    assert unassigned.title == "Fine-grained password policy: Unassigned"
-    assert "Lockout Threshold: 0 (lockout disabled)" in unassigned.output
-    assert "Lockout Duration: 30 minutes (not applicable while lockout is disabled)" in unassigned.output
-    assert "Precedence: 1" in unassigned.output
-    assert "Assignments: None reported" in unassigned.output
-    assert "Full evidence:" not in unassigned.output
-    assert not unassigned.highlights
-    assert "Reported assignments: CN=Staff,DC=example,DC=test" in assigned.output
-    assert "Assignments do not establish the effective policy" in assigned.output
-    preview = render_html(findings).split('<details class="screenshot-preview">')[1]
-    assert preview.count("screenshot-card--probe") == 3
-    assert 'class="screenshot-table"' not in preview
-    assert '<mark class="screenshot-proof">8 characters</mark>' in preview
-    assert 'Lockout Threshold: <mark class="screenshot-proof">0 (lockout disabled)</mark>' in preview
-    assert (
-        'Reported assignments: <mark class="screenshot-proof">'
-        'CN=Staff,DC=example,DC=test</mark>'
-    ) in preview
-    assert "Full evidence:" not in preview
-    report = render_html(findings)
-    assert "<th>Setting</th><th>Value</th>" in report
-    assert "<td>Minimum Length</td><td>8 characters</td>" in report
-    description = json_report.integration_finding(findings[0])["description"]
-    assert "| Setting | Value |" in description
-    assert "| Minimum Length | 8 characters |" in description
-    assert "```text" not in description
 
 
 def test_policy_inline_samples_are_bounded_without_losing_policy_discussion(monkeypatch):
@@ -887,68 +787,8 @@ def test_policy_inline_samples_are_bounded_without_losing_policy_discussion(monk
     assert "Policy 6" in finding.commentary_after_excerpts
 
 
-def test_password_policy_screenshot_preserves_unknown_and_partial_assignments(monkeypatch):
-    values, _ = _assess_policy(minimum_length="8")
-    _patch_ldap_search(monkeypatch, [_pso_entry(
-        name="secret-policy", **{
-            "msDS-PasswordComplexityEnabled": "unexpected",
-            "msDS-PSOAppliesTo;range=0-1499": ["CN=secret-group,DC=example,DC=test"],
-        },
-    )])
-    policies, incomplete = passwords.fine_grained_password_policies("dc", "admin", "secret")
-
-    def fine_grained(*_args):
-        checks.append_captured_evidence([
-            checks.CheckEvidence("password-policy-fine-grained", [], "raw LDAP", "")
-        ])
-        return policies, incomplete
-
-    monkeypatch.setattr(policy, "fine_grained_password_policies", fine_grained)
-    monkeypatch.setattr(policy, "authenticate_domain_admin", lambda: ("admin", "secret"))
-    findings, gaps = _run_policy(monkeypatch, values)
-
-    step = findings[0].screenshot_steps[0]
-    assert "secret" not in step.title + step.output
-    assert "[REDACTED]-policy" in step.title
-    assert "Policy enumeration: Incomplete" in step.output
-    assert "Complexity: Unknown" in step.output
-    assert "Reported assignments (incomplete): CN=[REDACTED]-group" in step.output
-    assert (
-        'Reported assignments (incomplete): <mark class="screenshot-proof">'
-        'CN=[REDACTED]-group,DC=example,DC=test</mark>'
-    ) in render_html(findings)
-    assert gaps
 
 
-def test_screenshot_identifies_resultant_policy_only_for_testing_account(monkeypatch):
-    values, _ = _assess_policy(minimum_length="8")
-    dn = "CN=Strong policy,CN=Password Settings Container,CN=System,DC=example,DC=test"
-    _patch_ldap_search(monkeypatch, [_pso_entry(minimum_length="7")])
-    policies, _ = passwords.fine_grained_password_policies("dc", "admin", "secret")
-
-    def fine_grained(*_args):
-        checks.append_captured_evidence([
-            checks.CheckEvidence("password-policy-fine-grained", [], "raw LDAP", "")
-        ])
-        return policies, None
-
-    monkeypatch.setattr(policy, "fine_grained_password_policies", fine_grained)
-    monkeypatch.setattr(policy, "resultant_password_policy", lambda *_args: dn)
-    monkeypatch.setattr(policy, "resultant_policy_name", lambda *_args: "Strong policy")
-    findings, _ = _run_policy(monkeypatch, values)
-
-    step = findings[0].screenshot_steps[0]
-    output = step.output
-    assert "Assignments: None reported" in output
-    assert "Resultant policy for testing account: user" in output
-    assert "Resultant evidence:" not in output
-    commentary = _policy_commentary(findings[0])
-    assert (
-        "A fine-grained password policy (FGPP) named `Strong policy` was the resultant policy "
-        "for testing account `user`, although no assigned users or groups were reported."
-    ) in commentary
-    assert "\n\nThe policy contained the following " in commentary
-    assert "Minimum password length was 7 characters;" in commentary
 
 
 @pytest.mark.parametrize(("account", "attribute", "escaped"), [

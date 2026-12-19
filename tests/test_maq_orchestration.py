@@ -10,7 +10,7 @@ from ad_kit.commands.checks import policy
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.reporting import json as json_report
-from ad_kit.reporting.html import render_html, screenshot_card_image_pages
+from ad_kit.reporting.html import render_html
 from ad_kit.reporting.markdown import format_finding_sections
 
 
@@ -75,14 +75,6 @@ def test_maq_proof_marks_attribute_group_and_cleanup_result(monkeypatch, cleanup
     assert "```text\nLDAP result: success\n```" in json_report.integration_finding(finding)[
         "description"
     ]
-    assert not finding.screenshot_steps[0].wrap
-    assert all(step.wrap for step in finding.screenshot_steps[1:])
-    page, = screenshot_card_image_pages(finding)
-    assert '<mark class="screenshot-proof">ms-DS-MachineAccountQuota: 10</mark>' in page
-    assert '<mark class="screenshot-proof">Result: Authenticated Users</mark>' in page
-    assert (
-        f'LDAP result: <mark class="screenshot-proof">{cleanup_result}</mark>'
-    ) in page.split("4. Removing the machine account as standard user")[1]
     assert finding.commentary_note.strip() == (
         "No delegation or privilege-escalation attack was attempted."
     )
@@ -231,7 +223,7 @@ def test_maq_quota_value_color(
     monkeypatch.setattr(policy, "progress", fake_progress)
     monkeypatch.setattr(policy, "maq_check", lambda *_args: results)
     monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
-        commentary="", evidence=[], screenshot_steps=[],
+        commentary="", evidence=[],
     ))
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
     monkeypatch.setattr(policy.console, "print", fake_print)
@@ -273,7 +265,7 @@ def test_maq_admin_cleanup_uses_ldap(monkeypatch):
         lambda *args: commands.append(args) or True,
     )
     monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
-        commentary="", evidence=[], screenshot_steps=[],
+        commentary="", evidence=[],
     ))
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
 
@@ -316,7 +308,7 @@ def test_maq_admin_cleanup_can_be_declined(monkeypatch):
     )
     monkeypatch.setattr(policy, "warn_test_artifact_remaining", lambda *args: warnings.append(args))
     monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
-        commentary="", evidence=[], screenshot_steps=[],
+        commentary="", evidence=[],
     ))
     monkeypatch.setattr(policy, "record_findings", lambda entries: findings.extend(entries))
 
@@ -370,7 +362,7 @@ def test_maq_reports_failed_cleanup_before_prompt_and_warns_only_at_end(monkeypa
     )
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
     monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
-        commentary="", evidence=[], screenshot_steps=[],
+        commentary="", evidence=[],
     ))
     policy.run_maq_checks("password")
     text = output.getvalue()
@@ -419,7 +411,7 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
 
     monkeypatch.setattr(policy, "maq_check", check)
     monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
-        commentary="", evidence=[], screenshot_steps=[],
+        commentary="", evidence=[],
     ))
     monkeypatch.setattr(policy, "record_findings", findings.extend)
     policy.run_maq_checks("password")
@@ -451,15 +443,6 @@ def test_maq_console_summarizes_container_evidence_without_false_cleanup(monkeyp
     assert findings[0].evidence_in_commentary
     assert findings[0].commentary_note_after_evidence
     assert not findings[0].show_evidence_heading
-    steps = findings[0].screenshot_steps
-    assert [step.title for step in steps] == ["1. Checking MAQ", "2. Creating a machine account"]
-    assert (
-        "Target DC: dc\nMethod: authenticated LDAP query\nms-DS-MachineAccountQuota: 10"
-    ) in steps[0].output
-    assert all(step.table is None for step in steps)
-    assert "Method: authenticated SMB read of linked policy templates" in steps[0].output
-    assert "LDAP result: insufficientAccessRights" in steps[1].output
-    assert "Object: container" not in "".join(step.output for step in steps)
     assert "LDAP result: insufficientAccessRights" in findings[0].commentary_excerpts[1].output
     assert "LDAP result: success" not in findings[0].commentary_excerpts[1].output
 
@@ -618,7 +601,7 @@ def test_maq_failed_admin_cleanup_warns_after_evidence(monkeypatch, raises):
         policy, "record_incomplete", lambda *args, **kwargs: incomplete.append(args)
     )
     monkeypatch.setattr(policy, "load_finding", lambda *_args: SimpleNamespace(
-        commentary="", evidence=[], screenshot_steps=[],
+        commentary="", evidence=[],
     ))
     monkeypatch.setattr(policy, "record_findings", lambda *_args: None)
     monkeypatch.setattr(

@@ -31,7 +31,7 @@ from impacket.smbconnection import SessionError, SMBConnection
 from ad_kit.checks.ldap import authenticated_ldap_search, ldap_attributes
 from ad_kit.checks.smb import _resolve_host
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotEvidence
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import load_finding
 from ad_kit.core.util import count_form, count_text, track_items
 
@@ -492,15 +492,6 @@ def scriptpath_check(
         finding.commentary_note_after_evidence = True
         for result in writable_results:
             finding.affected_assets.append(result["resolved_path"])
-            finding.screenshot_evidence.append(ScreenshotEvidence(
-                summary="Standard User can modify a logon script",
-                fields=[
-                    ("User", result["username"]),
-                    ("Script", result["resolved_path"]),
-                    ("Access", f"{_access_label(result).capitalize()} permitted"),
-                ],
-                highlighted_field="Access",
-            ))
         script_form = count_form(len(writable_results), "login script", "login scripts")
         access_text = _access_label(*writable_results)
         finding.evidence_table = EvidenceTable(

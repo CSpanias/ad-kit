@@ -1,8 +1,8 @@
 """
-Helpers that condense raw check evidence for the HTML screenshot sections.
+Helpers that condense raw check evidence for HTML report excerpts.
 
 The terminal output and the saved evidence files are never changed; these
-helpers only shape the text shown in report screenshots.
+helpers only shape the text shown in report excerpts.
 """
 
 import re
@@ -57,7 +57,7 @@ def cap_listing(output: str, limit: int = LIST_LIMIT) -> str:
 
 
 def omit_denied_smb_enumeration(output: str) -> str:
-    """Omit explicitly denied enumeration probes from a screenshot sample."""
+    """Omit explicitly denied enumeration probes from a report sample."""
     sections = re.split(
         r"(?=^Method: (?:SRVS RPC share-name|SAMR RPC account) enumeration$)",
         output,
@@ -165,7 +165,7 @@ def trim_repeated_attribute(text: str, attribute: str, keep: int = 1) -> str:
     Multi-valued attributes such as ``objectClass`` list every inherited class
     (for example ``top``, ``person``, ``organizationalPerson``, ``user``) on
     its own line; keeping only the first few with a summarised remainder stops
-    the repeated values from dominating a screenshot.
+    the repeated values from dominating a report excerpt.
     """
     prefix = f"  {attribute}: "
     lines = text.split("\n")

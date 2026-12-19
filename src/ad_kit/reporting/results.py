@@ -3,11 +3,11 @@
 from dataclasses import replace
 from pathlib import Path
 
-from ad_kit.core.console import console, print_success, print_warning
+from ad_kit.core.console import console, print_warning
 from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import load_finding_definition
 from ad_kit.core.util import count_form, count_text
-from ad_kit.reporting import html, json, screenshots, sureformat
+from ad_kit.reporting import html, json, sureformat
 
 _findings: list[Finding] = []
 _incomplete: list[str] = []
@@ -189,11 +189,6 @@ def _fold_builtin_accounts(findings: list[Finding]) -> list[Finding]:
         technical_details="\n\n".join(dict.fromkeys(filter(
             None, (administrator.technical_details, guest.technical_details)
         ))),
-        screenshot_steps=[
-            replace(step, new_card=False)
-            for finding in (administrator, guest)
-            for step in finding.screenshot_steps
-        ],
     )
     return [
         combined if finding is guest else finding
@@ -213,24 +208,14 @@ def record_incomplete(
 
 def write_reports(
     directory: Path, *, run_name: str = "all", domain: str | None = None,
-    session: dict[str, object] | None = None, export_images: bool = False,
+    session: dict[str, object] | None = None,
 ) -> None:
     """Write the full HTML report and the selected integration export."""
     basename = f"ad-kit_findings_{run_name}"
     folded = _fold_builtin_accounts(_fold_base_findings(_findings))
     html.write_report(folded, directory / f"{basename}.html", _incomplete)
-    written = 0
-    if export_images:
-        written = screenshots.export_screenshot_images(folded, directory)
-        if written:
-            console.print()
-            print_success(
-                f"Wrote {written} screenshot-evidence {count_form(written, 'image', 'images')} "
-                f"to {directory / 'images'}"
-            )
     if _incomplete:
-        if not written:
-            console.print()
+        console.print()
         print_warning(
             f"Assessment incomplete: {len(_incomplete)} coverage "
             f"{count_form(len(_incomplete), 'gap', 'gaps')}. "

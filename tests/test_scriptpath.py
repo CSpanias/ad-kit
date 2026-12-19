@@ -16,7 +16,6 @@ from impacket.smbconnection import SessionError
 from rich.console import Console
 
 from ad_kit.checks import scriptpath
-from ad_kit.commands import check
 from ad_kit.commands.checks import hosts
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import Finding
@@ -66,12 +65,6 @@ def test_scriptpath_check_reports_paths_and_writable_scripts(monkeypatch):
     )
     assert table.columns == ("Asset", "Assigned User")
     assert table.rows == [(r"\\192.0.2.1\NETLOGON\test.ps1", "OPAL_POPE")]
-    card = findings[0].screenshot_evidence[0]
-    assert card.fields == [
-        ("User", "OPAL_POPE"),
-        ("Script", r"\\192.0.2.1\NETLOGON\test.ps1"),
-        ("Access", "Write or append permitted"),
-    ]
     assert queries == [(
         "get-scriptpath", "192.0.2.1", "example.test", "poppy", "Password123!",
         "(scriptPath=*)", ["sAMAccountName", "scriptPath"],
@@ -387,55 +380,6 @@ def test_scriptpath_console_distinguishes_denied_and_missing_files(monkeypatch, 
     assert gaps == [("scriptPath", "two", "File not found")]
 
 
-@pytest.mark.parametrize("error", [None, "ACL query partly failed"])
-def test_scriptpath_screenshot_focuses_on_granted_access_and_preserves_diagnostics(monkeypatch, tmp_path, error):
-    output = io.StringIO()
-    monkeypatch.setattr(check, "ui", Console(file=output, force_terminal=False, width=160))
-    finding = Finding("SCRIPT-001", "Title", "Commentary", "Fix")
-    monkeypatch.setattr(hosts, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
-    })
-    monkeypatch.setattr(hosts, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(hosts, "get_evidence_dir", lambda: tmp_path)
-    monkeypatch.setattr(hosts, "record_incomplete", lambda *_args, **_kwargs: None)
-    recorded = []
-
-    def record(findings):
-        recorded.extend(findings)
-        check.results.record_findings(findings)
-
-    monkeypatch.setattr(hosts, "record_findings", record)
-    monkeypatch.setattr(hosts, "scriptpath_check", lambda *_args: ([{
-        "username": "alice", "script_path": "test.ps1",
-        "resolved_path": r"\\dc\NETLOGON\test.ps1",
-        "acl_entries": ["ALLOW S-1-1-0: WRITE_DATA"],
-        "standard_user_writable": "Yes", "error": error,
-        "access": ["append"],
-    }], [finding]))
-
-    check.results.reset()
-    try:
-        check._run_step("scriptPath", lambda: hosts.run_scriptpath_checks("password"), None)
-        summary = output.getvalue()
-        assert "1 finding" in summary and "SCRIPT-001" in summary
-        assert "script assignment" not in summary and "not writable" not in summary
-    finally:
-        check.results.reset()
-    step = recorded[0].screenshot_steps[0]
-    assert finding.commentary_excerpts[0].output == step.output
-    assert finding.commentary_excerpts[0].language == "text"
-    assert finding.commentary_excerpts[0].introduction == (
-        "A summary of the captured SMB access-check results was:"
-    )
-    assert step.table is None and step.wide and not step.wrap
-    assert "Granted access: append" in step.output
-    assert r"Script: \\dc\NETLOGON\test.ps1" in step.output
-    assert "ALLOW S-1-1-0: WRITE_DATA" not in step.output
-    saved = (tmp_path / "scriptpath-permissions.txt").read_text(encoding="utf-8")
-    assert "ALLOW S-1-1-0: WRITE_DATA" in saved
-    assert ("ACL query partly failed" in recorded[0].commentary_note) == bool(error)
-    assert not recorded[0].technical_details
-    assert recorded[0].commentary_note_after_evidence
 
 
 @pytest.mark.parametrize("with_result", [False, True])

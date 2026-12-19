@@ -8,16 +8,7 @@ finding introduction describes potential impacts rather than confirmed
 exploitation; the remediation introduction summarises relevant actions.
 Neither introduction is included in the JSON integration export.
 
-Each finding has a collapsed **Screenshot evidence** view. Where available, it
-shows captured probe output, with sensitive Lightweight Directory Access Protocol (LDAP) attribute values redacted.
-Writable logon script evidence shows a representative assignment, with
-additional writable scripts counted. If
-screenshot-ready output is unavailable, the view says so rather than presenting
-report prose as probe output. These views contain assessment data and should be
-handled like the rest of the report. Other report sections and saved evidence
-files may contain sensitive data and must also be protected.
-Captured cards can optionally be exported as PNG images with
-[`--screenshot-images`](../commands/check.md#screenshot-evidence).
+Reports and raw evidence may contain sensitive assessment data and must be protected.
 
 ## Finding Categories
 

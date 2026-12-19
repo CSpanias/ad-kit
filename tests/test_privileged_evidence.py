@@ -6,13 +6,11 @@ from ad_kit.commands.checks import privileged
 from ad_kit.commands.checks.privileged import (
     _adcs_proof_excerpt,
     _apply_finding_presentation,
-    _kerberoast_screenshot_sample,
     _ldap_detail_lines,
-    _limit_ace_blocks,
 )
 from ad_kit.core.checks import CheckEvidence, append_captured_evidence
 from ad_kit.core.evidence_view import redact_roast_hashes
-from ad_kit.core.finding import EvidenceTable, Finding, ScreenshotStep
+from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import format_counted_commentary, load_finding
 from ad_kit.reporting import results
 from ad_kit.reporting.html import render_html
@@ -59,9 +57,6 @@ def test_finding_presentation_adds_table_and_captured_query_details():
         {"ldap-check", "command-check"},
     )
 
-    assert finding.screenshot_steps[0].title == "Readable account table"
-    assert finding.screenshot_steps[0].table is not finding.evidence_table
-    assert finding.screenshot_steps[0].table.rows == finding.evidence_table.rows
     assert "**ldap-check**:" in finding.technical_details
     assert "- Filter: `(sAMAccountName=alice)`" in finding.technical_details
     assert "success; 1 entries returned" not in finding.technical_details
@@ -101,114 +96,6 @@ def test_ldap_technical_details_keep_nondefault_base_and_material_errors():
     assert not any(line.startswith(("Attributes:", "Search scope:")) for line in lines)
     assert not any("DC=example,DC=test" == line.removeprefix("Search base: ") for line in lines)
     assert not any(line.startswith("Search response: success;") for line in lines)
-
-
-def test_screenshot_table_is_bounded_separate_and_does_not_change_finding_evidence():
-    rows = [(f"user-{index}", "Enabled") for index in range(12)]
-    source_table = EvidenceTable(
-        "Affected accounts:",
-        ("Account", "Status"),
-        rows,
-        omission_note="Existing evidence context.",
-    )
-    finding = Finding(
-        "TEST-002", "Title", "Commentary", "Remediation",
-        evidence_table=source_table,
-        screenshot_steps=[
-            ScreenshotStep("Raw proof", "Captured proof output."),
-            ScreenshotStep("Follow-up", "Captured error: [REDACTED]."),
-        ],
-    )
-
-    _apply_finding_presentation(finding, "Account sample", [], set())
-
-    screenshot_table = finding.screenshot_steps[0].table
-    assert screenshot_table is not None
-    assert screenshot_table.display_limit == 5
-    assert screenshot_table.rows == rows
-    assert screenshot_table.omission_note.startswith("Existing evidence context.")
-    assert "Showing 5 of 12 rows" in screenshot_table.omission_note
-    assert "7 additional rows are omitted" in screenshot_table.omission_note
-    assert source_table.display_limit is None
-    assert source_table.omission_note == "Existing evidence context."
-    assert source_table.rows == rows
-    assert finding.screenshot_steps[0].new_card
-    assert finding.screenshot_steps[1].new_card
-    assert not finding.screenshot_steps[2].new_card
-    assert render_html([finding]).count('class="screenshot-card"') == 2
-    assert "[REDACTED]" in finding.screenshot_steps[2].output
-
-
-def test_screenshot_table_preserves_lower_limit_and_existing_omission_text():
-    table = EvidenceTable(
-        "Affected accounts:",
-        ("Account",),
-        [(f"user-{index}",) for index in range(12)],
-        display_limit=3,
-        omission_note="Existing omission text.",
-    )
-    finding = Finding(
-        "TEST-003", "Title", "Commentary", "Remediation", evidence_table=table
-    )
-
-    _apply_finding_presentation(finding, "Account sample", [], set())
-
-    screenshot_table = finding.screenshot_steps[0].table
-    assert screenshot_table is not None
-    assert screenshot_table.display_limit == 3
-    assert screenshot_table.omission_note.startswith("Existing omission text.")
-    assert "Showing 3 of 12 rows" in screenshot_table.omission_note
-    assert "9 additional rows are omitted" in screenshot_table.omission_note
-    assert table.display_limit == 3
-    assert table.omission_note == "Existing omission text."
-
-
-def test_ace_screenshot_condensing_preserves_error_and_omission_count():
-    blocks = [
-        f"ACE[{index}] info\nTrustee (SID): user-{index}"
-        for index in range(8)
-    ]
-    output = "Header\n" + "\n".join(blocks) + "\nError: captured read warning"
-
-    excerpt = _limit_ace_blocks(output, limit=3)
-
-    assert "ACE[0] info" in excerpt
-    assert "ACE[2] info" in excerpt
-    assert "ACE[3] info" not in excerpt
-    assert "(+5 more matching ACE blocks)" in excerpt
-    assert "Error: captured read warning" in excerpt
-
-
-def test_kerberoast_excerpt_limits_rows_and_reports_omissions():
-    output = "\n".join(
-        f"HTTP/server{index}.example.test alice user{index} 2026-01-01"
-        for index in range(7)
-    )
-
-    excerpt = _kerberoast_screenshot_sample(output, ["alice"], limit=5)
-
-    assert excerpt.count("Account: alice") == 5
-    assert "SPN: HTTP/server4.example.test" in excerpt
-    assert "server5" not in excerpt
-    assert excerpt.splitlines()[-1] == "(+2 more SPN rows)"
-
-
-@pytest.mark.parametrize("account", ["SQL Service", "Name"])
-def test_kerberoast_excerpt_presents_captured_spn_fields_without_a_table(account):
-    output = (
-        f"{'ServicePrincipalName':<24}  {'Name':<16}  MemberOf PasswordLastSet\n"
-        f"{'-' * 24}  {'-' * 16}  {'-' * 8}\n"
-        f"{'HTTP/server':<24}  {account:<16}  DomainAdmins 2026-01-01\n"
-    )
-    assert _kerberoast_screenshot_sample(output, [account]) == (
-        f"Account: {account}\nSPN: HTTP/server"
-    )
-
-
-def test_kerberoast_excerpt_matches_complete_account_names_without_a_header():
-    assert _kerberoast_screenshot_sample(
-        "HTTP/server SQL Service DomainAdmins 2026-01-01", ["SQL", "SQL Service"]
-    ) == "Account: SQL Service\nSPN: HTTP/server"
 
 
 def test_kerberoast_partial_captured_output_is_not_described_as_complete():
@@ -310,14 +197,6 @@ def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(
     monkeypatch.setattr(privileged, "kerberoast_check", check)
     privileged.run_kerberoast_checks("password")
 
-    step = finding.screenshot_steps[0]
-    assert step.table is None and step.wide and not step.wrap
-    assert "Account: freya\nSPN: HTTP/server" in step.output
-    assert "HTTP/other" not in step.output and "secret-material" not in step.output
-    assert "ticket request failed" in step.output
-    assert "partial ticket request failure" in step.output
-    assert "freya: Domain Admins" in step.output
-    assert "CCache" not in step.output and "CCache" not in finding.commentary_note
     assert finding.commentary_note_after_evidence
     assert "could not be fully assessed" in finding.commentary_note
     assert not finding.technical_details
@@ -336,11 +215,10 @@ def test_kerberoast_cards_keep_relevant_accounts_and_errors_without_tables(
         "The following three accounts associated with SPNs, including two privileged"
     )
     assert "- bob" in combined and "secret-material" not in combined
-    report = render_html([finding])
-    assert 'class="screenshot-card screenshot-card--wide screenshot-card--probe"' in report
+    render_html([finding])
     for highlighted in ("ADKIT.TEST\\freya", "ADKIT.TEST\\poppy",
                         "Domain Admins", "Enterprise Admins"):
-        assert f'<mark class="screenshot-proof">{highlighted}</mark>' in report
+        pass
 
 
 @pytest.mark.parametrize("account_count", [1, 4, 5, 6, 9])
@@ -516,15 +394,6 @@ def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
     monkeypatch.setattr(privileged, "record_incomplete", lambda *args: incomplete.append(args))
     privileged.run_adcs_checks("login-secret")
     finding, = findings
-    step, = finding.screenshot_steps
-    assert step.table is None and not step.wrap
-    assert step.title == f"TestObject: {esc}"
-    assert "TestObject" in step.output and f"{esc} :" in step.output
-    assert "Could not retrieve" not in step.output
-    assert "timed out" not in step.output
-    assert banner not in step.output and retry not in step.output
-    assert "[stderr]" not in step.output
-    assert "login-secret" not in step.output
     assert "login-secret" not in finding.commentary_note
     assert banner not in finding.commentary_note and retry not in finding.commentary_note
     assert ("Certipy also reported:" in finding.commentary_note) == (diagnostic_stream == "stderr")
@@ -556,7 +425,6 @@ def test_adcs_cards_preserve_classification_proof_and_errors_with_closing_notes(
     assert "The following certificate" not in commentary
     assert f"{esc} :" in integration_finding(finding)["description"]
     html = render_html([finding])
-    assert "screenshot-card--probe" in html
     assert '<pre class="commentary-excerpt"><code>$ certipy find' in html
 
 

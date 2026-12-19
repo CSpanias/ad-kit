@@ -1,7 +1,11 @@
 import re
+from collections.abc import Callable
+from datetime import UTC, datetime
 
 import dns.exception
 import typer
+from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from ad_kit.checks.autologon import autologon_check
@@ -11,7 +15,7 @@ from ad_kit.checks.smb import _resolve_host
 from ad_kit.core.checks import capture_check_evidence, format_check_evidence, get_evidence_dir
 from ad_kit.core.console import console, print_info, print_section, print_warning
 from ad_kit.core.exceptions import ADKitError
-from ad_kit.core.finding import CommentaryExcerpt, EvidenceTable, Finding, ScreenshotStep
+from ad_kit.core.finding import CommentaryExcerpt, EvidenceTable, Finding
 from ad_kit.core.findings import load_finding
 from ad_kit.core.util import (
     count_form,
@@ -31,20 +35,46 @@ from .credentials import (
 )
 
 
-def run_autologon_checks(std_pass: str | None = None) -> None:
+def run_autologon_checks(
+    std_pass: str | None = None, *, output: Console | None = None,
+    stage: Callable[[str], None] | None = None,
+) -> None:
     """Assess discovered computers sequentially so service prompts stay interactive."""
     was_quiet = console.quiet
     console.quiet = False
     try:
-        _run_autologon_checks(std_pass)
+        _run_autologon_checks(std_pass, output=output, stage=stage)
     except (ADKitError, OSError, ValueError, RuntimeError) as error:
-        print_warning(f"AutoLogon not assessed: {error}")
+        if output is None:
+            print_warning(f"AutoLogon not assessed: {error}")
+        else:
+            output.print()
+            output.print(f"[yellow][!] AutoLogon not assessed: {escape(str(error))}[/yellow]")
         record_observation("No finding reported; AutoLogon could not be assessed")
     finally:
         console.quiet = was_quiet
 
 
-def _run_autologon_checks(std_pass: str | None) -> None:
+def _run_autologon_checks(
+    std_pass: str | None, *, output: Console | None = None,
+    stage: Callable[[str], None] | None = None,
+) -> None:
+    display = output if output is not None else console
+
+    def warn(message: str) -> None:
+        display.print()
+        if output is None:
+            print_warning(message)
+        else:
+            display.print(f"[yellow][!] {escape(message)}[/yellow]")
+
+    def info(message: str) -> None:
+        display.print()
+        if output is None:
+            print_info(message)
+        else:
+            display.print(f"[cyan][*] {escape(message)}[/cyan]")
+
     session = require_session()
     standard_user = None
     username = session.get("standard_user")
@@ -56,7 +86,7 @@ def _run_autologon_checks(std_pass: str | None) -> None:
     if domain_admin_available() is True:
         domain_admin = authenticate_domain_admin()
     if standard_user is None and domain_admin is None:
-        print_warning("AutoLogon not assessed: no credentials were supplied.")
+        warn("AutoLogon not assessed: no credentials were supplied.")
         record_observation("No finding reported; no credentials supplied")
         return
 
@@ -75,25 +105,30 @@ def _run_autologon_checks(std_pass: str | None) -> None:
     assessed = attempted = 0
 
     def confirm(message: str) -> bool:
-        console.print()
-        print_warning("Service changes may affect other users; restoration can fail.")
+        warn("Service changes may affect other users; restoration can fail.")
         # Rich's live stdout proxy buffers prompts without a newline.
-        console.print(f"{message} [y/N]:", markup=False)
+        display.print(f"{message} [y/N]:", markup=False)
         approved = typer.confirm("", default=False, show_default=False, prompt_suffix="")
-        console.print()
+        display.print()
         return approved
 
     for host in targets:
         try:
             address = _resolve_host(host, session["dc_ip"], session["domain"])
         except (OSError, ValueError, dns.exception.DNSException) as error:
-            print_warning(f"{host}: AutoLogon target resolution failed ({type(error).__name__}).")
+            warn(f"{host}: AutoLogon target resolution failed ({type(error).__name__}).")
             continue
         if address in addresses:
             continue
         addresses.add(address)
         attempted += 1
         service_actions: set[str] = set()
+        transcript = [
+            f"Started UTC: {datetime.now(UTC).isoformat()}\n"
+            f"Target: {host}\nAddress: {address}\n"
+            f"Standard User: {standard_user[0] if standard_user else 'Not supplied'}\n"
+            f"Domain Administrator: {domain_admin[0] if domain_admin else 'Not supplied'}"
+        ]
 
         def service_control(role: str, action: str) -> None:
             if role == "Standard User":
@@ -101,8 +136,36 @@ def _run_autologon_checks(std_pass: str | None) -> None:
 
         result = autologon_check(
             host, address, session["domain"], standard_user, domain_admin,
-            confirm, print_warning, service_control,
+            confirm, warn, service_control, stage, transcript,
         )
+        transcript.append(f"Completed UTC: {datetime.now(UTC).isoformat()}")
+        if result is None:
+            result_text = "Result: Winlogon password storage not assessed"
+        else:
+            result_text = (
+                f"Result: registry query completed\nAccess: {result.role}\n"
+                f"Method: {result.method}\nAutoLogon enabled: {'Yes' if result.enabled else 'No'}\n"
+                f"DefaultPassword: {'present and nonempty' if result.password_present else 'absent or empty'}\n"
+                f"Password value: {result.password if result.password_present else '(absent or empty)'}"
+            )
+        # Authentication secrets remain redacted in transcripts, while the final
+        # discovered-password result is deliberately retained for manual testing.
+        raw_transcript = "\n\n".join(transcript)
+        for supplied in (standard_user, domain_admin):
+            if supplied is not None and supplied[1]:
+                raw_transcript = raw_transcript.replace(supplied[1], "[REDACTED]")
+        raw_transcript += (
+            f"\n\n{result_text}\n\nConfirmed Standard User service actions: "
+            + (", ".join(sorted(service_actions)) or "None")
+        )
+        safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", host)
+        try:
+            evidence_file = get_evidence_dir() / f"autologon-{safe_name}.txt"
+            with evidence_file.open("w", encoding="utf-8") as evidence:
+                evidence_file.chmod(0o600)
+                evidence.write(raw_transcript + "\n")
+        except OSError as error:
+            warn(f"{host}: AutoLogon evidence could not be saved ({type(error).__name__}).")
         if service_actions:
             finding = findings.get("AUTOLOGON-003")
             if finding is None:
@@ -120,20 +183,14 @@ def _run_autologon_checks(std_pass: str | None) -> None:
             actions = ", ".join(sorted(service_actions))
             finding.affected_assets.append(host)
             finding.evidence_table.rows.append((host, "RemoteRegistry", actions))
-            finding.screenshot_steps.append(ScreenshotStep(
-                "Standard User service control",
-                f"Target: {host}\nAccess: Standard User\nService: RemoteRegistry\n"
-                f"Confirmed actions: {actions}\n"
-                "Service control alone does not demonstrate AutoLogon credential exposure.",
-            ))
         if result is None:
             continue
         assessed += 1
         password_status = (
-            "present and nonempty (value not captured)"
+            "present and nonempty (value redacted)"
             if result.password_present else "absent or empty"
         )
-        print_info(
+        info(
             f"{host}: {result.role} registry query completed via {result.method}. "
             f"DefaultPassword: {password_status}. "
             f"AutoLogon enabled: {'Yes' if result.enabled else 'No'}."
@@ -155,24 +212,11 @@ def _run_autologon_checks(std_pass: str | None) -> None:
         finding.affected_assets.append(host)
         row = (
             host, result.role, result.method, "Yes" if result.enabled else "No",
-            "Present and nonempty (value not captured)",
+            result.password_preview or "[REDACTED]",
         )
         if finding.evidence_table is None:
             raise RuntimeError("AutoLogon evidence table was not initialised.")
         finding.evidence_table.rows.append(row)
-        output = (
-            f"Target: {host}\nAccess: {result.role}\nMethod: {result.method}\n"
-            f"AutoLogon enabled: {row[3]}\nDefaultPassword: present and nonempty "
-            "(value not captured)"
-        )
-        finding.screenshot_steps.append(ScreenshotStep("Winlogon password storage", output))
-        safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", host)
-        try:
-            (get_evidence_dir() / f"autologon-{safe_name}.txt").write_text(
-                output + "\n", encoding="utf-8"
-            )
-        except OSError as error:
-            print_warning(f"{host}: AutoLogon evidence could not be saved ({type(error).__name__}).")
     record_findings(list(findings.values()))
     record_observation(
         f"Winlogon registry assessed on {assessed}/{attempted} targets; "
@@ -266,14 +310,6 @@ def run_nopac_checks(
                 )
             if std_pass:
                 output = output.replace(std_pass, "[REDACTED]")
-            finding.screenshot_steps.append(ScreenshotStep(
-                "NoPAC ticket comparison (sizes in bytes)", output,
-                highlights=(
-                    r"^TGT with PAC size (?P<hl>\d+)$",
-                    r"^TGT without PAC size (?P<hl>\d+)$",
-                    r"^Result: (?P<hl>Indicator observed)$",
-                ),
-            ))
             finding.commentary_evidence_intro = (
                 "A captured ticket-size comparison was:"
             )
@@ -353,7 +389,7 @@ def run_scriptpath_checks(
     console.print(table)
 
     evidence_lines: list[str] = []
-    screenshot_steps: list[ScreenshotStep] = []
+    evidence_samples: list[CommentaryExcerpt] = []
     incomplete_paths: set[tuple[str, str]] = set()
     for result in results:
         if result["error"]:
@@ -381,24 +417,17 @@ def run_scriptpath_checks(
                     value.replace(std_pass, "[REDACTED]") if std_pass else value
                 ).replace("\\\\", "\\")
 
-            screenshot_steps.append(ScreenshotStep(
-                "Writable logon script",
-                "\n".join((
+            evidence_samples.append(CommentaryExcerpt("Writable logon script", "\n".join((
                     "Source: authenticated SMB file-handle probe",
                     f"Operator: {safe(standard_user)}",
                     "",
                     f"Assigned account: {safe(result['username'])}",
                     f"Script: {safe(result['resolved_path'])}",
                     "Granted access: " + safe(", ".join(result.get("access", [])) or "write or append"),
-                )),
-                highlights=(
-                    r"^Script: (?P<hl>.+)$", r"^Granted access: (?P<hl>.+)$",
-                ),
-                wide=True, wrap=False,
-            ))
-    if len(screenshot_steps) > 1:
-        screenshot_steps[0].output += f"\n\n(+{len(screenshot_steps) - 1} more scripts)"
-        del screenshot_steps[1:]
+                ))))
+    if len(evidence_samples) > 1:
+        evidence_samples[0].output += f"\n\n(+{len(evidence_samples) - 1} more scripts)"
+        del evidence_samples[1:]
     (get_evidence_dir() / "scriptpath-permissions.txt").write_text(
         "\n".join(evidence_lines),
         encoding="utf-8",
@@ -408,12 +437,11 @@ def run_scriptpath_checks(
         record_incomplete("scriptPath", path, error, notify=False)
 
     for finding in findings:
-        finding.screenshot_steps.extend(screenshot_steps)
-        if screenshot_steps:
+        if evidence_samples:
             finding.commentary_excerpts.append(
                 CommentaryExcerpt(
                     "A summary of the captured SMB access-check results was:",
-                    screenshot_steps[0].output, "text",
+                    evidence_samples[0].output, "text",
                 )
             )
         finding.commentary_note_after_evidence = True

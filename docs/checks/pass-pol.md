@@ -91,8 +91,7 @@ limitations, and any captured query errors. Remediation uses a direct
 introduction followed by setting-specific actions and a validation bullet.
 The introduction identifies whether the default policy, affected fine-grained
 policies, or both require review. Minimum password lengths remain numeric in
-commentary, and reported fine-grained policy assignments are highlighted in
-screenshot evidence.
+commentary.
 References use descriptive page headings.
 
 ## How it works
@@ -122,15 +121,6 @@ baseline and displays each policy's settings, assessments, reported assignments,
 and precedence in a separate table. Relevant settings and assignments are also
 included in the finding. The fine-grained assessment flags reversible password
 encryption.
-
-Screenshot evidence presents the observed default policy and each returned
-fine-grained policy as separate readable cards. The cards identify the target,
-show settings as captured-output summaries rather than tables, and display
-reported assignments and precedence without assuming effective coverage.
-Soft-grey cards and amber highlights identify the flagged values, with long
-lines left unwrapped.
-Unknown settings and incomplete assignments remain labelled. The full LDAP
-query output is retained in the evidence directory.
 
 An assignment to a broad group does not prove that the policy applies
 to every user: direct assignments, group membership and precedence affect the

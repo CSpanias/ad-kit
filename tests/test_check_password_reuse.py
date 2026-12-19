@@ -19,7 +19,7 @@ def isolate_reports(monkeypatch, tmp_path):
     monkeypatch.setattr(check, "get_artefacts_dir", lambda: tmp_path)
     monkeypatch.setattr(credentials, "save_session", lambda _session: None)
     monkeypatch.setattr(check, "_credential_batch", lambda _modules: nullcontext())
-    monkeypatch.setattr(check, "run_autologon_checks", lambda *_args: None)
+    monkeypatch.setattr(check, "run_autologon_checks", lambda *_args, **_kwargs: None)
 
 
 def test_domain_admin_username_is_saved_and_reused_without_saving_password(monkeypatch, tmp_path):

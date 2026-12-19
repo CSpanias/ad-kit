@@ -37,10 +37,6 @@ before describing the operator's authenticated requests. Ticket sizes for
 all affected DCs remain in the finding, followed by a closing limitations
 note instead of a separate Technical details section.
 
-Screenshot evidence shows one affected DC's captured ticket requests and
-sizes in a soft-grey output card, highlighting both sizes and the assessment.
-Additional affected DCs are counted without changing the full finding evidence.
-
 ## How it works
 
 NoPAC chains two issues:

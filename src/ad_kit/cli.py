@@ -19,7 +19,6 @@ from ad_kit.core.exceptions import ADKitError
 from ad_kit.core.preflight import check_preflight, confirm_check_impact
 from ad_kit.core.util import check_workers, generate_scp_command, get_artefacts_dir
 from ad_kit.registry import ToolRegistry
-from ad_kit.reporting.screenshots import prepare_screenshot_images
 
 app = typer.Typer(
     add_completion=False,
@@ -233,10 +232,6 @@ def check_callback(
     exclude: list[str] | None = typer.Option(
         None, "--exclude", help="Exclude space-separated checks; place this option last.",
     ),
-    screenshot_images: bool = typer.Option(
-        False, "--screenshot-images",
-        help="Also export each finding's screenshot evidence as a PNG (requires Playwright).",
-    ),
 ) -> None:
     """
     Execute assessment checks.
@@ -244,9 +239,9 @@ def check_callback(
     If no specific check module is supplied, all assessment checks are executed.
     """
 
-    ctx.obj = (csacyber, workers, exclude or [], screenshot_images)
+    ctx.obj = (csacyber, workers, exclude or [])
     if ctx.invoked_subcommand is None:
-        _run_check_command(None, csacyber, workers or 4, exclude or [], screenshot_images)
+        _run_check_command(None, csacyber, workers or 4, exclude or [])
 
 
 def _resolve_check_selection(
@@ -320,7 +315,7 @@ def _offer_scp_retrieval() -> None:
 
 def _run_check_command(
     modules: list[str] | None, csacyber: bool, workers: int,
-    exclude: list[str], export_images: bool = False,
+    exclude: list[str],
 ) -> None:
     remaining, excluded = _resolve_check_selection(modules, exclude)
     selected = None if modules is None else remaining
@@ -328,8 +323,6 @@ def _run_check_command(
     try:
         if csacyber:
             check._export_domain(csacyber)
-        if export_images and not prepare_screenshot_images():
-            raise typer.Exit(code=1)
         check_preflight(remaining)
         if not confirm_check_impact(remaining):
             print_error("Assessment cancelled.")
@@ -339,23 +332,23 @@ def _run_check_command(
                 if selected is None:
                     if excluded:
                         success = check.run_checks(
-                            csacyber=True, exclude=excluded, export_images=export_images
+                            csacyber=True, exclude=excluded
                         )
                     else:
-                        success = check.run_checks(csacyber=True, export_images=export_images)
+                        success = check.run_checks(csacyber=True)
                 else:
                     success = check.run_selected_checks(
-                        selected, csacyber=True, export_images=export_images
+                        selected, csacyber=True
                     )
             elif selected is None:
                 if excluded:
                     success = check.run_checks(
-                        exclude=excluded, export_images=export_images
+                        exclude=excluded
                     )
                 else:
-                    success = check.run_checks(export_images=export_images)
+                    success = check.run_checks()
             else:
-                success = check.run_selected_checks(selected, export_images=export_images)
+                success = check.run_selected_checks(selected)
         _offer_scp_retrieval()
     except typer.Exit:
         raise
@@ -368,16 +361,15 @@ def _run_check_command(
 
 def _check_options(
     ctx: typer.Context, csacyber: bool, workers: int | None,
-    exclude: list[str] | None, screenshot_images: bool = False,
-) -> tuple[bool, int, list[str], bool]:
-    parent_csacyber, parent_workers, parent_exclude, parent_screenshot_images = ctx.parent.obj
+    exclude: list[str] | None,
+) -> tuple[bool, int, list[str]]:
+    parent_csacyber, parent_workers, parent_exclude = ctx.parent.obj
     if workers is not None and parent_workers is not None:
         raise typer.BadParameter("Specify --workers only once.")
     return (
         csacyber or parent_csacyber,
         workers if workers is not None else parent_workers or 4,
         parent_exclude + (exclude or []),
-        screenshot_images or parent_screenshot_images,
     )
 
 #-------------------------------------------------------------------------------
@@ -399,16 +391,12 @@ def check_all(
     exclude: list[str] | None = typer.Option(
         None, "--exclude", help="Exclude space-separated checks; place this option last.",
     ),
-    screenshot_images: bool = typer.Option(
-        False, "--screenshot-images",
-        help="Also export each finding's screenshot evidence as a PNG (requires Playwright).",
-    ),
 ) -> None:
     """
     Execute all assessment checks.
     """
 
-    _run_check_command(None, *_check_options(ctx, csacyber, workers, exclude, screenshot_images))
+    _run_check_command(None, *_check_options(ctx, csacyber, workers, exclude))
 
 #-------------------------------------------------------------------------------
 # CHECK COMMANDS (generated dynamically from AVAILABLE_CHECKS)
@@ -433,14 +421,10 @@ def _make_check_command(module_name: str):
         exclude: list[str] | None = typer.Option(
             None, "--exclude", help="Exclude space-separated checks; place this option last.",
         ),
-        screenshot_images: bool = typer.Option(
-            False, "--screenshot-images",
-            help="Also export each finding's screenshot evidence as a PNG (requires Playwright).",
-        ),
     ) -> None:
         _run_check_command(
             [module_name, *(modules or [])],
-            *_check_options(ctx, csacyber, workers, exclude, screenshot_images),
+            *_check_options(ctx, csacyber, workers, exclude),
         )
 
     run_check.__name__ = (

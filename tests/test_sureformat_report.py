@@ -533,7 +533,7 @@ def test_cli_dispatches_sureformat_options(monkeypatch, args, expected):
 
     result = CliRunner().invoke(app, args, input="y\n")
     assert result.exit_code == 0, result.output
-    assert calls == [(expected, {"csacyber": True, "export_images": False})]
+    assert calls == [(expected, {"csacyber": True})]
 
 
 @pytest.mark.parametrize(
@@ -653,7 +653,7 @@ def test_cli_exclusions_combine_with_export_and_worker_options(monkeypatch, args
     result = CliRunner().invoke(app, args, input="y\n")
     assert result.exit_code == 0, result.output
     assert calls == [(8, {
-        "csacyber": True, "exclude": {"ldap", "smb"}, "export_images": False,
+        "csacyber": True, "exclude": {"ldap", "smb"},
     })]
 
 

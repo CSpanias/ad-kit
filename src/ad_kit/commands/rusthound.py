@@ -2,8 +2,8 @@
 RustHound collection command.
 """
 
-import subprocess
 
+from ad_kit.core.checks import run_logged_command
 from ad_kit.core.console import console, print_error, print_info, print_success
 from ad_kit.core.util import get_artefacts_dir
 
@@ -25,7 +25,8 @@ def run_rusthound(
 
     print_info(f"Running RustHound against {domain} ({dc_ip})...")
 
-    result = subprocess.run(
+    result = run_logged_command(
+        "enum-rusthound",
         [
             "rusthound-ce",
             "-d", domain,
@@ -36,8 +37,8 @@ def run_rusthound(
             "-z",
         ],
         cwd=output_dir,
-        capture_output=True,
-        text=True,
+        sensitive_values=[password],
+        evidence_directory=output_dir / "evidence",
     )
 
     if result.returncode != 0:
@@ -57,7 +58,8 @@ def run_rusthound(
             )
             console.print()
 
-            result = subprocess.run(
+            result = run_logged_command(
+                "enum-rusthound-ldaps",
                 [
                     "rusthound-ce",
                     "--ldaps",
@@ -69,8 +71,8 @@ def run_rusthound(
                     "-z",
                 ],
                 cwd=output_dir,
-                capture_output=True,
-                text=True,
+                sensitive_values=[password],
+                evidence_directory=output_dir / "evidence",
             )
 
     if result.returncode != 0:

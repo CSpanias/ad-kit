@@ -4,7 +4,6 @@ Initial engagement enumeration functionality.
 
 import ipaddress
 import re
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -23,6 +22,7 @@ from ad_kit.checks.ldap import (
 )
 from ad_kit.checks.smb import _resolve_host
 from ad_kit.commands.rusthound import run_rusthound
+from ad_kit.core.checks import run_logged_command
 from ad_kit.core.console import (
     console,
     print_error,
@@ -80,7 +80,8 @@ def _dump_ntds(
             attempt_dir = Path(directory)
             try:
                 with progress("[cyan]Running secretsdump..."):
-                    result = subprocess.run(
+                    result = run_logged_command(
+                        f"enum-ntds-{dc_ip}",
                         [
                             "secretsdump.py",
                             f"{domain}/{username}:{password}@{dc_ip}",
@@ -91,8 +92,8 @@ def _dump_ntds(
                             domain,
                         ],
                         cwd=attempt_dir,
-                        capture_output=True,
-                        text=True,
+                        sensitive_values=[password],
+                        evidence_directory=output_dir / "evidence",
                     )
             except OSError as exc:
                 print_error(f"Unable to start secretsdump: {exc}")

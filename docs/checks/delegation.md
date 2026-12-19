@@ -49,15 +49,6 @@ by action bullets, with descriptively labelled references.
 The commentary lists affected accounts or relationships and, where available,
 delegation targets. It does not repeat sampled LDAP output in a code block.
 
-Screenshot evidence uses compact captured-output cards rather than tables,
-showing up to five accounts or principal-to-resource references. Relevant
-delegation types, privileged groups, and captured account flags or target
-services provide context, while RBCD cards identify descriptor references
-without claiming effective permissions. Proof values are highlighted, long
-lines remain unwrapped, and additional results are counted. The full structured
-evidence and raw LDAP output are preserved; routine filters, bind responses,
-binary descriptors, and query diagnostics do not clutter the screenshot.
-
 ## How it works
 
 Kerberos delegation lets a service request tickets on behalf of a user:

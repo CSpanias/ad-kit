@@ -259,6 +259,7 @@ def test_smb_registry_query_never_exports_password(monkeypatch, present, close_f
     assert result.password_present == present
     assert result.enabled is False
     assert "Recovered-Secret!" not in repr(result)
+    assert result.password_preview == ("Recov[REDACTED]" if present else "")
     assert queried == ["DefaultPassword", "AutoAdminLogon"]
     if close_failure:
         assert len(diagnostics) == 2
@@ -268,7 +269,7 @@ def test_smb_registry_query_never_exports_password(monkeypatch, present, close_f
 @pytest.fixture
 def winrm(monkeypatch):
     clients = []
-    payload = {"password_present": True, "enabled": False}
+    payload = {"password_present": True, "enabled": False, "password": "Recovered"}
 
     class Client:
         def __init__(self, address, **kwargs):
@@ -316,7 +317,9 @@ def test_winrm_returns_only_validated_metadata(winrm):
         "host", "192.0.2.1", "example.test", "user", "secret", "Standard User",
         lambda message: pytest.fail(message),
     )
-    assert result == autologon.AutoLogonResult(True, False, "Standard User", "WinRM")
+    assert result == autologon.AutoLogonResult(
+        True, False, "Standard User", "WinRM", "Rec[REDACTED]", "Recovered"
+    )
     assert clients[0]["encryption"] == "always"
     assert clients[0]["cert_validation"] is True
     assert clients[0]["connection_timeout"] == 10
@@ -325,7 +328,7 @@ def test_winrm_returns_only_validated_metadata(winrm):
 
 def test_invalid_winrm_response_does_not_leak_password(winrm):
     clients, payload, _powershell = winrm
-    payload["password"] = "Recovered-Secret!"
+    payload["unexpected_password"] = "Recovered-Secret!"
     diagnostics = []
     assert autologon._winrm(
         "host", "192.0.2.1", "example.test", "user", "secret", "Standard User",
@@ -363,7 +366,10 @@ def test_runner_reports_only_detections_and_never_a_gap(monkeypatch, tmp_path, r
     credentials.start_batch("std-secret", ("admin", "da-secret"))
     observed = []
 
-    def assess(host, address, domain, standard_user, domain_admin, confirm, notify, service_control):
+    def assess(
+        host, address, domain, standard_user, domain_admin, confirm, notify, service_control,
+        stage=None, evidence=None,
+    ):
         observed.append((standard_user, domain_admin))
         assert "std-secret" in standard_user
         assert "da-secret" in domain_admin
@@ -391,7 +397,7 @@ def test_runner_reports_only_detections_and_never_a_gap(monkeypatch, tmp_path, r
         assert "present and nonempty" in evidence
         assert "AutoLogon enabled: No" in evidence
     else:
-        assert not list(tmp_path.glob("autologon-*.txt"))
+        assert "not assessed" in (tmp_path / "autologon-dc.example.test.txt").read_text()
 
 
 def test_da_only_selected_check_does_not_require_standard_user(monkeypatch, tmp_path):
@@ -424,7 +430,10 @@ def test_service_prompt_visible_inside_progress(monkeypatch, tmp_path):
     monkeypatch.setattr(hosts, "_resolve_host", lambda *_args: "192.0.2.1")
     approvals = []
 
-    def assess(host, address, domain, standard, admin, confirm, notify, service_control):
+    def assess(
+        host, address, domain, standard, admin, confirm, notify, service_control,
+        stage=None, evidence=None,
+    ):
         approvals.append(confirm("Try enabling RemoteRegistry as Standard User?"))
         approvals.append(confirm("Try enabling RemoteRegistry as Domain Administrator?"))
 
@@ -470,7 +479,10 @@ def test_service_prompt_visible_before_terminal_reads_input(monkeypatch, tmp_pat
     })
     monkeypatch.setattr(hosts, "_resolve_host", lambda *_args: "192.0.2.1")
 
-    def assess(host, address, domain, standard, admin, confirm, notify, service_control):
+    def assess(
+        host, address, domain, standard, admin, confirm, notify, service_control,
+        stage=None, evidence=None,
+    ):
         assert isinstance(sys.stdout, FileProxy)
         approvals.append(confirm(f"Try enabling RemoteRegistry as {role}?"))
 
@@ -509,7 +521,10 @@ def test_only_confirmed_password_or_standard_user_control_generates_findings(
     messages = []
     monkeypatch.setattr(hosts, "print_info", messages.append)
 
-    def assess(host, address, domain, standard, admin, confirm, notify, service_control):
+    def assess(
+        host, address, domain, standard, admin, confirm, notify, service_control,
+        stage=None, evidence=None,
+    ):
         for action in service_actions:
             service_control(role, action)
         if password_present is not None:
@@ -576,3 +591,136 @@ def test_unconfirmed_service_configuration_does_not_generate_control_event(monke
         lambda role, action: confirmed.append((role, action)),
     ) is None
     assert confirmed == []
+
+
+@pytest.mark.parametrize(
+    ("password", "expected"),
+    [
+        ("", ""),
+        ("x", "[REDACTED]"),
+        ("xy", "[REDACTED]"),
+        ("xyz", "x[REDACTED]"),
+        ("abcdefg", "ab[REDACTED]"),
+        ("abcdefghi", "abc[REDACTED]"),
+    ],
+)
+def test_password_preview_reveals_no_more_than_first_third(password, expected):
+    assert autologon._password_preview(password) == expected
+
+
+def test_raw_password_is_evidence_only_and_preview_is_report_only(monkeypatch, tmp_path):
+    from ad_kit.reporting import json as json_report
+
+    monkeypatch.setattr(hosts, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "user",
+    })
+    monkeypatch.setattr(hosts, "_resolve_host", lambda *_args: "192.0.2.1")
+    credentials.start_batch("std-secret", None)
+    output = io.StringIO()
+    monkeypatch.setattr(check, "ui", Console(file=output))
+    monkeypatch.setattr(
+        hosts, "autologon_check",
+        lambda *_args: autologon.AutoLogonResult(
+            True, False, "Standard User", "WinRM", "abc[REDACTED]", "abcdefghi"
+        ),
+    )
+    collected = []
+    original_record = hosts.record_findings
+
+    def record(findings):
+        collected.extend(findings)
+        original_record(findings)
+
+    monkeypatch.setattr(hosts, "record_findings", record)
+    check._run_autologon("std-secret")
+    assert "abc[REDACTED]" in json_report.get_findings()[0]["description"]
+    assert "abc[REDACTED]" not in output.getvalue()
+    assert "abcdefghi" not in output.getvalue()
+    assert "abcdefghi" not in json_report.get_findings()[0]["description"]
+    evidence = (tmp_path / "autologon-192.0.2.1.txt").read_text()
+    assert "Password value: abcdefghi" in evidence
+    assert "abc[REDACTED]" not in evidence
+
+
+def test_stage_labels_follow_actual_service_and_winrm_operations(monkeypatch, service, winrm):
+    stages = []
+    evidence = []
+    autologon._service_retry(
+        object(), "host", "Standard User", False, lambda _: True, lambda _: None,
+        stage=stages.append, evidence=evidence,
+    )
+    assert stages == [
+        "Inspecting RemoteRegistry service (Standard User)",
+        "Enabling RemoteRegistry service (Standard User)",
+        "Starting RemoteRegistry service (Standard User)",
+        "SMB registry read (Standard User)",
+        "Restoring RemoteRegistry service (Standard User)",
+    ]
+    transcript = "\n".join(evidence)
+    assert "scmr.hRStartServiceW(RemoteRegistry)" in transcript
+    assert "RPC operation:" in transcript
+    _clients, payload, _powershell = winrm
+    payload["unexpected_password"] = "invalid-response"
+    stages.clear()
+    autologon._winrm(
+        "host", "192.0.2.1", "example.test", "user", "secret", "Standard User",
+        lambda _: None, stage=stages.append,
+    )
+    assert stages == [
+        "WinRM registry read (Standard User, HTTPS/5986)",
+        "WinRM registry read (Standard User, HTTP/5985)",
+    ]
+
+
+def test_winrm_transcript_retains_executed_script_and_full_response(winrm):
+    _clients, payload, _powershell = winrm
+    payload.update(password_present=True, password="discovered-secret")
+    evidence = []
+    result = autologon._winrm(
+        "host", "192.0.2.1", "example.test", "user", "login-secret",
+        "Standard User", lambda _: None, evidence=evidence,
+    )
+    assert result is not None and result.password == "discovered-secret"
+    transcript = "\n".join(evidence)
+    assert "https://host:5986/wsman" in transcript
+    assert autologon._SCRIPT in transcript
+    assert json.dumps(payload) in transcript
+    assert "PowerShell result: completed" in transcript
+    assert "login-secret" not in transcript
+
+
+def test_autologon_output_uses_progress_console_and_spaced_diagnostics(monkeypatch, tmp_path):
+    output = io.StringIO()
+    ui = Console(file=output, force_terminal=True, width=240)
+    monkeypatch.setattr(check, "ui", ui)
+    monkeypatch.setattr(hosts, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "user",
+    })
+    monkeypatch.setattr(hosts, "_resolve_host", lambda *_args: "192.0.2.1")
+    credentials.start_batch("secret", None)
+    seen = []
+
+    def assess(host, address, domain, standard, admin, confirm, notify, service_control, stage, evidence):
+        for label in (
+            "SMB registry read", "Inspecting RemoteRegistry service", "WinRM registry read",
+        ):
+            stage(label)
+            seen.append(check._tracker.tasks[0].description)
+            notify(f"{label} diagnostic")
+
+    monkeypatch.setattr(hosts, "autologon_check", assess)
+    with redirect_stdout(output), check._tracking(1):
+        check._run_step("autologon", lambda: check._run_autologon("secret"), None)
+    assert seen == [
+        "Running autologon: SMB registry read",
+        "Running autologon: Inspecting RemoteRegistry service",
+        "Running autologon: WinRM registry read",
+    ]
+    text = Text.from_ansi(output.getvalue()).plain
+    for label in ("SMB registry read", "Inspecting RemoteRegistry service", "WinRM registry read"):
+        assert f"[!] {label} diagnostic\n" in text
+        assert f"0:00:00[!] {label}" not in text
+    assert "\n\n" in text

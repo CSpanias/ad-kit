@@ -44,17 +44,6 @@ account count when applicable. The privileged finding retains the general
 Kerberoasting context, and its combined HTML report samples entries from all
 affected accounts.
 
-Screenshot evidence presents a bounded excerpt of captured SPN rows as labeled
-account/SPN blocks, with any correlated privileged groups and captured errors.
-Group names and principals in request errors are highlighted. The informational
-missing-CCache notice is omitted from report evidence, but remains in raw logs.
-KERB-002 commands and principal rows remain unwrapped.
-Hash values are fully redacted. SPN discovery alone does not confirm successful
-ticket retrieval for every account; the closing finding note makes this
-distinction and states that offline password cracking was not performed.
-When KERB-002 is raised, HTML reports it instead of a separate KERB-001,
-retaining the combined account list.
-
 ## How it works
 
 An SPN maps a Kerberos service instance to a sign-in account. Any authenticated

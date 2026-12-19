@@ -11,7 +11,7 @@ from ad_kit.core.checks import CheckEvidence, append_captured_evidence
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.reporting import json as json_report
 from ad_kit.reporting import sureformat
-from ad_kit.reporting.html import render_html, screenshot_card_image_pages
+from ad_kit.reporting.html import render_html
 from ad_kit.reporting.markdown import format_finding_sections, parse_reference_link
 
 
@@ -102,76 +102,6 @@ def test_ldap_info_table_shows_masked_previews(monkeypatch):
     assert "abc" not in text
 
 
-@pytest.mark.parametrize(
-    ("account_count", "include_info"),
-    [(1, False), (1, True), (5, False), (7, False)],
-)
-def test_ldap_info_screenshot_redacts_and_bounds_attribute_previews(
-    monkeypatch, account_count, include_info,
-):
-    findings = []
-    monkeypatch.setattr(privileged, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
-    })
-    monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(privileged, "record_findings", findings.extend)
-
-    def check(*_args):
-        append_captured_evidence([CheckEvidence(
-            "ldap-info", [],
-            "Target: dc\nBind response: authenticated as 'u:EXAMPLE\\\\user'\n"
-            "Filter: (description=*)\n"
-            f"Search response: success; {account_count} entries returned\n"
-            + "\n".join(
-                f"Object: 'CN=alice{index}'\n"
-                f"  sAMAccountName: 'alice{index}'\n  description: 'password=secret'\n"
-                "  info: 'token=abc'\n  userPassword: 'fake-hash'\n"
-                "  unixUserPassword: 'another-hash'"
-                for index in range(account_count)
-            ),
-            "partial query diagnostic: login-secret",
-        )])
-        return {
-            "descriptions": [
-                {"user": f"alice{index}", "value": "password=secret"}
-                for index in range(account_count)
-            ],
-            "info_fields": [{"user": "alice0", "value": "token=abc"}] if include_info else [],
-            "user_passwords": [], "unix_passwords": [],
-        }
-
-    monkeypatch.setattr(privileged, "ldap_info_check", check)
-    privileged.run_ldap_info_checks("login-secret")
-    finding = findings[0]
-    step = finding.screenshot_steps[0]
-    assert len(finding.screenshot_steps) == 1
-    assert step.table is None
-    assert "Source: authenticated LDAP attribute search" in step.output
-    assert "Bind response:" not in step.output
-    assert "Filter:" not in step.output and "Search response:" not in step.output
-    assert step.output.count("Account: ") == min(account_count, 5)
-    assert "Account: alice0\n  description: pass[REDACTED]" in step.output
-    if account_count > 5:
-        assert f"(+{account_count - 5} more affected attributes)" in step.output
-        assert "Account: alice5" not in step.output
-    assert len(finding.evidence_table.rows) == account_count + int(include_info)
-    assert all(value not in repr(step) for value in ("password=secret", "token=abc", "fake-hash"))
-    assert not finding.commentary_excerpts
-    commentary = format_finding_sections(finding)["Commentary"]
-    assert "```text" not in commentary
-    assert all(value not in commentary for value in ("password=secret", "token=abc", "fake-hash"))
-    assert ("  info: toke[REDACTED]" in step.output) is include_info
-    assert "  userPassword:" not in step.output
-    assert "[stderr]\npartial query diagnostic: [REDACTED]" in step.output
-    assert "Captured query error: `partial query diagnostic: [REDACTED]`" in (
-        finding.commentary_note
-    )
-    assert not finding.technical_details
-    page, = screenshot_card_image_pages(finding)
-    assert 'class="screenshot-card screenshot-card--probe"' in page
-    assert '<mark class="screenshot-proof">alice0</mark>' in page
-    assert '<mark class="screenshot-proof">description</mark>: pass[REDACTED]' in page
-    assert '<mark class="screenshot-proof">(+' not in page
 
 
 def test_ldap_info_reports_unparsed_password_result_without_exposing_it(monkeypatch):
@@ -290,11 +220,6 @@ def test_ldap_info_finding_covers_only_observed_attributes(
         "unixUserPassword": ("bob", "unixUserPassword", "exam[REDACTED]"),
     }
     assert sorted(table.rows) == sorted(expected_rows[name] for name in attributes)
-    if len(attributes) == 4:
-        output = finding.screenshot_steps[0].output
-        assert output.count("Account: alice") == 1
-        assert output.count("Account: bob") == 1
-        assert output.index("  userPassword:") < output.index("Account: bob")
     assert all("password note" not in cell and "example" not in cell
                for row in table.rows for cell in row)
     assert "\n\n- " in finding.remediation

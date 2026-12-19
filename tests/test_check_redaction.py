@@ -3,6 +3,7 @@ import struct
 import subprocess
 import sys
 from contextlib import contextmanager, redirect_stdout
+from datetime import datetime
 
 import pytest
 from rich.console import Console
@@ -164,7 +165,7 @@ def test_kerberos_skew_fails_explicitly_without_success(monkeypatch, tmp_path, c
 
 
 @pytest.mark.parametrize("valid", [True, False])
-def test_clock_sync_validates_dc_ntp_response(monkeypatch, valid):
+def test_clock_sync_validates_dc_ntp_response(monkeypatch, valid, tmp_path):
     sent = []
 
     class NtpSocket:
@@ -194,6 +195,7 @@ def test_clock_sync_validates_dc_ntp_response(monkeypatch, valid):
             return bytes(response)
 
     commands = []
+    monkeypatch.setattr(checks, "get_artefacts_dir", lambda: tmp_path)
     monkeypatch.setattr(checks.socket, "getaddrinfo", lambda *_args, **_kwargs: [
         (2, 2, 17, "", ("192.0.2.10", 123)),
     ])
@@ -201,9 +203,11 @@ def test_clock_sync_validates_dc_ntp_response(monkeypatch, valid):
     monkeypatch.setattr(checks.time, "time", lambda: 1000)
     monkeypatch.setattr(checks.time, "monotonic", lambda: 10)
     monkeypatch.setattr(checks.os, "geteuid", lambda: 1000, raising=False)
-    monkeypatch.setattr(
-        checks.subprocess, "run", lambda command, **kwargs: commands.append((command, kwargs))
-    )
+    def run(command, **kwargs):
+        commands.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(checks.subprocess, "run", run)
     with monkeypatch.context() as platform:
         platform.setattr(checks.os, "name", "posix")
         if valid:
@@ -212,7 +216,12 @@ def test_clock_sync_validates_dc_ntp_response(monkeypatch, valid):
             with pytest.raises(RuntimeError, match="Invalid NTP response"):
                 checks._sync_clock_to_dc("192.0.2.10")
     assert commands == (
-        [(["sudo", "date", "--set", "@1000.000000"], {"check": True})] if valid else []
+        [
+            (
+                ["sudo", "date", "--set", "@1000.000000"],
+                {"cwd": tmp_path, "capture_output": True, "text": True},
+            )
+        ] if valid else []
     )
 
 
@@ -347,6 +356,33 @@ def test_suppressed_command_progress_still_writes_redacted_evidence(monkeypatch,
     evidence = (tmp_path / "evidence" / "quiet.txt").read_text(encoding="utf-8")
     assert "secret" not in evidence
     assert "[REDACTED]" in evidence
+    assert "Return code: 0" in evidence
+    for label in ("Started UTC: ", "Completed UTC: "):
+        timestamp = next(line.removeprefix(label) for line in evidence.splitlines() if line.startswith(label))
+        assert datetime.fromisoformat(timestamp).utcoffset().total_seconds() == 0
+
+
+@pytest.mark.parametrize("runner", ["check", "enum"])
+def test_command_start_failure_is_preserved_in_evidence(monkeypatch, tmp_path, runner):
+    def missing(*_args, **_kwargs):
+        raise FileNotFoundError("tool is unavailable")
+
+    monkeypatch.setattr(checks.subprocess, "run", missing)
+    monkeypatch.setattr(checks, "get_artefacts_dir", lambda: tmp_path)
+    command = ["missing-tool", "-p", "login-secret"]
+    with pytest.raises(CheckExecutionError if runner == "check" else FileNotFoundError):
+        if runner == "check":
+            checks.run_check("missing", command, show_progress=False)
+        else:
+            checks.run_logged_command(
+                "missing", command, cwd=tmp_path,
+                sensitive_values=["login-secret"], evidence_directory=tmp_path / "evidence",
+            )
+    evidence = (tmp_path / "evidence" / "missing.txt").read_text()
+    assert "$ missing-tool -p '[REDACTED]'" in evidence
+    assert "FileNotFoundError" in evidence
+    assert "Started UTC:" in evidence and "Completed UTC:" in evidence
+    assert "login-secret" not in evidence
 
 
 def test_empty_arguments_are_preserved_in_display_and_execution(monkeypatch, tmp_path):

@@ -68,13 +68,6 @@ described as unconfirmed. Successful administrator cleanup is reported
 separately.
 Limitations follow the evidence as a closing note.
 
-Screenshot evidence uses the captured, redacted output for the numbered
-quota, creation, authentication, and cleanup steps rather than tables.
-Soft-grey cards highlight the quota, tested account names, and successful
-operation responses, while retaining failures and cleanup diagnostics. The
-quota step remains unwrapped, and the commentary identifies the cleanup
-account or states when cleanup was not confirmed.
-
 ## How it works
 
 By default Active Directory allows any authenticated user to create up to ten

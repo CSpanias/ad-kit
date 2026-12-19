@@ -27,7 +27,7 @@ from ad_kit.core.checks import CheckEvidence, append_captured_evidence, capture_
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.core.findings import format_counted_commentary
-from ad_kit.reporting.html import render_html, screenshot_card_image_pages
+from ad_kit.reporting.html import render_html
 from ad_kit.reporting.json import integration_finding
 from ad_kit.reporting.markdown import format_finding_sections
 
@@ -63,7 +63,6 @@ def test_roasting_report_text_distinguishes_capture_and_discovery(category, find
         assert "without authentication" in commentary
         assert "password recovery was not" in finding.commentary_note
         assert finding.commentary_note.startswith("Offline password cracking")
-        assert "Screenshot evidence" not in finding.commentary_note
     assert "offline" in finding.commentary_note.lower()
     assert "the following actions are recommended" not in finding.remediation
     assert all(" - " in parse_reference_link(ref)[0] for ref in finding.references)
@@ -268,47 +267,6 @@ def test_asreproast_captured_output_redacts_hashes(monkeypatch, tmp_path):
         asreproast.asreproast_check("dc", "example.test")
     assert records[0].stdout == "$krb5asrep$23$alice@example.test:sec[REDACTED]"
     assert "secret-hash" not in records[0].stdout
-
-
-def test_asrep_privileged_membership_uses_table_not_raw_screenshot(monkeypatch):
-    monkeypatch.setattr(unauthenticated, "require_session", lambda: {
-        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
-        "domain_users_exported": True,
-    })
-    monkeypatch.setattr(unauthenticated, "require_collected_data", lambda *_args: None)
-    monkeypatch.setattr(unauthenticated, "print_section", lambda *_args: None)
-    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(unauthenticated, "record_findings", lambda *_args: None)
-    asrep_finding = Finding("ASREP-001", "AS-REP", "Comment", "Fix")
-    privileged_finding = Finding(
-        "ASREP-002", "Privileged AS-REP", "Comment", "Fix",
-        evidence_table=EvidenceTable(
-            "The following privileged accounts were identified:",
-            ("Account", "Privileged Group(s)"),
-            [("alice", "Domain Admins")],
-        ),
-        evidence_in_commentary=True,
-    )
-    monkeypatch.setattr(unauthenticated, "asreproast_check", lambda *_args: (
-        {"accounts": ["alice"], "account_count": 1}, [asrep_finding]
-    ))
-
-    def lookup(*_args):
-        append_captured_evidence([
-            CheckEvidence("privileged-groups", [], "Raw privileged membership dump", "")
-        ])
-        return {"alice": ["Domain Admins"]}, [privileged_finding]
-
-    monkeypatch.setattr(unauthenticated, "asreproast_privileged_check", lookup)
-    unauthenticated.run_asreproast_checks("pw")
-
-    report = render_html([privileged_finding])
-    assert "Domain Admins" in report
-    assert "Raw privileged membership dump" not in report
-    assert all(
-        step.title != "Privileged group membership"
-        for step in privileged_finding.screenshot_steps
-    )
 
 
 @pytest.mark.parametrize("count", [1, 2])
@@ -743,22 +701,7 @@ def test_pre2k_command_evidence_and_validation_are_reported(monkeypatch, tmp_pat
     assert "secret" not in text
     html = render_html(recorded)
     assert "<h3>Evidence</h3>" not in html
-    preview = html.split('<details class="screenshot-preview">')[1]
-    preview = preview.split("</details>")[0]
-    assert preview.count('class="screenshot-card screenshot-card--probe"') == 1
-    assert "1. Enumerating pre-created accounts and requesting TGTs" in preview
-    step = recorded[0].screenshot_steps[0]
-    assert step.table is None
-    assert "Account: PC1$\nTGT request: Successful" in step.output
-    assert "Account: PC3$\nTGT request: Failed" in step.output
-    assert "(+2 more candidate accounts)" in step.output
-    assert "PC6$" not in step.output
     assert not finding.technical_details
-    assert "2. Validating TGTs against LDAP" in preview
-    assert "Bind response: authenticated as PC1$" in preview
-    assert "LDAP failed" in preview
-    assert "secret" not in preview and "ticket-1" not in preview
-    assert "`PC1$` authenticated to LDAP using a Kerberos TGT." not in preview
 
 
 def test_pre2k_invalid_ticket_preserves_tgt_finding(monkeypatch):
@@ -986,18 +929,11 @@ def test_delegation_output_cards_preserve_context_and_move_diagnostics_to_notes(
     privileged.run_delegation_checks("password")
     assert recorded == findings
     for finding in recorded:
-        assert len(finding.screenshot_steps) == 1
-        step = finding.screenshot_steps[0]
-        assert step.table is None and step.wide and not step.wrap
-        assert "Filter:" not in step.output and "Bind response" not in step.output
-        assert "\\x01" not in step.output
-        assert "password" not in step.output + finding.commentary_note
         assert "LDAP diagnostic containing [REDACTED]" in finding.commentary_note
         assert "Principal resolution also reported: `LDAP lookup failed`" in finding.commentary_note
         assert not finding.technical_details
         assert finding.commentary_note_after_evidence
         assert finding.evidence_table is not None and len(finding.evidence_table.rows) == count
-        assert ("(+1 more " in step.output) == (count == 6)
         assert not finding.commentary_excerpts
         description = integration_finding(finding)["description"]
         assert "```" not in description
@@ -1018,22 +954,6 @@ def test_delegation_output_cards_preserve_context_and_move_diagnostics_to_notes(
             assert f"| {names[-1]} | cifs/server.example.test |" in description
         else:
             assert not finding.additional_evidence_tables
-        if finding.id == "DELEG-004":
-            assert step.output.count("Resource: ") == min(count, 5)
-            assert "Referenced principal: source" in step.output
-            assert step.output.count("Descriptor: ") == 1
-            assert "userAccountControl" not in step.output
-        else:
-            assert step.output.count("Account: ") == min(count, 5)
-            assert "userAccountControl: '17302016'" in step.output
-            assert ("msDS-AllowedToDelegateTo: 'cifs/server.example.test'" in step.output) == (
-                finding.id in {"DELEG-002", "DELEG-003"}
-            )
-        page, = screenshot_card_image_pages(finding)
-        assert "screenshot-card--probe" in page
-        assert 'class="screenshot-table"' not in page
-        assert '<mark class="screenshot-proof">Unknown</mark>' not in page
-        assert '<mark class="screenshot-proof">alice</mark>' in page
     assert "membership details could not be verified" in findings[2].commentary_note
 
 
@@ -1637,23 +1557,10 @@ def test_coercion_shows_only_matching_redacted_example(monkeypatch, host_count, 
         assert "$ nxc" in excerpt.output and "DC1 VULNERABLE" in excerpt.output
         assert "DC2 VULNERABLE" not in excerpt.output
         assert "password" not in excerpt.output
-        assert len(recorded[0].screenshot_steps) == 1
-        assert recorded[0].screenshot_steps[0].wide
-        assert not recorded[0].screenshot_steps[0].wrap
-        assert len(screenshot_card_image_pages(recorded[0])) == 1
-        preview = render_html(recorded).split('<details class="screenshot-preview">')[1]
-        preview = preview.split("</details>")[0]
-        assert '<mark class="screenshot-proof">DFSCoerce</mark>' in preview
-        assert "RPC interface reachable and bindable" in preview
-        assert "VULNERABLE" not in preview
         if omission:
-            assert omission in preview
             assert omission not in text
         else:
-            assert "more host" not in preview
-        assert "Domain Controllers and methods" not in preview
-        assert 'class="screenshot-table"' not in preview
-        assert "DC2 VULNERABLE" not in preview and "password" not in preview
+            pass
 
 
 def test_coercion_methods_are_shown_for_each_host(monkeypatch):
@@ -1713,128 +1620,6 @@ def test_coercion_commentary_combines_explanation_and_examples():
     commentary = format_finding_sections(finding)["Commentary"]
     assert (
         "attacker-controlled systems. Techniques such as PrinterBug" in commentary
-    )
-
-
-def test_local_admin_screenshots_only_include_affected_hosts(monkeypatch):
-    findings = []
-    monkeypatch.setattr(policy, "require_session", lambda: {
-        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
-        "domain_computers_exported": True,
-    })
-    monkeypatch.setattr(policy, "require_collected_data", lambda *_args: None)
-    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(policy, "record_findings", findings.extend)
-
-    def check(*_args):
-        append_captured_evidence([
-            CheckEvidence("local-admin-WS01", [], "Target: WS01\nResult: succeeded", ""),
-            CheckEvidence("local-admin-DC01", [], "Target: DC01\nResult: succeeded", ""),
-            CheckEvidence("local-admin-WS02", [], "Target: WS02\nResult: denied", ""),
-        ])
-        return {"hosts": ["WS01"], "domain_controllers": ["DC01"]}
-
-    monkeypatch.setattr(policy, "local_admin_check", check)
-    policy.run_local_admin_checks("password")
-    assert [step.output for step in findings[0].screenshot_steps] == [
-        "Target: WS01\nResult: succeeded"
-    ]
-    assert [step.output for step in findings[1].screenshot_steps] == [
-        "Target: DC01\nResult: succeeded"
-    ]
-    assert findings[0].evidence_in_commentary
-    assert findings[0].evidence_table is not None
-    assert findings[0].evidence_table.rows == [("WS01",)]
-    assert findings[1].evidence_in_commentary
-    assert findings[1].evidence_table is not None
-    assert findings[1].evidence_table.rows == [("DC01",)]
-    assert all(not finding.technical_details for finding in findings)
-    for finding, host in zip(findings, ("WS01", "DC01"), strict=True):
-        commentary = format_finding_sections(finding)["Commentary"]
-        assert f"```text\nTarget: {host}" in commentary
-        assert "WS02" not in commentary
-        assert commentary.index("```text") < commentary.index(f"- {host}")
-    for finding in findings:
-        assert "authenticated as `user` (standard user) over Server Message Block (SMB)" in (
-            " ".join(finding.commentary.split())
-        )
-    assert "Active Directory (AD)" not in findings[0].commentary
-    assert "Active Directory environments" in findings[0].commentary
-    assert "does not conclusively establish group membership" in " ".join(
-        findings[0].commentary_note.split()
-    )
-    assert "No files were created or modified" in findings[0].commentary_note
-    assert findings[0].commentary_note_after_evidence
-    assert findings[1].commentary_note_after_evidence
-    assert findings[0].remediation.startswith(
-        "To reduce the risks associated with excessive local administrative"
-    )
-    assert findings[1].remediation.startswith(
-        "To reduce the risk of Active Directory (AD) compromise arising from"
-    )
-    assert findings[0].references[0] == (
-        "[Microsoft - Local Accounts]"
-        "(https://learn.microsoft.com/en-us/windows/security/identity-protection/"
-        "access-control/local-accounts)"
-    )
-    report = render_html(findings)
-    assert "<summary>Evidence</summary>" not in report
-    assert "<h3>Evidence</h3>" not in report
-    assert "<li>WS01</li>" in report
-    assert "<li>DC01</li>" in report
-    assert report.index("<li>WS01</li>") < report.index(
-        "<strong>Note</strong>: Access to the ADMIN$ share indicates"
-    )
-
-
-def test_local_admin_screenshot_shows_share_connection(monkeypatch):
-    findings = []
-    monkeypatch.setattr(policy, "require_session", lambda: {
-        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
-        "domain_computers_exported": True,
-    })
-    monkeypatch.setattr(policy, "require_collected_data", lambda *_args: None)
-    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(policy, "record_findings", findings.extend)
-
-    def check(*_args):
-        append_captured_evidence([CheckEvidence(
-            "local-admin-WS01", [], "Target: WS01\n"
-            "Method: authenticated SMB login and ADMIN$ connection (no files created)\n"
-            "Result: ADMIN$ share connection succeeded (indicates local administrator access)",
-            "",
-        )])
-        return {"hosts": ["WS01"], "domain_controllers": []}
-
-    monkeypatch.setattr(policy, "local_admin_check", check)
-    policy.run_local_admin_checks("password")
-    step = findings[0].screenshot_steps[0]
-    assert step.table is None
-    assert step.new_card
-    assert step.output == (
-        "Target: WS01\n"
-        "Method: authenticated SMB login and ADMIN$ connection (no files created)\n"
-        "Result: ADMIN$ share connection succeeded (indicates local administrator access)"
-    )
-    assert step.highlights == (r"^Result: ADMIN\$ share connection succeeded",)
-    report = render_html(findings)
-    screenshot = report.split('<details class="screenshot-preview">')[1].split("</details>")[0]
-    assert 'class="screenshot-card screenshot-card--probe"' in screenshot
-    assert '<table class="screenshot-table">' not in screenshot
-    assert ".screenshot-card--probe {" in report
-    assert "background: #f6f7f9; color: #1f2937; border: 1px solid #cbd5e1;" in report
-    assert "background: #fff; border: 1px solid #e2e8f0; border-radius: 4px;" in report
-    assert ".screenshot-card--probe .screenshot-proof { background: #fce8b2; }" in report
-    assert (
-        '<mark class="screenshot-proof">Result: ADMIN$ share connection succeeded '
-        "(indicates local administrator access)</mark>"
-    ) in screenshot
-    assert not findings[0].technical_details
-    assert "no administrative functionality was exercised" in " ".join(
-        findings[0].commentary_note.split()
-    )
-    assert "`ADMIN$` share indicates local administrator access" in (
-        format_finding_sections(findings[0])["Commentary"]
     )
 
 
@@ -2061,126 +1846,6 @@ def test_privileged_summary_omits_member_list(monkeypatch, group_count):
     assert "Accounts Requiring Review" not in text
     assert all(member not in text for member in ("alice", "bob", "stale"))
     assert findings in recorded_findings
-    steps = findings[0].screenshot_steps
-    assert len(steps) == 1 and len(screenshot_card_image_pages(findings[0])) == 1
-    assert steps[0].table is None
-    assert "Enabled domain users: 10" in steps[0].output
-    assert "Group: Domain Admins\nenabled users: 1\ngroups: 6\ncomputers: 0" in steps[0].output
-    assert "review: Membership requires validation" in steps[0].output
-    assert steps[0].output.count("Group: ") == min(group_count, 5)
-    assert ("(+2 more flagged groups)" in steps[0].output) == (group_count == 7)
     assert len(findings[0].evidence_table.rows) == group_count
     assert not findings[0].commentary_excerpts
     assert not findings[0].technical_details
-    page, = screenshot_card_image_pages(findings[0])
-    assert '<mark class="screenshot-proof">Domain Admins</mark>' in page
-    assert 'class="screenshot-card screenshot-card--probe"' in page
-
-
-@pytest.mark.parametrize(("admin_enabled", "guest_enabled"), [
-    (True, True), (True, False), (False, True),
-])
-def test_builtin_account_screenshots_show_readable_verified_status(
-    monkeypatch, admin_enabled, guest_enabled,
-):
-    recorded = []
-    monkeypatch.setattr(privileged, "console", Console(file=io.StringIO(), width=160))
-    monkeypatch.setattr(privileged, "print_section", lambda *_args: None)
-    monkeypatch.setattr(privileged, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(privileged, "record_findings", recorded.extend)
-    monkeypatch.setattr(privileged, "require_session", lambda: {
-        "dc_ip": "dc", "domain": "example.test", "standard_user": "user",
-    })
-    monkeypatch.setattr(privileged, "privileged_excessive_check", lambda *_args: ({
-        "groups": {
-            "Domain Admins": {"member_count": 0, "percentage": 0.0, "members": [],
-                              "group_count": 0, "computer_count": 0, "other_count": 0,
-                              "review": False},
-            "Enterprise Admins": {"member_count": 0, "percentage": 0.0, "members": [],
-                                  "group_count": 0, "computer_count": 0, "other_count": 0,
-                                  "review": False},
-        },
-    }, []))
-    monkeypatch.setattr(privileged, "load_dc_hostnames", lambda: [])
-    monkeypatch.setattr(privileged, "dcsync_check", lambda *_args: [])
-    from ad_kit.checks import builtin_accounts
-
-    monkeypatch.setattr(builtin_accounts, "domain_sid", lambda *_args: "S-1-5-21-1-2-3")
-
-    def search(*_args):
-        append_captured_evidence([CheckEvidence(
-            "builtin-account-status", [],
-            "Target: dc\nFilter: (objectSid=S-1-5-21-1-2-3-500)\n"
-            "Bind response: authenticated as 'user'\nSearch response: success; 2 entries returned",
-            "",
-        )])
-        return {
-            "S-1-5-21-1-2-3-500": {
-                "samaccountname": [b"RenamedAdmin"],
-                "useraccountcontrol": [b"66048" if admin_enabled else b"66050"],
-            },
-            "S-1-5-21-1-2-3-501": {
-                "samaccountname": [b"Guest"],
-                "useraccountcontrol": [b"512" if guest_enabled else b"514"],
-            },
-        }
-
-    monkeypatch.setattr(builtin_accounts, "sid_entries", search)
-    privileged.run_privileged_group_checks("password")
-    expected = {
-        "PRIV-004": ("Administrator", "RenamedAdmin", "500"),
-        "PRIV-003": ("Guest", "Guest", "501"),
-    }
-    assert {finding.id for finding in recorded} == {
-        finding_id for finding_id, enabled in (
-            ("PRIV-004", admin_enabled), ("PRIV-003", guest_enabled)
-        ) if enabled
-    }
-    for finding in recorded:
-        label, name, rid = expected[finding.id]
-        assert len(finding.screenshot_steps) == 1
-        step = finding.screenshot_steps[0]
-        assert step.table is None
-        assert f"Account: {label} (RID {rid})" in step.output
-        assert f"sAMAccountName: {name}" in step.output
-        expected_control = "66048" if finding.id == "PRIV-004" else "512"
-        assert f"userAccountControl: {expected_control}" in step.output
-        assert "Status: Enabled (ACCOUNTDISABLE flag not set)" in step.output
-        assert "Filter:" not in step.output and "password" not in step.output
-        assert not finding.technical_details
-        sections = format_finding_sections(finding)
-        assert sections["Commentary"].index("ACCOUNTDISABLE") < (
-            sections["Commentary"].index("**Note**:")
-        )
-        assert "| Account |" not in sections["Commentary"]
-    if admin_enabled and guest_enabled:
-        from ad_kit.reporting.results import _fold_builtin_accounts
-
-        combined, = _fold_builtin_accounts(recorded)
-        assert "Guest logons" in combined.commentary_note
-        assert "administration or recovery" in combined.commentary_note
-        assert combined.commentary.count("The operator authenticated") == 1
-        assert combined.commentary.count("Active Directory includes built-in") == 1
-        assert "`ACCOUNTDISABLE` flag was not set for the accounts `RenamedAdmin` and `Guest`" in (
-            combined.commentary
-        )
-        assert combined.commentary.index("Compromise of the built-in") < (
-            combined.commentary.index("An enabled `Guest` account")
-        ) < combined.commentary.index("The operator")
-        assert combined.evidence_table is None
-        assert len(combined.commentary_excerpts) == 2
-        combined_text = format_finding_sections(combined)["Commentary"]
-        assert (
-            "Summaries of the captured LDAP account status for both accounts is listed below:"
-            in combined_text
-        )
-        assert combined_text.count("```text") == 2
-        assert "Account: Administrator (RID 500)" in combined_text
-        assert "Account: Guest (RID 501)" in combined_text
-        assert combined_text.index("The operator") < combined_text.index("```text")
-        assert combined_text.count("```text") == 2
-        assert combined_text.index("Account: Guest (RID 501)") < combined_text.index("**Note**:")
-        page, = screenshot_card_image_pages(combined)
-        assert "Account: Guest (RID 501)" in page
-        assert "Account: Administrator (RID 500)" in page
-        assert "userAccountControl: 512" in page and "userAccountControl: 66048" in page

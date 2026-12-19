@@ -1,9 +1,10 @@
-"""Assess plaintext Winlogon password storage without exporting passwords."""
+"""Assess Winlogon password storage with report-only, partially redacted previews."""
 
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 import requests
 from impacket import nt_errors, system_errors
@@ -30,18 +31,24 @@ _UNAVAILABLE = {
     system_errors.RPC_S_SERVER_UNAVAILABLE,
 }
 
-# The password never leaves the target through PowerShell output.
+# Raw values are returned for restricted evidence, never for console output.
 _SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
 $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
     'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon')
 if ($null -eq $key) {
-    @{ password_present = $false; enabled = $false } | ConvertTo-Json -Compress
+    @{
+        password_present = $false
+        password = ''
+        enabled = $false
+    } | ConvertTo-Json -Compress
 } else {
     try {
         $password = $key.GetValue('DefaultPassword', $null)
+        $present = ($password -is [string] -and $password.Length -gt 0)
         @{
-            password_present = ($password -is [string] -and $password.Length -gt 0)
+            password_present = $present
+            password = $(if ($present) { $password } else { '' })
             enabled = ([string]$key.GetValue('AutoAdminLogon', '') -eq '1')
         } | ConvertTo-Json -Compress
         $password = $null
@@ -58,6 +65,17 @@ class AutoLogonResult:
     enabled: bool
     role: str
     method: str
+    password_preview: str = ""
+    password: str = field(default="", repr=False)
+
+
+def _password_preview(password: str) -> str:
+    return password[:len(password) // 3] + "[REDACTED]" if password else ""
+
+
+def _audit(evidence: list[str] | None, message: str) -> None:
+    if evidence is not None:
+        evidence.append(f"[{datetime.now(UTC).isoformat()}]\n{message}")
 
 
 def _diagnostic(error: Exception) -> str:
@@ -112,9 +130,11 @@ def _registry_read(
                 raise ValueError("Unexpected Winlogon value type.")
             return data.rstrip("\x00")
 
-        present = bool(value("DefaultPassword"))
+        password = value("DefaultPassword")
         enabled = value("AutoAdminLogon") == "1"
-        return AutoLogonResult(present, enabled, role, "SMB/RRP")
+        return AutoLogonResult(
+            bool(password), enabled, role, "SMB/RRP", _password_preview(password), password
+        )
     finally:
         for handle in reversed(handles):
             try:
@@ -146,6 +166,8 @@ def _service_retry(
     confirm: Callable[[str], bool],
     notify: Callable[[str], None],
     service_control: Callable[[str, str], None] | None = None,
+    stage: Callable[[str], None] | None = None,
+    evidence: list[str] | None = None,
 ) -> AutoLogonResult | None:
     rpc = None
     manager = service = None
@@ -154,6 +176,8 @@ def _service_retry(
     try:
         approved = False
         if unavailable:
+            if stage is not None:
+                stage(f"Waiting for service approval ({role})")
             approved = confirm(
                 f"{host}: RemoteRegistry is unavailable. Try to enable/start it "
                 f"using {role} credentials?"
@@ -161,6 +185,11 @@ def _service_retry(
             if not approved:
                 return None
         try:
+            if stage is not None:
+                stage(f"Inspecting RemoteRegistry service ({role})")
+            _audit(evidence, "RPC operations: scmr.hROpenSCManagerW; "
+                   "scmr.hROpenServiceW('RemoteRegistry'); scmr.hRQueryServiceStatus; "
+                   "scmr.hRQueryServiceConfigW")
             rpc = _rpc(connection, r"\svcctl", scmr.MSRPC_UUID_SCMR)
             manager = scmr.hROpenSCManagerW(
                 rpc, dwDesiredAccess=scmr.SC_MANAGER_CONNECT
@@ -201,8 +230,12 @@ def _service_retry(
             ),
         )["lpServiceHandle"]
         if original_start == scmr.SERVICE_DISABLED:
+            if stage is not None:
+                stage(f"Enabling RemoteRegistry service ({role})")
             changed_start = True
             try:
+                _audit(evidence, "RPC operation: scmr.hRChangeServiceConfigW"
+                       "(RemoteRegistry, dwStartType=SERVICE_DEMAND_START)")
                 scmr.hRChangeServiceConfigW(rpc, service, dwStartType=scmr.SERVICE_DEMAND_START)
             except DCERPCException:
                 changed_start = False
@@ -217,6 +250,9 @@ def _service_retry(
                 service_control(role, "Enabled")
         started = True
         try:
+            if stage is not None:
+                stage(f"Starting RemoteRegistry service ({role})")
+            _audit(evidence, "RPC operation: scmr.hRStartServiceW(RemoteRegistry)")
             scmr.hRStartServiceW(rpc, service)
         except DCERPCException:
             started = False
@@ -225,11 +261,21 @@ def _service_retry(
         notify(f"{host}: {role} successfully started RemoteRegistry.")
         if service_control is not None:
             service_control(role, "Started")
+        if stage is not None:
+            stage(f"SMB registry read ({role})")
+        _audit(evidence, f"RPC registry query: HKLM\\{_KEY}; "
+               "rrp.hBaseRegQueryValue('DefaultPassword'), "
+               "rrp.hBaseRegQueryValue('AutoAdminLogon')")
         return _registry_read(connection, role, notify)
     except _ERRORS as error:
         notify(f"{host}: {role} RemoteRegistry attempt failed ({_diagnostic(error)}).")
         return None
     finally:
+        if (started or changed_start) and stage is not None:
+            stage(f"Restoring RemoteRegistry service ({role})")
+        if started or changed_start:
+            _audit(evidence, f"Cleanup: restore RemoteRegistry state={original_state}, "
+                   f"startup type={original_start}")
         if service is not None:
             if started:
                 try:
@@ -239,6 +285,7 @@ def _service_retry(
                     if current != scmr.SERVICE_STOPPED:
                         scmr.hRControlService(rpc, service, scmr.SERVICE_CONTROL_STOP)
                         _wait_service(rpc, service, scmr.SERVICE_STOPPED)
+                    _audit(evidence, "Cleanup result: RemoteRegistry stopped")
                 except _ERRORS as error:
                     notify(
                         f"{host}: CLEANUP FAILED: restore RemoteRegistry to stopped "
@@ -247,6 +294,7 @@ def _service_retry(
             if changed_start:
                 try:
                     scmr.hRChangeServiceConfigW(rpc, service, dwStartType=original_start)
+                    _audit(evidence, f"Cleanup result: startup type restored to {original_start}")
                 except _ERRORS as error:
                     notify(
                         f"{host}: CLEANUP FAILED: restore RemoteRegistry startup type "
@@ -269,9 +317,16 @@ def _smb(
     host: str, address: str, domain: str, username: str, password: str, role: str,
     confirm: Callable[[str], bool], notify: Callable[[str], None],
     service_control: Callable[[str, str], None] | None = None,
+    stage: Callable[[str], None] | None = None,
+    evidence: list[str] | None = None,
 ) -> AutoLogonResult | None:
     connection = None
     try:
+        if stage is not None:
+            stage(f"SMB registry read ({role})")
+        _audit(evidence, f"SMB operation: SMBConnection(remoteName={host!r}, "
+               f"remoteHost={address!r}, timeout=10).login(username={username!r}, "
+               f"domain={domain!r}, password=[REDACTED])")
         connection = SMBConnection(host, address, timeout=10)
         login_user, login_domain = _login(username, domain)
         connection.login(login_user, password, login_domain)
@@ -279,12 +334,16 @@ def _smb(
             notify(f"{host}: {role} SMB login mapped to Guest; not assessed.")
             return None
         try:
+            _audit(evidence, f"RPC operations: rrp.hOpenLocalMachine; "
+                   f"rrp.hBaseRegOpenKey({ _KEY!r}, samDesired=KEY_QUERY_VALUE); "
+                   "rrp.hBaseRegQueryValue('DefaultPassword'); "
+                   "rrp.hBaseRegQueryValue('AutoAdminLogon')")
             return _registry_read(connection, role, notify)
         except _ERRORS as error:
             notify(f"{host}: {role} SMB registry read failed ({_diagnostic(error)}).")
             return _service_retry(
                 connection, host, role, _error_code(error) in _UNAVAILABLE,
-                confirm, notify, service_control,
+                confirm, notify, service_control, stage, evidence,
             )
     except _ERRORS as error:
         notify(f"{host}: {role} SMB connection/login failed ({_diagnostic(error)}).")
@@ -300,11 +359,19 @@ def _smb(
 def _winrm(
     host: str, address: str, domain: str, username: str, password: str, role: str,
     notify: Callable[[str], None],
+    stage: Callable[[str], None] | None = None,
+    evidence: list[str] | None = None,
 ) -> AutoLogonResult | None:
     login_user, login_domain = _login(username, domain)
     for ssl, port in ((True, 5986), (False, 5985)):
         client = None
         try:
+            if stage is not None:
+                stage(f"WinRM registry read ({role}, {'HTTPS' if ssl else 'HTTP'}/{port})")
+            _audit(evidence, f"WinRM endpoint: {'https' if ssl else 'http'}://"
+                   f"{host if ssl else address}:{port}/wsman\n"
+                   f"Account: {login_domain}\\{login_user}\nAuthentication: NTLM\n"
+                   f"PowerShell script:\n{_SCRIPT}")
             client = Client(
                 host if ssl else address,
                 username=f"{login_domain}\\{login_user}", password=password,
@@ -327,17 +394,25 @@ def _winrm(
                     powershell.state != PSInvocationState.COMPLETED
                     or powershell.had_errors
                 ):
+                    _audit(evidence, "PowerShell result: failed\nError stream:\n"
+                           + "\n".join(str(error) for error in powershell.streams.error))
                     raise ValueError("Remote PowerShell registry query failed.")
                 output = "\n".join(powershell.output)
+                _audit(evidence, "PowerShell result: completed\nOutput:\n" + output)
             data = json.loads(output)
             if (
                 not isinstance(data, dict)
                 or type(data.get("password_present")) is not bool
                 or type(data.get("enabled")) is not bool
-                or set(data) != {"password_present", "enabled"}
+                or not isinstance(data.get("password"), str)
+                or set(data) != {"password_present", "enabled", "password"}
+                or data["password_present"] != bool(data["password"])
             ):
                 raise ValueError("Invalid registry assessment response.")
-            return AutoLogonResult(data["password_present"], data["enabled"], role, "WinRM")
+            return AutoLogonResult(
+                data["password_present"], data["enabled"], role, "WinRM",
+                _password_preview(data["password"]), data["password"],
+            )
         except _ERRORS as error:
             notify(f"{host}: {role} WinRM/{port} failed ({_diagnostic(error)}).")
         finally:
@@ -354,8 +429,21 @@ def autologon_check(
     standard_user: tuple[str, str] | None, domain_admin: tuple[str, str] | None,
     confirm: Callable[[str], bool], notify: Callable[[str], None],
     service_control: Callable[[str, str], None] | None = None,
+    stage: Callable[[str], None] | None = None,
+    evidence: list[str] | None = None,
 ) -> AutoLogonResult | None:
     """Stop at the first completed assessment, including a negative result."""
+    original_notify, original_stage = notify, stage
+
+    def notify(message: str) -> None:
+        _audit(evidence, "Diagnostic: " + message)
+        original_notify(message)
+
+    def stage(message: str) -> None:
+        _audit(evidence, "Stage: " + message)
+        if original_stage is not None:
+            original_stage(message)
+
     for role, credentials in (
         ("Standard User", standard_user), ("Domain Administrator", domain_admin),
     ):
@@ -363,11 +451,12 @@ def autologon_check(
             continue
         username, password = credentials
         result = _smb(
-            host, address, domain, username, password, role, confirm, notify, service_control
+            host, address, domain, username, password, role, confirm, notify, service_control,
+            stage, evidence,
         )
         if result is not None:
             return result
-        result = _winrm(host, address, domain, username, password, role, notify)
+        result = _winrm(host, address, domain, username, password, role, notify, stage, evidence)
         if result is not None:
             return result
     notify(

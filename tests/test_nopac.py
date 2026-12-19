@@ -1,12 +1,6 @@
-from contextlib import nullcontext
 
-import pytest
 
 from ad_kit.checks import nopac
-from ad_kit.commands.checks import hosts
-from ad_kit.core.checks import CheckEvidence, append_captured_evidence
-from ad_kit.core.finding import Finding
-from ad_kit.reporting.html import screenshot_card_image_pages
 from ad_kit.reporting.markdown import format_finding_sections
 
 
@@ -111,50 +105,3 @@ def test_nopac_stops_all_requests_after_auth_failure(monkeypatch, tmp_path):
     assert "Skipped" in skipped
     assert "no request was sent" in skipped
     assert "request failed" not in skipped
-
-
-@pytest.mark.parametrize("controller_count", [1, 3])
-def test_nopac_screenshot_preserves_sizes_and_samples_one_controller(monkeypatch, controller_count):
-    finding = Finding("NOPAC-001", "Title", "Commentary", "Fix")
-    addresses = [f"192.0.2.{index + 1}" for index in range(controller_count)]
-    finding.affected_assets.extend(addresses)
-    monkeypatch.setattr(hosts, "require_session", lambda: {
-        "dc_ip": "192.0.2.1", "standard_user": "user", "domain": "example.test",
-    })
-    monkeypatch.setattr(hosts, "progress", lambda *_args: nullcontext())
-    recorded = []
-    monkeypatch.setattr(hosts, "record_findings", recorded.extend)
-
-    def check(*_args):
-        append_captured_evidence([
-            CheckEvidence(
-                f"nopac-{address}", [], f"Target DC: {address}\n"
-                "Method: Kerberos AS-REQ with and without a requested PAC\n"
-                "TGT with PAC size 1800\nTGT without PAC size 1700\nResult: Indicator observed", "",
-            )
-            for address in addresses
-        ])
-        return ([{
-            "dc_ip": address, "with_pac_size": 1800,
-            "without_pac_size": 1700, "status": "Vulnerable",
-        } for address in addresses], [finding])
-
-    monkeypatch.setattr(hosts, "nopac_check", check)
-    hosts.run_nopac_checks("secret")
-    step = recorded[0].screenshot_steps[0]
-    assert finding.commentary_excerpts[0].output == step.output
-    assert finding.commentary_excerpts[0].language == "text"
-    assert step.table is None
-    assert len(recorded[0].screenshot_steps) == 1
-    assert "TGT with PAC size 1800\nTGT without PAC size 1700" in step.output
-    assert "Result: Indicator observed" in step.output
-    assert not recorded[0].technical_details
-    assert finding.affected_assets == addresses
-    if controller_count > 1:
-        assert "(+2 more affected DCs)" in step.output
-        assert "Target DC: 192.0.2.2" not in step.output
-    page, = screenshot_card_image_pages(finding)
-    assert 'class="screenshot-card screenshot-card--probe"' in page
-    assert '<mark class="screenshot-proof">1800</mark>' in page
-    assert '<mark class="screenshot-proof">1700</mark>' in page
-    assert '<mark class="screenshot-proof">Indicator observed</mark>' in page

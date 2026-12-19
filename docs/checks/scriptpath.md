@@ -40,13 +40,6 @@ or permissions were changed and distinguishes granted access from demonstrated
 script execution or privilege escalation. Remediation uses a direct
 introduction followed by actions covering file, directory, and share permissions.
 
-Screenshot evidence presents one writable assignment as a captured-output
-card, with the assigned account, resolved script path, and granted write
-or append access. Paths and access results are highlighted, long lines remain
-unwrapped, and additional writable assignments are counted. Full ACL entries
-remain in saved permission evidence rather than cluttering the screenshot;
-inspection errors are retained in closing notes and incomplete-check results.
-
 ## What it checks
 
 ad-kit:

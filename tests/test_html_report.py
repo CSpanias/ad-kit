@@ -12,8 +12,6 @@ from ad_kit.core.finding import (
     CommentaryExcerpt,
     EvidenceTable,
     Finding,
-    ScreenshotEvidence,
-    ScreenshotStep,
 )
 from ad_kit.core.findings import load_finding, load_finding_definition
 from ad_kit.reporting import html, introductions, markdown, results
@@ -39,6 +37,8 @@ def test_commentary_excerpts_are_escaped_and_preserved_across_exports():
     assert commentary.index("````") < commentary.index("1. The result")
     assert json_report.integration_finding(finding)["description"].find("````") != -1
     report = html.render_html([finding])
+    assert "Screenshot evidence" not in report
+    assert "screenshot-preview" not in report
     assert '<pre class="commentary-excerpt"><code>&lt;host&gt;\n```\nvalue</code></pre>' in report
     assert report.index('commentary-excerpt"><code>') < report.index(
         "<li>The result was recorded.</li>"
@@ -59,14 +59,8 @@ class ReportParser(HTMLParser):
         self._in_copy_text = False
         self._in_summary = False
         self._in_h3 = False
-        self._in_screenshot = False
 
     def handle_starttag(self, tag, attrs):
-        if tag == "details" and ("class", "screenshot-preview") in attrs:
-            self._in_screenshot = True
-            return
-        if self._in_screenshot:
-            return
         if tag == "details":
             self.sections.append({"title": "", "headings": []})
         if tag == "summary":
@@ -80,10 +74,6 @@ class ReportParser(HTMLParser):
             self.links.append(dict(attrs))
 
     def handle_endtag(self, tag):
-        if self._in_screenshot:
-            if tag == "details":
-                self._in_screenshot = False
-            return
         if tag == "textarea":
             self._in_copy_text = False
         if tag == "summary":
@@ -92,8 +82,6 @@ class ReportParser(HTMLParser):
             self._in_h3 = False
 
     def handle_data(self, data):
-        if self._in_screenshot:
-            return
         if self._in_copy_text:
             self.copy_texts[-1] += data
         if self._in_summary:
@@ -102,27 +90,6 @@ class ReportParser(HTMLParser):
             self.sections[-1]["headings"].append(data)
 
 
-def test_screenshot_cards_render_structured_evidence_and_escape_values():
-    finding = Finding(
-        "SCRIPT-001", "Logon script", "", "",
-        screenshot_evidence=[
-            ScreenshotEvidence(
-                "Standard User can modify a logon script",
-                [("User", "<alice>"), ("Script", r"\\dc\share\test.cmd"),
-                 ("Access", "Write or append permitted")],
-                highlighted_field="Access",
-            ),
-            ScreenshotEvidence("Writable", [("User", "bob")]),
-        ],
-    )
-    report = html.render_html([finding])
-    assert report.count('class="screenshot-card"') == 2
-    assert "User logon script write access" not in report
-    assert "<dt>User</dt><dd>&lt;alice&gt;</dd>" in report
-    assert r"\\dc\share\test.cmd" in report
-    assert '<dt>Access</dt><dd class="screenshot-emphasis">Write or append permitted</dd>' in report
-    assert "border: 1.5px solid #000" in report
-    assert "background: #ffffcc; border: 1px solid #a52b26" in report
 
 
 def test_remediation_renders_bullets_and_preserves_copyable_markdown():
@@ -141,135 +108,23 @@ def test_remediation_renders_bullets_and_preserves_copyable_markdown():
     )
 
 
-def test_screenshot_step_marks_only_proof_lines_and_escapes_them():
-    finding = Finding("T-001", "T", "", "")
-    finding.screenshot_steps.append(ScreenshotStep(
-        "", "Target: dc\nResponse: <bind> succeeded\nChannel binding result: Never",
-        (r"^Response: .* succeeded",),
-    ))
-
-    preview = html._screenshot_preview(finding)
-
-    assert '<mark class="screenshot-proof">Response: &lt;bind&gt; succeeded</mark>' in preview
-    assert preview.count("<mark") == 1
 
 
-def test_screenshot_table_escapes_and_highlights_rows_in_image_pages():
-    finding = Finding("T-001", "T", "", "", screenshot_steps=[
-        ScreenshotStep(
-            "Policy", "Target: dc",
-            table=EvidenceTable("", ("Setting", "Value"), [("<setting>", "<value>&")]),
-            highlighted_rows=(0,),
-        ),
-    ])
-
-    page = html.screenshot_card_image_pages(finding)[0]
-    assert "<th>Setting</th><th>Value</th>" in page
-    assert '<mark class="screenshot-proof">&lt;value&gt;&amp;</mark>' in page
 
 
-@pytest.mark.parametrize("wrap", [True, False])
-def test_screenshot_table_expands_only_in_image_capture(wrap):
-    finding = Finding("T-001", "T", "", "", screenshot_steps=[
-        ScreenshotStep(
-            "Policy", wrap=wrap,
-            table=EvidenceTable("", ("Field", "Value"), [("Response", "long response")]),
-        ),
-    ])
-    preview = html._screenshot_preview(finding)
-    page = html.screenshot_card_image_pages(finding)[0]
-    assert 'class="screenshot-table"' in preview
-    assert 'style="max-width:100%"' in preview
-    assert 'style="max-width:none"' in page
-    assert "white-space: nowrap; overflow-wrap: normal;" in page
 
 
-def test_fixed_width_screenshot_table_can_expand_in_image_capture():
-    finding = Finding("T-001", "T", "", "", screenshot_steps=[
-        ScreenshotStep("Policy", width=900, table=EvidenceTable("", ("Field",), [("Value",)])),
-    ])
-    preview = html._screenshot_preview(finding)
-    page = html.screenshot_card_image_pages(finding)[0]
-    assert 'style="width:900px;max-width:none"' in preview
-    assert 'style="width:900px;max-width:none;min-width:min-content"' in page
 
 
-def test_unwrapped_screenshot_expands_only_in_image_capture():
-    finding = Finding("T-001", "T", "", "", screenshot_steps=[
-        ScreenshotStep("Command", "long command", wrap=False),
-    ])
-    assert 'style="max-width:100%"' in html._screenshot_preview(finding)
-    assert 'style="max-width:none"' in html.screenshot_card_image_pages(finding)[0]
 
 
-def test_screenshot_highlight_marks_only_named_part_of_line():
-    finding = Finding("T-001", "T", "", "")
-    finding.screenshot_steps.append(ScreenshotStep(
-        "", "Filter: (a=1)(b=<2>)", (r"(?P<hl>\(b=<2>\))",),
-    ))
-
-    assert (
-        'Filter: (a=1)<mark class="screenshot-proof">(b=&lt;2&gt;)</mark>'
-        in html._screenshot_preview(finding)
-    )
 
 
-def test_screenshot_highlight_can_depend_on_previous_line():
-    finding = Finding("T-001", "T", "", "")
-    finding.screenshot_steps.append(ScreenshotStep(
-        "", "a\nResponse: ok\nb\nResponse: ok", (r"(?<=a\n)Response: ok",),
-    ))
-
-    assert html._screenshot_preview(finding).count("<mark") == 1
-
-def test_screenshot_cards_do_not_substitute_report_prose_for_missing_output():
-    finding = Finding(
-        "TEST-001", "Example <finding>", "", "",
-        evidence=["Evidence <one>"],
-        evidence_table=EvidenceTable("Affected shares:", ("Host", "Share"), [("dc", "x&y")]),
-        affected_assets=["dc1"],
-        show_evidence=False,
-    )
-    preview = html.render_html([finding]).split('<details class="screenshot-preview">')[1]
-    preview = preview.split("</details>")[0]
-    assert "Example &lt;finding&gt;" in preview
-    assert "No screenshot-ready check output was captured" in preview
-    assert "Evidence &lt;one&gt;" not in preview
-    assert "<th>Host</th>" not in preview
-    assert "dc1" not in preview
 
 
-def test_screenshot_steps_share_one_card_and_escape_output():
-    finding = Finding(
-        "TEST-002", "Example", "", "", evidence=["Report prose"],
-        screenshot_steps=[
-            ScreenshotStep("1. Find <accounts>", "Target: dc\n  <account>&"),
-            ScreenshotStep("2. Validate", "Bind failed"),
-        ],
-    )
-    report = html.render_html([finding])
-    preview = report.split('<details class="screenshot-preview">')[1].split("</details>")[0]
-    assert preview.count('class="screenshot-card"') == 1
-    assert "1. Find &lt;accounts&gt;" in preview
-    assert "Target: dc\n  &lt;account&gt;&amp;" in preview
-    assert preview.index("1. Find") < preview.index("2. Validate") < preview.index("Bind failed")
-    assert "Report prose" not in preview
 
 
-def test_screenshot_cards_omit_introductions_but_report_evidence_keeps_them():
-    finding = Finding(
-        "TEST-001", "Share access", "", "",
-        evidence_introduction="Evidence introduction.",
-        evidence_table=EvidenceTable("The following shares had access:", ("Share",), [("Data",)]),
-    )
-    report = html.render_html([finding])
-    preview = report.split('<details class="screenshot-preview">')[1].split("</details>")[0]
-    evidence = report.split("<summary>Evidence</summary>")[1].split("</details>")[0]
-    assert "Evidence introduction." not in preview
-    assert "The following shares had access:" not in preview
-    assert "<td>Data</td>" not in preview
-    assert "<p>Evidence introduction.</p>" in evidence
-    assert "<p>The following shares had access:</p>" in evidence
+
 
 
 def test_html_contains_complete_copyable_findings_and_escapes_data():
@@ -792,24 +647,6 @@ def test_smb_introduction_covers_all_observed_findings_without_assuming_dc_scope
     assert "widespread" not in intro
 
 
-@pytest.mark.parametrize("prefix", ["ASREP", "KERB"])
-def test_fold_roast_findings_keeps_privileged_screenshot_and_all_account_list(prefix):
-    base = Finding(
-        f"{prefix}-001", "Base", "", "",
-        evidence_table=EvidenceTable("", ("Account",), [("alice",), ("bob",)]),
-        screenshot_steps=[ScreenshotStep("base")], technical_details="base details",
-    )
-    variant = Finding(
-        f"{prefix}-002", "Privileged", "", "",
-        evidence_table=EvidenceTable("", ("Account", "Group"), [("alice", "Domain Admins")]),
-        screenshot_steps=[ScreenshotStep("privileged")], technical_details="privileged details",
-    )
-    merged = results._fold_base_findings([base, variant])
-    assert len(merged) == 1
-    assert merged[0].evidence_table.list_items() == ["alice (Domain Admins)", "bob"]
-    assert [step.title for step in merged[0].screenshot_steps] == ["privileged"]
-    assert merged[0].technical_details == "privileged details"
-    assert "<li>alice (Domain Admins)</li>" in html._evidence_table(merged[0].evidence_table)
 
 
 @pytest.mark.parametrize(("category", "ids", "expanded"), [

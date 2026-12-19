@@ -12,7 +12,10 @@ AUTOLOGON-001:
     ([source](https://github.com/fortra/impacket/blob/master/impacket/dcerpc/v5/rrp.py));
     WinRM access used `pypsrp`
     ([source](https://github.com/jborean93/pypsrp)).
-    The password was not captured, displayed, or tested.
+    The report displays the first third of the password, rounded down, with
+    the remainder redacted. Passwords shorter than three characters are fully
+    redacted. The full value was stored only in the restricted per-host raw
+    evidence file for manual follow-up. The password was not tested.
   commentary_note: |
     A nonempty password is reported even when AutoLogon is disabled.
     Any approved RemoteRegistry service changes were temporary; restoration
@@ -75,7 +78,10 @@ AUTOLOGON-002:
     ([source](https://github.com/fortra/impacket/blob/master/impacket/dcerpc/v5/rrp.py));
     WinRM access used `pypsrp`
     ([source](https://github.com/jborean93/pypsrp)).
-    The password was not captured, displayed, or tested.
+    The report displays the first third of the password, rounded down, with
+    the remainder redacted. Passwords shorter than three characters are fully
+    redacted. The full value was stored only in the restricted per-host raw
+    evidence file for manual follow-up. The password was not tested.
   commentary_note: |
     This finding identifies plaintext storage, not demonstrated Standard User
     exposure. A nonempty password is reported even when AutoLogon is disabled.

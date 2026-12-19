@@ -17,7 +17,7 @@ from ad_kit.commands.checks import policy
 from ad_kit.core.checks import CheckEvidence, capture_check_evidence
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding
-from ad_kit.reporting import html, json
+from ad_kit.reporting import html
 
 
 def entry(name, flags):
@@ -170,59 +170,6 @@ def test_password_not_required_evidence_intro_matches_account_count(
     assert findings[0].evidence_table.introduction == introduction
 
 
-@pytest.mark.parametrize("count", [1, 5, 6, 12])
-@pytest.mark.parametrize("privileged", [False, True])
-def test_password_not_required_screenshot_limits_accounts_only(
-    monkeypatch, tmp_path, count, privileged,
-):
-    accounts = [f"user{i:02}" for i in range(count)]
-    connection = Connection(rows=[entry(account, 32 | 512) for account in accounts])
-    monkeypatch.setattr(passwords, "LDAPConnection", lambda *_args, **_kwargs: connection)
-    monkeypatch.setattr(passwords, "get_evidence_dir", lambda: tmp_path)
-    monkeypatch.setattr(policy, "require_session", lambda: {
-        "dc_ip": "dc", "standard_user": "user", "domain": "example.test",
-    })
-    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
-    memberships = {accounts[-1]: ["Domain Admins"]} if privileged else {}
-    monkeypatch.setattr(policy, "get_account_privileged_groups", lambda *_args: memberships)
-    findings = []
-    monkeypatch.setattr(policy, "record_findings", findings.extend)
-
-    policy.run_password_not_required_checks("secret")
-
-    finding = findings[0]
-    assert finding.id == "PASS-002"
-    assert finding.evidence_table is not None
-    ordered = [accounts[-1], *accounts[:-1]] if privileged else accounts
-    expected_rows = [
-        (account, "Domain Admins" if account == accounts[-1] else "-")
-        if privileged else (account,)
-        for account in ordered
-    ]
-    assert finding.evidence_table.rows == expected_rows
-    step = finding.screenshot_steps[0]
-    assert not finding.commentary_excerpts
-    assert "Accounts with names ending in `$`" in " ".join(
-        finding.commentary_note.split()
-    )
-    description = json.integration_finding(finding)["description"]
-    assert "**Note**: The flag does not establish" in description
-    assert description.count("Accounts with names ending in `$`") == 1
-    assert "The returned account names and flags identified" not in description
-    assert "secret" not in step.output
-    assert step.table is None and step.wide and not step.wrap
-    assert not step.highlighted_rows
-    assert step.output.count("Account: ") == min(5, count)
-    assert [
-        line.removeprefix("Account: ") for line in step.output.splitlines()
-        if line.startswith("Account: ")
-    ] == ordered[:5]
-    assert not finding.technical_details
-    assert "Filter:" not in step.output and "Search response:" not in step.output
-    assert (f"(+{count - 5} more " in step.output) is (count > 5)
-    saved = (tmp_path / "password-not-required.txt").read_text(encoding="utf-8")
-    assert all(f"  '{account}'" in saved for account in accounts)
-    assert "(+" not in saved
 
 
 def test_password_account_evidence_redacts_values_in_table_and_details():
@@ -237,18 +184,13 @@ def test_password_account_evidence_redacts_values_in_table_and_details():
         "Error containing secret",
     )]
 
-    policy._password_account_screenshot(
+    policy._password_account_summary(
         finding, "password-not-required", "Accounts", "PASSWD_NOTREQD set",
         evidence, "secret-dc", "secret",
     )
 
-    step = finding.screenshot_steps[0]
-    assert step.table is None
-    assert "Account: [REDACTED]-user" in step.output
-    assert "secret" not in step.output + finding.commentary_note
     assert "Error containing [REDACTED]" in finding.commentary_note
     assert not finding.technical_details
-    assert '<mark class="screenshot-proof">Unknown</mark>' not in html.render_html([finding])
 
 
 @pytest.mark.parametrize(("check", "status"), [

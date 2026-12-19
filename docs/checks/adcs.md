@@ -49,17 +49,6 @@ ACLs, ESC12's HSM and CA-host conditions, or ESC14's explicit certificate
 mappings. Certipy does not directly validate the server-side Schannel
 certificate-mapping registry settings described for ESC10.
 
-Screenshot evidence retains the redacted command and ESC-specific captured
-fields, with affected-object sampling and explicit omission counts. Soft-grey
-cards and amber proof highlights match the other report findings. Long
-configuration lines remain unwrapped, and each card is labelled with its
-affected object names and ESC classification. Version banners and transient
-remote-registry retry messages are omitted. Web-enrolment check errors are
-recorded as assessment coverage gaps rather than repeated in each finding.
-Other diagnostics remain in the closing note; full captured output remains
-unchanged.
-Remediation uses a direct introduction followed by action bullets.
-
 ## How it works
 
 AD CS issues digital certificates that are trusted across the domain. A

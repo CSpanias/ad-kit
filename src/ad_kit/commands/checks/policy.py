@@ -39,7 +39,7 @@ from ad_kit.core.console import (
     print_section,
 )
 from ad_kit.core.exceptions import ADKitError, CheckExecutionError
-from ad_kit.core.finding import CommentaryExcerpt, EvidenceTable, Finding, ScreenshotStep
+from ad_kit.core.finding import CommentaryExcerpt, EvidenceTable, Finding
 from ad_kit.core.findings import (
     format_counted_commentary,
     load_finding,
@@ -176,6 +176,7 @@ def run_local_admin_checks(
         findings.append(finding)
 
     for finding in findings:
+        evidence_samples: list[CommentaryExcerpt] = []
         finding.commentary_note_after_evidence = True
         affected = (
             local_admin_results["hosts"] if finding.id == "LA-001"
@@ -185,30 +186,14 @@ def run_local_admin_checks(
         for record in evidence:
             if record.name not in names:
                 continue
-            lines = record.stdout.splitlines()
-            target = next((line[8:] for line in lines if line.startswith("Target: ")), "")
-            result = next((line[8:] for line in lines if line.startswith("Result: ")), "")
-            if (
-                not target
-                or not result.startswith("ADMIN$ share connection succeeded")
-                or record.stderr
-            ):
-                finding.screenshot_steps.append(ScreenshotStep(
-                    "Local administrator access", format_check_evidence(record),
-                    (r"^Result: ADMIN\$ share connection succeeded",),
-                ))
-                continue
-            finding.screenshot_steps.append(ScreenshotStep(
-                "Local administrator access",
-                format_check_evidence(record),
-                (r"^Result: ADMIN\$ share connection succeeded",),
-                new_card=True,
+            evidence_samples.append(CommentaryExcerpt(
+                "Local administrator access", format_check_evidence(record),
             ))
-        if finding.screenshot_steps:
+        if evidence_samples:
             sample = next(
-                (step for step in finding.screenshot_steps
+                (step for step in evidence_samples
                  if "Result: ADMIN$ share connection succeeded" in step.output),
-                finding.screenshot_steps[0],
+                evidence_samples[0],
             )
             output = sample.output
             if std_pass:
@@ -715,7 +700,9 @@ def run_password_policy_checks(
         + "\n- " + validation
     )
     finding.references = list(dict.fromkeys(references))
-    def screenshot_text(value: str) -> str:
+    evidence_samples: list[CommentaryExcerpt] = []
+
+    def sample_text(value: str) -> str:
         if value == UNKNOWN:
             return "Unknown"
         for secret in (std_pass, da_pass):
@@ -723,24 +710,22 @@ def run_password_policy_checks(
                 value = value.replace(secret, "[REDACTED]")
         return ascii(value)[1:-1]
 
-    def policy_screenshot(
+    def policy_summary(
         title: str, values: dict[str, str],
         *, pso: FineGrainedPolicy | None = None,
-    ) -> ScreenshotStep:
+    ) -> CommentaryExcerpt:
         policy_settings = (
             (*settings, ("Reversible Encryption", "reversible_encryption")) if pso else settings
         )
-        statuses = password_policy_assessment(values)
         lines = [
-            f"Target: {screenshot_text(session_data['dc_ip'])}",
+            f"Target: {sample_text(session_data['dc_ip'])}",
             "Source: Authenticated LDAP query",
             "",
         ]
         if pso and fgpp_incomplete:
             lines.append("Policy enumeration: Incomplete")
-        highlights: list[str] = []
         for label, key in policy_settings:
-            value = screenshot_text(values[key])
+            value = sample_text(values[key])
             if key == "minimum_length" and values[key].isdecimal():
                 value += " characters"
             elif key == "password_history" and values[key].isdecimal():
@@ -753,58 +738,46 @@ def run_password_policy_checks(
             ):
                 value += " (not applicable while lockout is disabled)"
             lines.append(f"{label}: {value}")
-            if statuses[key].startswith("[red]") and (
-                pso is None or pso.applies_to or pso is resultant_pso
-            ):
-                highlights.append(r"^" + re.escape(label) + r": (?P<hl>.+)$")
         if pso:
-            lines.append(f"Precedence: {screenshot_text(pso.precedence or 'Unknown')}")
+            lines.append(f"Precedence: {sample_text(pso.precedence or 'Unknown')}")
             if pso.applies_to:
                 label = (
                     "Reported assignments" if pso.assignments_seen
                     else "Reported assignments (incomplete)"
                 )
-                lines.append(f"{label}: " + ", ".join(screenshot_text(entry) for entry in pso.applies_to))
-                highlights.append(r"^" + re.escape(label) + r": (?P<hl>.+)$")
+                lines.append(f"{label}: " + ", ".join(sample_text(entry) for entry in pso.applies_to))
                 lines.append("Assignments do not establish the effective policy for every account.")
             else:
                 lines.append("Assignments: " + ("None reported" if pso.assignments_seen else "Unknown"))
             if pso is resultant_pso:
                 lines.append(
                     "Resultant policy for testing account: "
-                    + screenshot_text(session_data["standard_user"])
+                    + sample_text(session_data["standard_user"])
                 )
-        return ScreenshotStep(
-            title, "\n".join(lines), tuple(highlights),
-            new_card=True, wide=True, wrap=False,
-        )
+        return CommentaryExcerpt(title, "\n".join(lines))
 
     if any(record.name == "password-policy" for record in policy_evidence):
-        finding.screenshot_steps.append(policy_screenshot(
+        evidence_samples.append(policy_summary(
             "Default password policy", password_policy,
         ))
     if any(record.name == "password-policy-fine-grained" for record in policy_evidence):
         for pso in fine_grained:
-            finding.screenshot_steps.append(policy_screenshot(
-                f"Fine-grained password policy: {screenshot_text(pso.name)}", pso.settings, pso=pso,
+            evidence_samples.append(policy_summary(
+                f"Fine-grained password policy: {sample_text(pso.name)}", pso.settings, pso=pso,
             ))
         if not fine_grained and fgpp_incomplete:
-            finding.screenshot_steps.append(ScreenshotStep(
-                "Fine-grained password policies",
-                f"Target: {screenshot_text(session_data['dc_ip'])}\n"
+            evidence_samples.append(CommentaryExcerpt("Fine-grained password policies", f"Target: {sample_text(session_data['dc_ip'])}\n"
                 "Source: Authenticated LDAP query\n\n"
-                "No policies available to display; enumeration was incomplete.",
-                new_card=True, wide=True, wrap=False,
-            ))
-    if finding.screenshot_steps:
-        limit = 6 if finding.screenshot_steps[0].title == "Default password policy" else 5
-        for index, step in enumerate(finding.screenshot_steps[:limit]):
-            if step.title == "Default password policy":
+                "No policies available to display; enumeration was incomplete."))
+    if evidence_samples:
+        limit = 6 if evidence_samples[0].introduction == "Default password policy" else 5
+        for index, step in enumerate(evidence_samples[:limit]):
+            if step.introduction == "Default password policy":
                 introduction = (
                     "The following summaries show the captured LDAP policy results "
                     "for the Default Password Policy:"
                 )
-            elif step.title == "Fine-grained password policies":
+            elif step.introduction == "Fine-grained password policies":
                 introduction = (
                     "The following summary shows the captured LDAP policy results "
                     "for fine-grained password policies:"
@@ -812,16 +785,16 @@ def run_password_policy_checks(
             elif index == 0:
                 introduction = (
                     "The following summaries show the captured LDAP policy results "
-                    f"for the {step.title.removeprefix('Fine-grained password policy: ')} FGPP:"
+                    f"for the {step.introduction.removeprefix('Fine-grained password policy: ')} FGPP:"
                 )
             else:
                 introduction = (
                     f"Similarly, for the "
-                    f"{step.title.removeprefix('Fine-grained password policy: ')} FGPP:"
+                    f"{step.introduction.removeprefix('Fine-grained password policy: ')} FGPP:"
                 )
             table = None
             output = step.output
-            if step.title != "Fine-grained password policies":
+            if step.introduction != "Fine-grained password policies":
                 rows = []
                 for line in step.output.splitlines():
                     if not line or line.startswith(("Target: ", "Source: ")):
@@ -837,7 +810,7 @@ def run_password_policy_checks(
             finding.commentary_excerpts.append(
                 CommentaryExcerpt(introduction, output, "text", table)
             )
-        omitted = len(finding.screenshot_steps) - limit
+        omitted = len(evidence_samples) - limit
         if omitted > 0:
             finding.commentary_excerpts.append(CommentaryExcerpt(
                 f"The remaining {count_text(omitted)} "
@@ -901,7 +874,7 @@ def _password_account_groups(
     return groups
 
 
-def _password_account_screenshot(
+def _password_account_summary(
     finding: Finding, record_name: str, title: str, status: str,
     evidence: list[CheckEvidence], dc_ip: str, password: str,
 ) -> None:
@@ -944,14 +917,6 @@ def _password_account_screenshot(
             + f"\n\nLDAP enumeration also reported: {code(' '.join(diagnostics))}."
         )
     finding.commentary_note_after_evidence = True
-    finding.screenshot_steps.append(ScreenshotStep(
-        title, "\n".join(lines),
-        highlights=(
-            r"^Result: (?P<hl>.+)$", r"^Account: (?P<hl>.+)$",
-            r"^  Privileged groups: (?P<hl>(?!(?:-|Unknown)$).+)$",
-        ),
-        new_card=True, wide=True, wrap=False,
-    ))
 
 
 def run_password_not_required_checks(
@@ -989,7 +954,7 @@ def run_password_not_required_checks(
     ))
 
     for finding in findings:
-        _password_account_screenshot(
+        _password_account_summary(
             finding, "password-not-required", "Accounts with PASSWD_NOTREQD",
             "PASSWD_NOTREQD set", evidence, session_data["dc_ip"], std_pass,
         )
@@ -1265,7 +1230,7 @@ def run_maq_checks(
     if generated_findings and evidence:
         print_section("Machine Account Quota - Probe Evidence")
         console.print(f"Target DC: {session_data['dc_ip']}", markup=False, highlight=False)
-        screenshot_steps: list[ScreenshotStep] = []
+        evidence_samples: list[CommentaryExcerpt] = []
         titles = {
             "maq": "1. Checking MAQ",
             "maq-policy": "1. Checking MAQ",
@@ -1296,27 +1261,16 @@ def run_maq_checks(
             output = format_check_evidence(record, excerpt)
             console.print(output, markup=False, highlight=False)
             if title == previous_title:
-                screenshot_steps[-1].output += f"\n\n{output}"
+                evidence_samples[-1].output += f"\n\n{output}"
             else:
-                if not screenshot_steps:
+                if not evidence_samples:
                     output = f"Target DC: {session_data['dc_ip']}\n{output}"
                 if std_pass:
                     output = output.replace(std_pass, "[REDACTED]")
-                screenshot_steps.append(ScreenshotStep(
-                    title, output,
-                    wrap=title != "1. Checking MAQ",
-                    highlights=(
-                        r"^ms-DS-MachineAccountQuota: \d+$",
-                        (
-                            r"^Result: .+$" if record.name == "maq"
-                            else r"^(?:LDAP )?Result: (?P<hl>.+)$"
-                        ),
-                        r"^Account: (?P<hl>.+)$",
-                    ),
-                ))
+                evidence_samples.append(CommentaryExcerpt(title, output))
             previous_title = title
         for finding in generated_findings:
-            finding.screenshot_steps.extend(screenshot_steps)
+            pass
 
     record_findings(generated_findings)
     if maq_results["cleanup_method"] == "Manual Intervention Required":
@@ -1526,7 +1480,7 @@ def run_dns_checks(
         finding.evidence.clear()
     if findings and evidence:
         print_section("DNS Record Creation - Command Evidence")
-        screenshot_steps = []
+        evidence_samples = []
         has_summary = any(record.name == "dns-record-confirm" for record in evidence)
         display_evidence = [
             record for record in evidence if not (has_summary and record.name == "dns-record-query")
@@ -1548,22 +1502,14 @@ def run_dns_checks(
             output = format_check_evidence(record)
             console.print(output, markup=False, highlight=False)
             if title == previous_title:
-                screenshot_steps[-1].output += f"\n{output}"
+                evidence_samples[-1].output += f"\n{output}"
             else:
                 if std_pass:
                     output = output.replace(std_pass, "[REDACTED]")
-                screenshot_steps.append(ScreenshotStep(
-                    title, output,
-                    wrap=record.name != "dns-record-create",
-                    highlights=(
-                        r"successfully added", r"successfully removed",
-                        r"^Result: (?P<hl>confirmed)$",
-                        r"^Record: (?P<hl>.+)$",
-                    ),
-                ))
+                evidence_samples.append(CommentaryExcerpt(title, output))
             previous_title = title
         for finding in findings:
-            finding.screenshot_steps.extend(screenshot_steps)
+            pass
 
     record_findings(findings)
 
@@ -1690,7 +1636,7 @@ def run_pre2k_checks(
 
     if findings:
         print_section("Pre-Windows 2000 Computer Accounts - Probe Evidence")
-        screenshot_steps = []
+        evidence_samples = []
         for record in evidence:
             if record.name == "pre2k":
                 title = "1. Enumerating pre-created accounts and requesting TGTs"
@@ -1740,10 +1686,7 @@ def run_pre2k_checks(
                 summary_output = format_check_evidence(record, summary)
                 if std_pass:
                     summary_output = summary_output.replace(std_pass, "[REDACTED]")
-                screenshot_steps.append(ScreenshotStep(
-                    title, summary_output,
-                    highlights=(r"^Account: (?P<hl>.+)$", r"^TGT request: Successful$"),
-                ))
+                evidence_samples.append(CommentaryExcerpt(title, summary_output))
         for index, record in enumerate(validation_evidence):
             console.print()
             if index == 0:
@@ -1751,15 +1694,14 @@ def run_pre2k_checks(
             output = format_check_evidence(record)
             console.print(output, markup=False, highlight=False)
             if index == 0:
-                screenshot_steps.append(
-                    ScreenshotStep("2. Validating TGTs against LDAP", output, _PRE2K_PROOF)
+                evidence_samples.append(
+                    CommentaryExcerpt("2. Validating TGTs against LDAP", output)
                 )
             else:
-                screenshot_steps[-1].output += f"\n\n{output}"
+                evidence_samples[-1].output += f"\n\n{output}"
         for finding in findings:
-            finding.screenshot_steps.extend(screenshot_steps)
             acquisition = next(
-                (step for step in screenshot_steps if step.title.startswith("1.")), None
+                (step for step in evidence_samples if step.introduction.startswith("1.")), None
             )
             if acquisition is not None:
                 finding.commentary_excerpts.append(CommentaryExcerpt(

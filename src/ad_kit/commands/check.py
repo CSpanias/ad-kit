@@ -130,6 +130,16 @@ def _announce(module: str) -> None:
         _tracker.update(_task, description=f"Running {module}")
 
 
+def _autologon_stage(stage: str) -> None:
+    if _tracker is not None and _task is not None:
+        _tracker.update(_task, description=f"Running autologon: {stage}", refresh=True)
+
+
+def _run_autologon(password: str | None) -> None:
+    run_autologon_checks(password, output=ui, stage=_autologon_stage)
+    ui.print()
+
+
 def _print_summary(findings: int, incomplete: int, total: int) -> None:
     ui.print()
     parts = [f"{total} checks", f"{findings} findings"]
@@ -329,7 +339,7 @@ def _run_authed(
 
 AVAILABLE_CHECKS: dict[str, CheckDefinition] = {
     "autologon": CheckDefinition(
-        _with_password(lambda password: run_autologon_checks(password)), False
+        _with_password(_run_autologon), False
     ),
     "ldap": CheckDefinition(_without_password(lambda: run_ldap_checks()), False),
     "tombstone": CheckDefinition(
@@ -394,7 +404,7 @@ def _export_domain(csacyber: bool) -> str | None:
 
 @ldap_connection_scope()
 def run_selected_checks(
-    modules: list[str], *, csacyber: bool = False, export_images: bool = False
+    modules: list[str], *, csacyber: bool = False
 ) -> bool:
     """Execute selected checks, asking once for the credentials they need."""
     unknown = set(modules).difference(AVAILABLE_CHECKS)
@@ -403,7 +413,7 @@ def run_selected_checks(
     with _credential_batch(modules):
         with _tracking(len(modules)):
             outcome = _run_selected_checks(
-                modules, csacyber=csacyber, export_images=export_images
+                modules, csacyber=csacyber
             )
         _print_summary(
             results.finding_count(), results.incomplete_count(), len(modules)
@@ -412,7 +422,7 @@ def run_selected_checks(
 
 
 def _run_selected_checks(
-    modules: list[str], *, csacyber: bool, export_images: bool = False
+    modules: list[str], *, csacyber: bool
 ) -> bool:
     domain = _export_domain(csacyber)
     results.reset()
@@ -443,14 +453,13 @@ def _run_selected_checks(
     results.write_reports(
         get_artefacts_dir(), run_name=run_name, domain=domain,
         session=require_session() if csacyber else None,
-        export_images=export_images,
     )
     return not results.has_failed_checks()
 
 
 @ldap_connection_scope()
 def run_checks(
-    *, csacyber: bool = False, exclude: set[str] | None = None, export_images: bool = False
+    *, csacyber: bool = False, exclude: set[str] | None = None
 ) -> bool:
     """Execute all assessment checks, asking once for the credentials needed."""
     excluded = exclude or set()
@@ -463,7 +472,7 @@ def run_checks(
     with _credential_batch(selected):
         with _tracking(len(selected)):
             outcome = _run_all_checks(
-                csacyber=csacyber, excluded=excluded, export_images=export_images
+                csacyber=csacyber, excluded=excluded
             )
         _print_summary(
             results.finding_count(), results.incomplete_count(), len(selected)
@@ -471,7 +480,7 @@ def run_checks(
         return outcome
 
 
-def _run_all_checks(*, csacyber: bool, excluded: set[str], export_images: bool = False) -> bool:
+def _run_all_checks(*, csacyber: bool, excluded: set[str]) -> bool:
     domain = _export_domain(csacyber)
     results.reset()
 
@@ -483,7 +492,7 @@ def _run_all_checks(*, csacyber: bool, excluded: set[str], export_images: bool =
     if "asreproast" not in excluded:
         std_pass = _run_authed("asreproast", run_asreproast_checks, std_pass)
     if "autologon" not in excluded:
-        _run_step("autologon", lambda: run_autologon_checks(std_pass), std_pass)
+        _run_step("autologon", lambda: _run_autologon(std_pass), std_pass)
 
     authenticated_checks = (
         ("local-admin", run_local_admin_checks),
@@ -519,6 +528,5 @@ def _run_all_checks(*, csacyber: bool, excluded: set[str], export_images: bool =
     results.write_reports(
         get_artefacts_dir(), domain=domain,
         session=require_session() if csacyber else None,
-        export_images=export_images,
     )
     return not results.has_failed_checks()

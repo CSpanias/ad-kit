@@ -39,7 +39,7 @@ from ad_kit.core.evidence_view import (
     redact_roast_hashes,
 )
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.finding import CommentaryExcerpt, EvidenceTable, Finding, ScreenshotStep
+from ad_kit.core.finding import CommentaryExcerpt, EvidenceTable, Finding
 from ad_kit.core.findings import load_finding, load_finding_definition
 from ad_kit.core.util import (
     count_form,
@@ -58,7 +58,7 @@ from ad_kit.reporting.results import record_findings, record_incomplete
 
 from .credentials import authenticate_standard_user, standard_user_available
 
-_SCREENSHOT_LIMIT = 5
+_EVIDENCE_LIMIT = 5
 
 
 def _inline_code(value: str) -> str:
@@ -308,9 +308,6 @@ def run_ldap_checks() -> None:
         names = {f"{prefix}{host}" for host in finding.affected_assets}
         matching = [record for record in evidence if record.name in names]
         if finding.id == "LDAP-002":
-            finding.screenshot_steps.append(ScreenshotStep(
-                finding.title, table=finding.evidence_table,
-            ))
             for record in matching:
                 if record.stderr.strip():
                     finding.commentary_note = (
@@ -323,12 +320,7 @@ def run_ldap_checks() -> None:
             lines = record.stdout.splitlines()
             extra_dcs = len(finding.affected_assets) - 1
             if finding.id == "LDAP-003":
-                excerpt = cap_listing(record.stdout, limit=_SCREENSHOT_LIMIT)
-                highlights = (
-                    r"^Bind response: (?P<hl>success)$",
-                    r"^Search response: (?P<hl>success; \d+ user entries returned)$",
-                    r"^  (?P<hl>(?!\(\+\d+ more\)$).+)$",
-                )
+                excerpt = cap_listing(record.stdout, limit=_EVIDENCE_LIMIT)
             else:
                 channel_start = next(
                     (
@@ -339,23 +331,16 @@ def run_ldap_checks() -> None:
                 )
                 if finding.id == "LDAP-001":
                     excerpt = "\n".join(lines[:channel_start])
-                    highlights = (r"^Response: (?P<hl>bind succeeded)$",)
                 else:
                     excerpt = "\n".join([
                         *(line for line in lines[:channel_start] if line.startswith("Target: ")),
                         *lines[channel_start:],
                     ])
-                    highlights = (
-                        r"^Channel binding result: (?P<hl>Never|Not Enforced)$",
-                    )
             output = format_check_evidence(record, excerpt)
             if extra_dcs > 0:
                 output += (
                     f"\n(+{extra_dcs} more affected {count_form(extra_dcs, 'DC', 'DCs')})"
                 )
-            finding.screenshot_steps.append(
-                ScreenshotStep(finding.title, output, highlights=highlights)
-            )
             finding.commentary_excerpts.append(CommentaryExcerpt(
                 "A sample of the captured LDAP probe results was:",
                 output,
@@ -515,35 +500,26 @@ def run_tombstone_checks(
                     "Source: authenticated LDAP deleted-object search",
                     f"Deleted objects returned: {result['deleted_objects']}",
                 ]
-                for object_dn, account_name, parent in object_rows[:_SCREENSHOT_LIMIT]:
+                for object_dn, account_name, parent in object_rows[:_EVIDENCE_LIMIT]:
                     lines.extend((
                         "", f"Object: {escape_evidence_value(object_dn)}",
                         f"  sAMAccountName: {escape_evidence_value(account_name)}",
                         f"  Last known parent: {escape_evidence_value(parent)}",
                     ))
-                if len(object_rows) > _SCREENSHOT_LIMIT:
+                if len(object_rows) > _EVIDENCE_LIMIT:
                     lines.append(
-                        f"(+{len(object_rows) - _SCREENSHOT_LIMIT} more deleted objects)"
+                        f"(+{len(object_rows) - _EVIDENCE_LIMIT} more deleted objects)"
                     )
                 lines.extend(f"{label}: {value}" for label, value in record_errors)
-                screenshot_output = format_check_evidence(record, "\n".join(lines))
+                sample_output = format_check_evidence(record, "\n".join(lines))
                 if std_pass:
-                    screenshot_output = screenshot_output.replace(std_pass, "[REDACTED]")
-                finding.screenshot_steps.append(ScreenshotStep(
-                    "Deleted object access",
-                    screenshot_output,
-                    highlights=(
-                        r"^Deleted objects returned: (?P<hl>\d+)$",
-                        r"^  sAMAccountName: (?P<hl>.+)$",
-                    ),
-                    wide=True,
-                ))
+                    sample_output = sample_output.replace(std_pass, "[REDACTED]")
                 if not finding.commentary_excerpts:
                     finding.commentary_evidence_intro = (
                         "A summary of the captured LDAP results included:"
                     )
                     finding.commentary_excerpts.append(
-                        CommentaryExcerpt("", screenshot_output, "text")
+                        CommentaryExcerpt("", sample_output, "text")
                     )
                     finding.show_excerpts_when_evidence_hidden = True
         findings.append(finding)
@@ -642,7 +618,7 @@ def _bounded_writable_share_rows(
 ) -> tuple[list[tuple[str, str]], list[str]]:
     shares = [row for row in rows if row[0] != "Error"]
     errors = [row for row in rows if row[0] == "Error"]
-    share_limit = 2 if errors else _SCREENSHOT_LIMIT - 1
+    share_limit = 2 if errors else _EVIDENCE_LIMIT - 1
     displayed = shares[:share_limit]
     omissions = []
     if len(shares) > len(displayed):
@@ -1282,13 +1258,14 @@ def run_smb_checks(
         findings.append(finding)
 
     config_evidence = dc_evidence + host_evidence
-    screenshot_labels = {
+    sample_labels = {
         "SMB-001": "SMB signing was not enforced",
         "SMB-002": "SMBv1 was enabled",
         "SMB-003": "Anonymous SMB enumeration was permitted",
         "SMB-004": "Write-related SMB share permissions",
     }
     for finding in findings:
+        evidence_samples: list[CommentaryExcerpt] = []
         if finding.id != "SMB-004":
             finding.commentary_note = "\n\n".join(filter(
                 None, (finding.commentary_note, assessment_note)
@@ -1344,44 +1321,27 @@ def run_smb_checks(
                 if len(group) > 1:
                     remaining = len(group) - 1
                     output += f"\n(+{remaining} more {count_form(remaining, singular, plural)})"
-                finding.screenshot_steps.append(ScreenshotStep(
-                    "",
-                    "Source: Impacket SMBConnection (captured access-check excerpt)\n"
+                evidence_samples.append(CommentaryExcerpt("", "Source: Impacket SMBConnection (captured access-check excerpt)\n"
                     f"Operator account: {standard_user}\n"
-                    + format_check_evidence(record, output),
-                    (
-                        r"^Operator account: (?P<hl>.+)$",
-                        r"^Share: (?P<hl>.+?); permissions:",
-                        r"^Share: .+; permissions: (?P<hl>.*WRITE.*)$",
-                    ),
-                ))
+                    + format_check_evidence(record, output)))
         else:
             for record in matching[:1]:
                 if finding.id == "SMB-003":
                     output = cap_listing(omit_denied_smb_enumeration(record.stdout))
-                    highlights = (r"^  (?!\(\+).+",)
                 else:
                     rows = _smb_configuration_rows(record.stdout, finding.id)
                     output = "\n".join(f"{label}: {value}" for label, value in rows)
-                    highlights = (
-                        (r"^SMB signing required: no$",)
-                        if finding.id == "SMB-001" else (r"^SMBv1 negotiation: accepted$",)
-                    )
                 if len(matching) > 1:
                     output += f"\n\n(+{len(matching) - 1} more affected hosts)"
-                finding.screenshot_steps.append(ScreenshotStep(
-                    "",
-                    "Source: Impacket SMBConnection (captured probe output excerpt)\n"
-                    + format_check_evidence(record, output),
-                    highlights,
-                ))
-        if finding.screenshot_steps:
+                evidence_samples.append(CommentaryExcerpt("", "Source: Impacket SMBConnection (captured probe output excerpt)\n"
+                    + format_check_evidence(record, output)))
+        if evidence_samples:
             if finding.id != "SMB-004":
                 introduction = (
                     "The following summaries show a sample of the captured SMB results:"
                 )
                 finding.commentary_evidence_intro = introduction
-                for step in finding.screenshot_steps:
+                for step in evidence_samples:
                     output = (
                         step.output.replace(std_pass, "[REDACTED]") if std_pass else step.output
                     )
@@ -1394,14 +1354,14 @@ def run_smb_checks(
             affected_hosts = any(
                 host.rstrip(".").casefold() not in dcs for host in finding.affected_assets
             )
-            label = screenshot_labels[finding.id]
+            label = sample_labels[finding.id]
             if affected_dcs and affected_hosts:
                 label += (
                     " for both domain controllers and hosts"
                     if finding.id in {"SMB-001", "SMB-002"}
                     else " on both domain controllers and hosts"
                 )
-            finding.screenshot_steps[0].title = label
+            evidence_samples[0].introduction = label
     record_findings(findings)
 
     return std_pass
@@ -1456,33 +1416,23 @@ def run_asreproast_checks(
             } if finding.evidence_table else {}
             if not rows:
                 continue
-            responses = [response for _, response in rows[:_SCREENSHOT_LIMIT]]
-            if len(rows) > _SCREENSHOT_LIMIT:
-                responses.append(f"(+{len(rows) - _SCREENSHOT_LIMIT} more responses)")
+            responses = [response for _, response in rows[:_EVIDENCE_LIMIT]]
+            if len(rows) > _EVIDENCE_LIMIT:
+                responses.append(f"(+{len(rows) - _EVIDENCE_LIMIT} more responses)")
             finding.commentary_excerpts.append(CommentaryExcerpt(
                 "The output file contained the following sample of redacted AS-REP responses:",
                 "\n".join(responses),
                 "text",
             ))
             blocks = []
-            for account, response in rows[:_SCREENSHOT_LIMIT]:
+            for account, response in rows[:_EVIDENCE_LIMIT]:
                 block = f"Account: {account}\nAS-REP response: {response}"
                 group = groups_by_account.get(account.partition("@")[0].casefold())
                 if group:
                     block += f"\nCorrelated privileged groups: {group}"
                 blocks.append(block)
-            if len(rows) > _SCREENSHOT_LIMIT:
-                blocks.append(f"(+{len(rows) - _SCREENSHOT_LIMIT} more responses)")
-            finding.screenshot_steps.append(ScreenshotStep(
-                "Captured AS-REP responses",
-                f"Target: {session_data['dc_ip']}\n"
-                "Source: GetNPUsers.py response records\n"
-                "Authentication: none\n\n" + "\n\n".join(blocks),
-                (
-                    r"^Account: .+", r"^AS-REP response: .+",
-                    r"^Correlated privileged groups: (?P<hl>.+)$",
-                ),
-            ))
+            if len(rows) > _EVIDENCE_LIMIT:
+                blocks.append(f"(+{len(rows) - _EVIDENCE_LIMIT} more responses)")
         finding.commentary_note_after_evidence = True
 
     for finding in findings:

@@ -1,5 +1,4 @@
 import threading
-from contextlib import nullcontext
 from contextvars import copy_context
 
 import dns.exception
@@ -9,17 +8,14 @@ from impacket.ldap.ldap import LDAPSearchError, LDAPSessionError
 from impacket.ldap.ldapasn1 import SearchResultEntry
 
 from ad_kit.checks import ldap
-from ad_kit.commands.checks import unauthenticated
 from ad_kit.core import util
 from ad_kit.core.checks import (
     CheckEvidence,
-    append_captured_evidence,
     capture_check_evidence,
     format_check_evidence,
 )
 from ad_kit.core.exceptions import CheckExecutionError
-from ad_kit.core.findings import load_finding
-from ad_kit.reporting.html import render_html, screenshot_card_image_pages
+from ad_kit.reporting.html import render_html
 from ad_kit.reporting.markdown import format_finding_sections, format_paragraphs
 
 UNKNOWN = "[yellow]⚠ Unknown[/yellow]"
@@ -637,131 +633,3 @@ def test_ldap_requires_valid_dns_server_ip(monkeypatch, dc_ip):
     monkeypatch.setattr(ldap, "require_session", lambda: {"domain": "example.test", "dc_ip": dc_ip})
     with pytest.raises(ValueError, match="Domain Controller IP"):
         ldap.ldap_check()
-
-
-@pytest.mark.parametrize("count", [1, 2, 7])
-@pytest.mark.parametrize(("finding_id", "proof"), [
-    ("LDAP-001", "Response: bind succeeded"),
-    ("LDAP-002", "Channel binding result: Never"),
-])
-def test_ldap_screenshot_shows_one_controller_and_count(monkeypatch, count, finding_id, proof):
-    hosts = [f"DC{i}.example.test" for i in range(count)]
-    finding = load_finding("ldap", finding_id)
-    finding.affected_assets.extend(hosts)
-    evidence = [
-        CheckEvidence(
-            f"ldap-{host}", [],
-            f"Target: {host}\nLDAP signing: unsigned NTLM/SASL bind with empty username "
-            "and password\nResponse: bind succeeded\n"
-            "Channel binding: LDAPS NTLM bind with test identity test-user and no CBT\n"
-            "Response: LDAPSessionError: invalidCredentials: data 52e\n"
-            "Channel binding: repeat with an invalid CBT\n"
-            "Response: LDAPSessionError: invalidCredentials: data 52e\n"
-            "Channel binding result: Never",
-            "",
-        )
-        for host in hosts
-    ]
-
-    def check():
-        append_captured_evidence(evidence)
-        return [], [finding]
-
-    monkeypatch.setattr(unauthenticated, "ldap_check", check)
-    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(unauthenticated, "record_findings", lambda *_args: None)
-    unauthenticated.run_ldap_checks()
-
-    assert finding.affected_assets == hosts
-    assert len(finding.screenshot_steps) == 1
-    commentary = format_finding_sections(finding)["Commentary"]
-    step = finding.screenshot_steps[0]
-    output = step.output
-    assert not finding.technical_details
-    if finding_id == "LDAP-001":
-        introduction = "A sample of the captured LDAP probe results was:"
-        assert f"\n\n{introduction}\n\n```text" in commentary
-        assert f"<p>{introduction}</p>" in render_html([finding])
-        assert f"Target: {hosts[0]}" in output
-        assert all(f"Target: {host}" not in output for host in hosts[1:])
-        if count > 1:
-            noun = "DC" if count == 2 else "DCs"
-            assert f"(+{count - 1} more affected {noun})" in output
-        assert step.table is None
-        assert proof in output
-        assert "unsigned NTLM/SASL bind" in output
-        assert "Channel binding" not in output
-    else:
-        assert step.table is not None
-        assert step.table.columns == (
-            "DC", "Bind without CBT", "Bind with invalid CBT", "Assessment",
-        )
-        assert len(step.table.rows) == count
-        assert all(
-            row[1:] == (
-                "Rejected (data 52e)", "Rejected (data 52e)", "Not enforced (inferred)",
-            )
-            for row in step.table.rows
-        )
-        assert "test-user" not in commentary
-        assert "| DC | Bind without CBT | Bind with invalid CBT | Assessment |" in commentary
-        assert "<th>DC</th>" in render_html([finding])
-        assert "<td>Not enforced (inferred)</td>" in render_html([finding])
-        assert "LDAP signing" not in commentary
-    page, = screenshot_card_image_pages(finding)
-    assert 'class="screenshot-card screenshot-card--probe"' in page
-    if finding_id == "LDAP-001":
-        assert '<mark class="screenshot-proof">bind succeeded</mark>' in page
-    if finding_id == "LDAP-002":
-        assert '<mark class="screenshot-proof">test-user</mark>' not in page
-    assert all(f"Target: {host}" in record.stdout for host, record in zip(hosts, evidence))
-
-
-@pytest.mark.parametrize("user_count", [1, 5, 6, 12])
-def test_ldap_anonymous_screenshot_limits_users_and_controllers(monkeypatch, user_count):
-    hosts = ["DC1.example.test", "DC2.example.test"]
-    users = [f"user{index}" for index in range(user_count)]
-    finding = load_finding("ldap", "LDAP-003")
-    finding.affected_assets.extend(hosts)
-    evidence = [
-        CheckEvidence(
-            f"ldap-anonymous-users-{host}", [],
-            f"Target: {host}\nBind response: success\n"
-            f"Search response: success; {user_count} user entries returned\nUsers:\n"
-            + "\n".join(f"  {user}" for user in users),
-            "",
-        )
-        for host in hosts
-    ]
-
-    def check():
-        append_captured_evidence(evidence)
-        return [], [finding]
-
-    monkeypatch.setattr(unauthenticated, "ldap_check", check)
-    monkeypatch.setattr(unauthenticated, "progress", lambda *_args: nullcontext())
-    monkeypatch.setattr(unauthenticated, "record_findings", lambda *_args: None)
-    unauthenticated.run_ldap_checks()
-
-    step = finding.screenshot_steps[0]
-    output = step.output
-    assert len(finding.screenshot_steps) == 1
-    assert f"Target: {hosts[0]}" in output and f"Target: {hosts[1]}" not in output
-    assert "(+1 more affected DC)" in output
-    assert step.table is None
-    displayed_accounts = [
-        line.strip() for line in output.splitlines() if line.startswith("  ")
-    ]
-    displayed = users if user_count <= 5 else users[:4]
-    assert displayed_accounts[:len(displayed)] == displayed
-    assert f"Search response: success; {user_count} user entries returned" in output
-    assert not finding.technical_details
-    if user_count > 5:
-        assert displayed_accounts == [*displayed, f"(+{user_count - 4} more)"]
-    else:
-        assert displayed_accounts == displayed
-    page, = screenshot_card_image_pages(finding)
-    assert '<mark class="screenshot-proof">success</mark>' in page
-    assert f'<mark class="screenshot-proof">{displayed[0]}</mark>' in page
-    assert '<mark class="screenshot-proof">(+' not in page
-    assert all(f"  {users[-1]}" in record.stdout for record in evidence)
