@@ -373,7 +373,7 @@ def test_runner_reports_only_detections_and_never_a_gap(monkeypatch, tmp_path, r
         observed.append((standard_user, domain_admin))
         assert "std-secret" in standard_user
         assert "da-secret" in domain_admin
-        assert confirm("Try service changes?") is False
+        assert confirm("Try service changes?") is True
         return autologon.AutoLogonResult(True, False, role, "WinRM") if role else None
 
     monkeypatch.setattr(hosts, "autologon_check", assess)
@@ -443,7 +443,7 @@ def test_service_prompt_visible_inside_progress(monkeypatch, tmp_path):
     def run():
         credentials.start_batch("secret", ("admin", "admin-secret"))
         with check._tracking(1):
-            check._run_step("autologon", lambda: hosts.run_autologon_checks("secret"), None)
+            check._run_step("autologon", lambda: check._run_autologon("secret"), None)
 
     response = CliRunner().invoke(app, [], input="n\ny\n")
     assert response.exit_code == 0, response.output
@@ -452,7 +452,7 @@ def test_service_prompt_visible_inside_progress(monkeypatch, tmp_path):
     assert approvals == [False, True]
 
 
-@pytest.mark.parametrize("answer", ["n", "y"])
+@pytest.mark.parametrize("answer", ["n", "y", "no", "yes", "", "invalid\ny"])
 @pytest.mark.parametrize("role", ["Standard User", "Domain Administrator"])
 def test_service_prompt_visible_before_terminal_reads_input(monkeypatch, tmp_path, answer, role):
     from rich.file_proxy import FileProxy
@@ -463,11 +463,13 @@ def test_service_prompt_visible_before_terminal_reads_input(monkeypatch, tmp_pat
     seen = []
     approvals = []
 
-    # Linux readline can read from the terminal without flushing Rich's proxy.
     def read_input(_prompt):
+        assert not isinstance(sys.stdout, FileProxy)
+        assert not check._tracker.live.is_started
         seen.append(output.getvalue())
-        return answer
+        return input(_prompt)
 
+    monkeypatch.setattr(sys, "stdin", io.StringIO(answer + "\n"))
     monkeypatch.setitem(hosts.typer.confirm.__globals__, "visible_prompt_func", read_input)
     monkeypatch.setattr(hosts, "console", console)
     monkeypatch.setattr(check, "console", console)
@@ -485,13 +487,18 @@ def test_service_prompt_visible_before_terminal_reads_input(monkeypatch, tmp_pat
     ):
         assert isinstance(sys.stdout, FileProxy)
         approvals.append(confirm(f"Try enabling RemoteRegistry as {role}?"))
+        assert isinstance(sys.stdout, FileProxy)
+        assert check._tracker.live.is_started
 
     monkeypatch.setattr(hosts, "autologon_check", assess)
     credentials.start_batch("secret", None)
     with redirect_stdout(output), check._tracking(1):
-        check._run_step("autologon", lambda: hosts.run_autologon_checks("secret"), None)
-    assert f"Try enabling RemoteRegistry as {role}? [y/N]" in Text.from_ansi(seen[0]).plain
-    assert approvals == [answer == "y"]
+        check._run_step("autologon", lambda: check._run_autologon("secret"), None)
+    assert f"Try enabling RemoteRegistry as {role}? [Y/n]" in Text.from_ansi(seen[0]).plain
+    assert approvals == [answer.rsplit("\n", 1)[-1] in {"y", "yes", ""}]
+    text = Text.from_ansi(output.getvalue()).plain
+    assert f"\n\nTry enabling RemoteRegistry as {role}? [Y/n]:\n" in text
+    assert "\n\n" in text.split(f"Try enabling RemoteRegistry as {role}? [Y/n]:\n", 1)[1]
     assert console.quiet is False
 
 
@@ -724,3 +731,60 @@ def test_autologon_output_uses_progress_console_and_spaced_diagnostics(monkeypat
         assert f"[!] {label} diagnostic\n" in text
         assert f"0:00:00[!] {label}" not in text
     assert "\n\n" in text
+
+
+def test_first_autologon_diagnostic_has_only_one_blank_after_credentials(monkeypatch, tmp_path):
+    output = io.StringIO()
+    ui = Console(file=output, force_terminal=False)
+    monkeypatch.setattr(check, "ui", ui)
+    monkeypatch.setattr(hosts, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "user",
+    })
+    monkeypatch.setattr(hosts, "_resolve_host", lambda *_args: "192.0.2.1")
+    credentials.start_batch("secret", None)
+
+    def assess(host, address, domain, standard, admin, confirm, notify, *_args):
+        notify("First route failed.")
+        notify("Second route failed.")
+
+    monkeypatch.setattr(hosts, "autologon_check", assess)
+    ui.print("Provide Domain Administrator credentials? [Y/n]: n")
+    ui.print()
+    with redirect_stdout(output), check._tracking(1):
+        check._run_step("autologon", lambda: check._run_autologon("secret"), None)
+    text = output.getvalue()
+    assert "[Y/n]: n\n\n[!] First route failed.\n" in text
+    assert "[!] First route failed.\n\n[!] Second route failed.\n" in text
+
+
+@pytest.mark.parametrize("interruption", [EOFError, KeyboardInterrupt])
+def test_interrupted_service_prompt_restores_live_progress(monkeypatch, tmp_path, interruption):
+    from rich.file_proxy import FileProxy
+
+    output = io.StringIO()
+    monkeypatch.setattr(check, "ui", Console(file=output, force_terminal=True))
+    monkeypatch.setattr(hosts, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "user",
+    })
+    monkeypatch.setattr(hosts, "_resolve_host", lambda *_args: "192.0.2.1")
+    credentials.start_batch("secret", None)
+
+    def read_input(_prompt):
+        assert not check._tracker.live.is_started
+        raise interruption()
+
+    monkeypatch.setitem(hosts.typer.confirm.__globals__, "visible_prompt_func", read_input)
+    monkeypatch.setattr(
+        hosts, "autologon_check",
+        lambda host, address, domain, standard, admin, confirm, *_args: confirm("Enable service?"),
+    )
+    with redirect_stdout(output), check._tracking(1):
+        with pytest.raises(hosts.typer.Abort):
+            hosts._run_autologon_checks(
+                "secret", output=check.ui, stage=check._autologon_stage,
+                prompt_context=check._pause_tracking,
+            )
+        assert check._tracker.live.is_started
+        assert isinstance(sys.stdout, FileProxy)

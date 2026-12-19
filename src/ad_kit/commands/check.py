@@ -99,6 +99,19 @@ _task: TaskID | None = None
 
 
 @contextmanager
+def _pause_tracking() -> Iterator[None]:
+    tracker = _tracker
+    if tracker is None or not tracker.live.is_started:
+        yield
+        return
+    tracker.stop()
+    try:
+        yield
+    finally:
+        tracker.start()
+
+
+@contextmanager
 def _tracking(total: int) -> Iterator[None]:
     """Show a live progress bar with a current/total check counter."""
     global _tracker, _task
@@ -136,7 +149,9 @@ def _autologon_stage(stage: str) -> None:
 
 
 def _run_autologon(password: str | None) -> None:
-    run_autologon_checks(password, output=ui, stage=_autologon_stage)
+    run_autologon_checks(
+        password, output=ui, stage=_autologon_stage, prompt_context=_pause_tracking,
+    )
     ui.print()
 
 

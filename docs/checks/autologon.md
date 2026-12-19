@@ -36,13 +36,14 @@ can run independently.
 ## Service changes and progress
 
 When `RemoteRegistry` is stopped or disabled, a separate prompt asks permission
-to enable/start it using the account for that stage, defaulting to no.
+to enable/start it using the account for that stage, defaulting to yes.
 Standard User and Domain Administrator attempts require independent approval.
 The original service state and startup configuration must be readable before
 any changes are made. The check attempts to restore both afterward and prints
 cleanup failures requiring manual action. Queries and prompts run sequentially.
-The service approval question is printed on its own line before input begins,
-so it remains visible while the assessment progress display is active.
+The live progress display is suspended during service approval, restoring normal
+terminal input and cursor visibility. The question has a blank line before and
+after the response; progress resumes once the question is answered.
 The live progress description identifies the active stage, including SMB registry
 reads, `RemoteRegistry` inspection, enable/start/restore operations, and WinRM
 registry reads with the account role and port. Diagnostics are printed above

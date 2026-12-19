@@ -1,5 +1,6 @@
 import re
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 
 import dns.exception
@@ -38,12 +39,15 @@ from .credentials import (
 def run_autologon_checks(
     std_pass: str | None = None, *, output: Console | None = None,
     stage: Callable[[str], None] | None = None,
+    prompt_context: Callable[[], AbstractContextManager[None]] | None = None,
 ) -> None:
     """Assess discovered computers sequentially so service prompts stay interactive."""
     was_quiet = console.quiet
     console.quiet = False
     try:
-        _run_autologon_checks(std_pass, output=output, stage=stage)
+        _run_autologon_checks(
+            std_pass, output=output, stage=stage, prompt_context=prompt_context,
+        )
     except (ADKitError, OSError, ValueError, RuntimeError) as error:
         if output is None:
             print_warning(f"AutoLogon not assessed: {error}")
@@ -58,18 +62,26 @@ def run_autologon_checks(
 def _run_autologon_checks(
     std_pass: str | None, *, output: Console | None = None,
     stage: Callable[[str], None] | None = None,
+    prompt_context: Callable[[], AbstractContextManager[None]] | None = None,
 ) -> None:
     display = output if output is not None else console
+    needs_spacing = False
+
+    def separate_output() -> None:
+        nonlocal needs_spacing
+        if needs_spacing:
+            display.print()
+        needs_spacing = True
 
     def warn(message: str) -> None:
-        display.print()
+        separate_output()
         if output is None:
             print_warning(message)
         else:
             display.print(f"[yellow][!] {escape(message)}[/yellow]")
 
     def info(message: str) -> None:
-        display.print()
+        separate_output()
         if output is None:
             print_info(message)
         else:
@@ -105,11 +117,14 @@ def _run_autologon_checks(
     assessed = attempted = 0
 
     def confirm(message: str) -> bool:
-        warn("Service changes may affect other users; restoration can fail.")
-        # Rich's live stdout proxy buffers prompts without a newline.
-        display.print(f"{message} [y/N]:", markup=False)
-        approved = typer.confirm("", default=False, show_default=False, prompt_suffix="")
-        display.print()
+        nonlocal needs_spacing
+        with (prompt_context() if prompt_context is not None else nullcontext()):
+            warn("Service changes may affect other users; restoration can fail.")
+            display.print()
+            display.print(f"{message} [Y/n]:", markup=False)
+            approved = typer.confirm("", default=True, show_default=False, prompt_suffix="")
+            display.print()
+            needs_spacing = False
         return approved
 
     for host in targets:
