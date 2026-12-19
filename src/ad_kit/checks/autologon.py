@@ -410,11 +410,15 @@ def _winrm(
             ):
                 raise ValueError("Invalid registry assessment response.")
             return AutoLogonResult(
-                data["password_present"], data["enabled"], role, "WinRM",
+                data["password_present"], data["enabled"], role,
+                f"WinRM {'HTTPS' if ssl else 'HTTP'}/{port}",
                 _password_preview(data["password"]), data["password"],
             )
         except _ERRORS as error:
-            notify(f"{host}: {role} WinRM/{port} failed ({_diagnostic(error)}).")
+            notify(
+                f"{host}: {role} WinRM {'HTTPS' if ssl else 'HTTP'}/{port} "
+                f"failed ({_diagnostic(error)})."
+            )
         finally:
             if client is not None:
                 try:

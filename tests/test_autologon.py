@@ -318,7 +318,7 @@ def test_winrm_returns_only_validated_metadata(winrm):
         lambda message: pytest.fail(message),
     )
     assert result == autologon.AutoLogonResult(
-        True, False, "Standard User", "WinRM", "Rec[REDACTED]", "Recovered"
+        True, False, "Standard User", "WinRM HTTPS/5986", "Rec[REDACTED]", "Recovered"
     )
     assert clients[0]["encryption"] == "always"
     assert clients[0]["cert_validation"] is True
@@ -336,6 +336,41 @@ def test_invalid_winrm_response_does_not_leak_password(winrm):
     ) is None
     assert [client["port"] for client in clients] == [5986, 5985]
     assert "Recovered-Secret!" not in repr(diagnostics)
+
+
+@pytest.mark.parametrize(
+    ("https_fails", "expected_method"),
+    [(False, "WinRM HTTPS/5986"), (True, "WinRM HTTP/5985")],
+)
+def test_winrm_transport_is_explicit_in_console_report_and_evidence(
+    monkeypatch, tmp_path, winrm, https_fails, expected_method,
+):
+    from ad_kit.reporting import json as json_report
+
+    original_client = autologon.Client
+
+    def connect(address, **kwargs):
+        if https_fails and kwargs["ssl"]:
+            raise TimeoutError("HTTPS connection timed out")
+        return original_client(address, **kwargs)
+
+    monkeypatch.setattr(autologon, "Client", connect)
+    monkeypatch.setattr(autologon, "_smb", lambda *_args: None)
+    monkeypatch.setattr(hosts, "get_artefacts_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "get_evidence_dir", lambda: tmp_path)
+    monkeypatch.setattr(hosts, "require_session", lambda: {
+        "dc_ip": "192.0.2.1", "domain": "example.test", "standard_user": "user",
+    })
+    monkeypatch.setattr(hosts, "_resolve_host", lambda *_args: "192.0.2.1")
+    credentials.start_batch("login-secret", None)
+    output = io.StringIO()
+    hosts.run_autologon_checks("login-secret", output=Console(file=output))
+    text = output.getvalue()
+    assert f"registry query completed via {expected_method}." in text
+    assert ("WinRM HTTPS/5986 failed (TimeoutError)." in text) == https_fails
+    assert "WinRM HTTP/5985 failed" not in text
+    assert expected_method in json_report.get_findings()[0]["description"]
+    assert f"Method: {expected_method}" in (tmp_path / "autologon-192.0.2.1.txt").read_text()
 
 
 def test_winrm_polling_has_deadline(monkeypatch, winrm):

@@ -62,6 +62,10 @@ WinRM runs a read-only PowerShell registry query using
 [`pypsrp`](https://github.com/jborean93/pypsrp). It attempts HTTPS on port 5986
 with certificate validation, then HTTP on
 port 5985 with NTLM message encryption.
+Failure diagnostics name the failed transport and port; a failed HTTPS attempt
+does not imply that HTTP also failed. Completion messages, report evidence and
+raw transcripts identify the successful route as `WinRM HTTPS/5986` or
+`WinRM HTTP/5985`.
 HTTPS uses the target hostname, which must resolve locally and match a trusted
 certificate; HTTP uses the address resolved through the assessment DC.
 Transport timeouts are bounded; service-state transitions are limited to
