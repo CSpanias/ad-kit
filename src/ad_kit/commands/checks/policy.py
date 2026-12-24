@@ -8,7 +8,10 @@ from rich.text import Text
 from ad_kit.checks.dns import dns_record_creation_check
 from ad_kit.checks.local_admin import local_admin_check
 from ad_kit.checks.maq import delete_machine_account, maq_check
-from ad_kit.checks.password_not_required import password_not_required_check
+from ad_kit.checks.password_not_required import (
+    blank_password_authentication_check,
+    password_not_required_check,
+)
 from ad_kit.checks.passwords import (
     UNKNOWN,
     FineGrainedPolicy,
@@ -943,6 +946,16 @@ def run_password_not_required_checks(
             std_pass,
             session_data["domain"],
         )
+        if findings:
+            findings[0].additional_evidence_tables.append(
+                blank_password_authentication_check(
+                    session_data["dc_ip"],
+                    session_data["standard_user"],
+                    std_pass,
+                    session_data["domain"],
+                    results["accounts"],
+                )
+            )
 
     groups = _password_account_groups(
         "Password not required", session_data["dc_ip"], session_data["standard_user"],

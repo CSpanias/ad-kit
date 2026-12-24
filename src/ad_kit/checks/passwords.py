@@ -343,6 +343,81 @@ def password_policy_check(
     }
 
 
+def effective_account_lockout_state(
+    dc_ip: str,
+    username: str,
+    password: str,
+    account: str,
+    default_threshold: int,
+    evidence_name: str,
+) -> tuple[int, int]:
+    """Return an account's current DC-local bad-password count and effective threshold."""
+    account_filter = (
+        f"(&(objectClass=user)(sAMAccountName={_escape_ldap_filter(account)}))"
+    )
+    entries = _policy_entries(
+        evidence_name,
+        dc_ip,
+        username,
+        password,
+        account_filter,
+        ["sAMAccountName", "badPwdCount", "msDS-ResultantPSO"],
+    )
+    if len(entries) != 1:
+        raise CheckExecutionError(
+            evidence_name, [], stderr=f"Could not uniquely read lockout state for {account}."
+        )
+    _, attrs = entries[0]
+    names = attrs.get("samaccountname", [])
+    bad_pwd_count = _one(attrs, "badPwdCount")
+    bad_pwd_count_number = int(bad_pwd_count) if bad_pwd_count.isdecimal() else -1
+    if (
+        len(names) != 1
+        or names[0].casefold() != account.casefold()
+        or not 0 <= bad_pwd_count_number <= 0xFFFFFFFF
+    ):
+        raise CheckExecutionError(
+            evidence_name, [], stderr=f"Could not verify badPwdCount for {account}."
+        )
+
+    resultant_pso = attrs.get("msds-resultantpso", [])
+    if len(resultant_pso) > 1:
+        raise CheckExecutionError(
+            evidence_name, [], stderr=f"Could not identify one effective policy for {account}."
+        )
+    threshold = default_threshold
+    if resultant_pso:
+        pso_dn = resultant_pso[0]
+        pso_entries = _policy_entries(
+            f"{evidence_name}-pso",
+            dc_ip,
+            username,
+            password,
+            "(&(objectClass=msDS-PasswordSettings)"
+            f"(distinguishedName={_escape_ldap_filter(pso_dn)}))",
+            ["msDS-LockoutThreshold"],
+        )
+        if (
+            len(pso_entries) != 1
+            or pso_entries[0][0].casefold() != pso_dn.casefold()
+        ):
+            raise CheckExecutionError(
+                evidence_name, [], stderr=f"Could not verify the effective policy for {account}."
+            )
+        threshold_text = _one(pso_entries[0][1], "msDS-LockoutThreshold")
+        if not threshold_text.isdecimal():
+            raise CheckExecutionError(
+                evidence_name, [], stderr=f"Could not read the lockout threshold for {account}."
+            )
+        threshold = int(threshold_text)
+
+    if not 0 <= threshold <= 0xFFFFFFFF:
+        raise CheckExecutionError(
+            evidence_name, [], stderr=f"The lockout threshold for {account} was invalid."
+        )
+    return bad_pwd_count_number, threshold
+
+
 def password_policy_assessment(
     policy: dict[str, str],
 ) -> dict[str, str]:

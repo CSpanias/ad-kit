@@ -20,6 +20,14 @@ flag. It records the Lightweight Directory Access Protocol (LDAP) filter and ret
 as evidence without recording the password. If the authenticated identity or
 search cannot be confirmed, the check is reported as incomplete.
 
+For each flagged account, AD-KIT reads `badPwdCount` and the effective lockout
+threshold, including any resultant fine-grained password policy, from the
+selected domain controller. It makes one blank-password LDAP authentication
+attempt only when more than two failed attempts remain, or lockout is disabled.
+If the policy or count cannot be read, or two or fewer attempts remain, it skips
+that account and reports why. A rejected attempt may increment `badPwdCount`,
+and concurrent attempts can still cause a lockout despite this safety check.
+
 When affected accounts are found, AD-KIT uses Impacket to check their direct,
 nested, and primary-group membership in monitored privileged groups.
 
@@ -40,9 +48,11 @@ column and the finding evidence. Failed membership lookups are reported as
 incomplete without discarding the account finding.
 
 The finding introduces the account flag before describing the authenticated
-operator's LDAP search and observed accounts. Its closing note distinguishes
-configuration from demonstrated passwordless authentication and confirms that
-accounts were not modified. Remediation uses an introduction followed by
+operator's LDAP search and observed accounts. It reports each blank-password
+attempt or the reason an account was skipped. Its closing note distinguishes
+configuration from demonstrated passwordless authentication and clarifies
+that rejected attempts can increment `badPwdCount`, although AD-Kit does not
+change account configuration. Remediation uses an introduction followed by
 direct actions, with references explaining the flag and its potential effect
 on minimum password length.
 

@@ -357,6 +357,15 @@ def test_password_checks_preserve_findings_and_show_memberships(
     monkeypatch.setattr(policy, check_name, lambda *_args: (
         {"accounts": ["ordinary", "Admin"], "account_count": 2}, [finding]
     ))
+    monkeypatch.setattr(
+        policy,
+        "blank_password_authentication_check",
+        lambda *_args: EvidenceTable(
+            "Blank-password authentication results:",
+            ("Account", "Result"),
+            [("ordinary", "Rejected"), ("Admin", "Rejected")],
+        ),
+    )
 
     def lookup(*_args):
         if lookup_result is None:

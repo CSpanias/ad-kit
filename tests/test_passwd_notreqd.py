@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
 from impacket.ldap.ldap import LDAPConnection, LDAPSearchError, LDAPSessionError
@@ -18,6 +19,7 @@ from ad_kit.core.checks import CheckEvidence, capture_check_evidence
 from ad_kit.core.exceptions import CheckExecutionError
 from ad_kit.core.finding import EvidenceTable, Finding
 from ad_kit.reporting import html
+from ad_kit.reporting.markdown import format_finding_sections
 
 
 def entry(name, flags):
@@ -168,6 +170,257 @@ def test_password_not_required_evidence_intro_matches_account_count(
 
     assert findings[0].evidence_table is not None
     assert findings[0].evidence_table.introduction == introduction
+
+
+def test_effective_account_lockout_state_uses_resultant_fine_grained_policy(monkeypatch):
+    account_dn = "CN=alice,DC=example,DC=test"
+    pso_dn = "CN=Strict, CN=Password Settings Container,DC=example,DC=test"
+    seen = []
+
+    def entries(name, _dc, _user, _password, search_filter, attributes):
+        seen.append((name, search_filter, attributes))
+        if name == "state":
+            return [(
+                account_dn,
+                {
+                    "samaccountname": ["alice"],
+                    "badpwdcount": ["2"],
+                    "msds-resultantpso": [pso_dn],
+                },
+            )]
+        return [(pso_dn, {"msds-lockoutthreshold": ["5"]})]
+
+    monkeypatch.setattr(passwords, "_policy_entries", entries)
+
+    assert passwords.effective_account_lockout_state(
+        "dc", "operator", "secret", "alice", 4, "state"
+    ) == (2, 5)
+    assert len(seen) == 2
+    assert seen[0][2] == ["sAMAccountName", "badPwdCount", "msDS-ResultantPSO"]
+    assert pso_dn in seen[1][1]
+
+
+@pytest.mark.parametrize(
+    ("bad_pwd_count", "threshold", "expected_outcome"),
+    [(2, 5, "rejected"), (3, 5, "skipped"), (20, 0, "rejected")],
+)
+def test_blank_password_attempt_keeps_two_attempt_lockout_margin(
+    monkeypatch, tmp_path, bad_pwd_count, threshold, expected_outcome
+):
+    opened = []
+
+    class Socket:
+        def settimeout(self, _seconds):
+            pass
+
+    class Connection:
+        def __init__(self, *_args, **_kwargs):
+            self._socket = Socket()
+            self.closed = False
+            opened.append(self)
+
+        def login(self, **kwargs):
+            self.login_args = kwargs
+            raise LDAPSessionError(errorString="invalidCredentials")
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(
+        password_not_required,
+        "password_policy_check",
+        lambda *_args: {"lockout_threshold": str(threshold)},
+    )
+    monkeypatch.setattr(
+        password_not_required,
+        "effective_account_lockout_state",
+        lambda *_args: (bad_pwd_count, threshold),
+    )
+    monkeypatch.setattr(password_not_required, "LDAPConnection", Connection)
+    monkeypatch.setattr(password_not_required, "get_evidence_dir", lambda: tmp_path)
+
+    with capture_check_evidence():
+        table = password_not_required.blank_password_authentication_check(
+            "dc", "operator", "secret", "example.test", ["alice"]
+        )
+
+    assert table.rows[0][0] == "alice"
+    if expected_outcome == "rejected":
+        assert "rejected" in table.rows[0][1].casefold()
+        assert "the identified account" in table.introduction
+        assert len(opened) == 1
+        assert opened[0].login_args == {
+            "user": "alice", "password": "", "domain": "example.test",
+        }
+        assert opened[0].closed
+    else:
+        assert "not attempted" in table.rows[0][1].casefold()
+        assert "two failed attempts remained" in table.rows[0][1]
+        assert not opened
+
+
+def test_blank_password_attempt_is_skipped_when_policy_cannot_be_read(monkeypatch, tmp_path):
+    opened = []
+
+    def policy_failure(*_args):
+        raise CheckExecutionError(
+            "password-policy", [], stderr="The lockout threshold could not be read."
+        )
+
+    monkeypatch.setattr(password_not_required, "password_policy_check", policy_failure)
+    monkeypatch.setattr(
+        password_not_required,
+        "LDAPConnection",
+        lambda *_args, **_kwargs: opened.append(True),
+    )
+    monkeypatch.setattr(password_not_required, "get_evidence_dir", lambda: tmp_path)
+
+    table = password_not_required.blank_password_authentication_check(
+        "dc", "operator", "secret", "example.test", ["alice"]
+    )
+
+    assert "no blank-password authentication attempts were made" in table.introduction.casefold()
+    assert "effective lockout policy could not be read" in table.rows[0][1]
+    assert not opened
+
+
+def test_blank_password_success_is_not_reported_as_a_failed_attempt(monkeypatch, tmp_path):
+    class Socket:
+        def settimeout(self, _seconds):
+            pass
+
+    class Connection:
+        def __init__(self, *_args, **_kwargs):
+            self._socket = Socket()
+
+        def login(self, **_kwargs):
+            return True
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(
+        password_not_required,
+        "password_policy_check",
+        lambda *_args: {"lockout_threshold": "5"},
+    )
+    monkeypatch.setattr(
+        password_not_required,
+        "effective_account_lockout_state",
+        lambda *_args: (0, 5),
+    )
+    monkeypatch.setattr(password_not_required, "LDAPConnection", Connection)
+    monkeypatch.setattr(password_not_required, "get_evidence_dir", lambda: tmp_path)
+
+    table = password_not_required.blank_password_authentication_check(
+        "dc", "operator", "secret", "example.test", ["alice"]
+    )
+
+    assert "one attempt was accepted" in table.introduction
+    assert "unsuccessful" not in table.introduction
+    assert "accepted the blank-password authentication" in table.rows[0][1]
+
+
+def test_blank_password_auth_sentence_is_plural_for_multiple_accounts(
+    monkeypatch, tmp_path
+):
+    class Socket:
+        def settimeout(self, _seconds):
+            pass
+
+    class Connection:
+        def __init__(self, *_args, **_kwargs):
+            self._socket = Socket()
+
+        def login(self, **_kwargs):
+            raise LDAPSessionError(errorString="invalidCredentials")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(
+        password_not_required,
+        "password_policy_check",
+        lambda *_args: {"lockout_threshold": "5"},
+    )
+    monkeypatch.setattr(
+        password_not_required,
+        "effective_account_lockout_state",
+        lambda *_args: (0, 5),
+    )
+    monkeypatch.setattr(password_not_required, "LDAPConnection", Connection)
+    monkeypatch.setattr(password_not_required, "get_evidence_dir", lambda: tmp_path)
+
+    table = password_not_required.blank_password_authentication_check(
+        "dc", "operator", "secret", "example.test", ["alice", "bob"]
+    )
+
+    assert "against each of the identified accounts" in table.introduction
+    assert "the accounts have passwords configured" in table.introduction
+    assert len(table.rows) == 2
+
+
+def test_blank_password_evidence_precedes_finding_note():
+    finding = Finding("PASS-002", "Title", "Commentary", "Fix")
+    finding.evidence_in_commentary = True
+    finding.evidence_table = EvidenceTable(
+        "Flagged accounts:", ("Account",), [("alice",)],
+    )
+    finding.additional_evidence_tables.append(EvidenceTable(
+        "Blank-password authentication results:",
+        ("Account", "Result"),
+        [("alice", "Rejected")],
+    ))
+    finding.commentary_note = "The note."
+    finding.commentary_note_after_evidence = True
+
+    commentary = format_finding_sections(finding)["Commentary"]
+
+    assert commentary.index("Blank-password authentication results:") < (
+        commentary.index("**Note**:")
+    )
+
+
+def test_password_not_required_check_attaches_blank_auth_results_before_note(monkeypatch):
+    finding = Finding("PASS-002", "Title", "Commentary", "Fix")
+    finding.evidence_in_commentary = True
+    finding.evidence_table = EvidenceTable(
+        "Flagged accounts:", ("Account",), [("alice",)],
+    )
+    finding.commentary_note = "The note."
+    finding.commentary_note_after_evidence = True
+    auth_table = EvidenceTable(
+        "Blank-password authentication results:",
+        ("Account", "Result"),
+        [("alice", "Rejected")],
+    )
+    recorded = []
+    monkeypatch.setattr(policy, "require_session", lambda: {
+        "dc_ip": "dc", "standard_user": "operator", "domain": "example.test",
+    })
+    monkeypatch.setattr(policy, "print_section", lambda *_args: None)
+    monkeypatch.setattr(policy, "progress", lambda *_args: nullcontext())
+    monkeypatch.setattr(
+        policy, "console", SimpleNamespace(print=lambda *_args, **_kwargs: None)
+    )
+    monkeypatch.setattr(policy, "password_not_required_check", lambda *_args: (
+        {"accounts": ["alice"], "account_count": 1}, [finding]
+    ))
+    monkeypatch.setattr(
+        policy, "blank_password_authentication_check", lambda *_args: auth_table
+    )
+    monkeypatch.setattr(policy, "_password_account_groups", lambda *_args: {})
+    monkeypatch.setattr(policy, "_password_account_summary", lambda *_args: None)
+    monkeypatch.setattr(policy, "record_findings", recorded.extend)
+
+    policy.run_password_not_required_checks("secret")
+
+    assert finding.additional_evidence_tables == [auth_table]
+    commentary = format_finding_sections(finding)["Commentary"]
+    assert commentary.index("Blank-password authentication results:") < (
+        commentary.index("**Note**:")
+    )
+    assert recorded == [finding]
 
 
 
