@@ -1409,6 +1409,7 @@ def run_dns_checks(
             return output
 
         bloody_ad = "`bloodyAD` ([source](https://github.com/CravateRouge/bloodyAD))"
+        bloody_ad_name = "`bloodyAD`"
         ldap = (
             "`LDAPConnection` ([source]"
             "(https://github.com/fortra/impacket/blob/master/impacket/ldap/ldap.py))"
@@ -1447,11 +1448,13 @@ def run_dns_checks(
             CommentaryExcerpt(confirmation_text, captured_output("dns-record-confirm"), "text"),
         ]
         if dns_results["cleanup_method"] == "Standard User":
-            cleanup_text = f"Finally, {bloody_ad} was also used to remove the temporary DNS record:"
+            cleanup_text = (
+                f"Finally, {bloody_ad_name} was also used to remove the temporary DNS record:"
+            )
         else:
             cleanup_text = (
                 f"Removal of the temporary DNS record using the standard user account and "
-                f"{bloody_ad} was not confirmed:"
+                f"{bloody_ad_name} was not confirmed:"
             )
         finding.commentary_excerpts.append(CommentaryExcerpt(
             cleanup_text, captured_output("dns-record-remove"), "bash",
@@ -1460,12 +1463,13 @@ def run_dns_checks(
             if dns_results["record_deleted"]:
                 admin_text = (
                     f"Finally, the temporary DNS record was removed using a Domain "
-                    f"Administrator account and {bloody_ad}:"
+                    f"Administrator account and {bloody_ad_name}:"
                 )
             else:
                 admin_text = (
-                    f"Removal using a Domain Administrator account and {bloody_ad} was not "
-                    f"confirmed. Manual verification and cleanup of `{record_name}` are required:"
+                    f"Removal using a Domain Administrator account and {bloody_ad_name} was "
+                    f"not confirmed. Manual verification and cleanup of "
+                    f"`{record_name}` are required:"
                 )
             finding.commentary_excerpts.append(CommentaryExcerpt(
                 admin_text, captured_output("dns-record-remove-da"), "bash",

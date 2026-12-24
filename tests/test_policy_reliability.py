@@ -349,9 +349,11 @@ def test_dns_commentary_steps_reflect_validation_and_cleanup(
     assert ("was confirmed via" in commentary) == (confirmation == "confirmed")
     assert ("did not confirm the expected" in commentary) == (confirmation == "unconfirmed")
     assert ("was not completed" in commentary) == (confirmation == "incomplete")
-    assert ("Finally, `bloodyAD` ([source]" in commentary) == (cleanup == "Standard User")
+    assert commentary.count(
+        "`bloodyAD` ([source](https://github.com/CravateRouge/bloodyAD))"
+    ) == 1
     if cleanup == "Standard User":
-        assert "was also used to remove the temporary DNS record:" in commentary
+        assert "Finally, `bloodyAD` was also used to remove the temporary DNS record:" in commentary
     assert ("Manual verification and cleanup" in commentary) == (cleanup != "Standard User")
     assert ("Domain Administrator account" in commentary) == admin_available
     assert "old summary" not in commentary
