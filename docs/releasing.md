@@ -24,5 +24,7 @@ it does not assert that they have already been completed.
    environment.
 
 The current CI lint command ignores existing line-length violations. Strict
-mypy currently covers the finding model and JSON and SureFormat exporters,
-not the entire codebase; expand both baselines as existing issues are resolved.
+mypy currently covers the finding model, JSON and SureFormat exporters, and
+the password-check and policy-command modules, not the entire codebase; expand
+both baselines as existing issues are resolved. Impacket has no bundled type
+stubs, so its imports are excluded from missing-stub errors.

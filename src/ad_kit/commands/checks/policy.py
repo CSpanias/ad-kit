@@ -795,10 +795,10 @@ def run_password_policy_checks(
                     f"Similarly, for the "
                     f"{step.introduction.removeprefix('Fine-grained password policy: ')} FGPP:"
                 )
-            table = None
+            evidence_table: EvidenceTable | None = None
             output = step.output
             if step.introduction != "Fine-grained password policies":
-                rows = []
+                rows: list[tuple[str, ...]] = []
                 for line in step.output.splitlines():
                     if not line or line.startswith(("Target: ", "Source: ")):
                         continue
@@ -808,10 +808,10 @@ def run_password_policy_checks(
                     else:
                         rows.append(("Status", line))
                 if rows:
-                    table = EvidenceTable("", ("Setting", "Value"), rows)
+                    evidence_table = EvidenceTable("", ("Setting", "Value"), rows)
                     output = ""
             finding.commentary_excerpts.append(
-                CommentaryExcerpt(introduction, output, "text", table)
+                CommentaryExcerpt(introduction, output, "text", evidence_table)
             )
         omitted = len(evidence_samples) - limit
         if omitted > 0:
@@ -1260,18 +1260,18 @@ def run_maq_checks(
             if title != previous_title:
                 console.print()
                 console.print(Text(title, style="bold cyan"))
-            excerpt = None
+            evidence_excerpt = None
             if record.name == "maq":
-                excerpt = (
+                evidence_excerpt = (
                     "Method: authenticated LDAP query\n"
                     f"ms-DS-MachineAccountQuota: {maq_value}"
                 )
             elif record.name in titles:
-                excerpt = "\n".join(
+                evidence_excerpt = "\n".join(
                     line for line in record.stdout.splitlines()
                     if not line.startswith(("Target: ", "Distinguished name: "))
                 )
-            output = format_check_evidence(record, excerpt)
+            output = format_check_evidence(record, evidence_excerpt)
             console.print(output, markup=False, highlight=False)
             if title == previous_title:
                 evidence_samples[-1].output += f"\n\n{output}"
@@ -1666,7 +1666,7 @@ def run_pre2k_checks(
                         account.casefold().removesuffix("$")
                     ) != "Successful",
                 )
-                account_lines = []
+                account_lines: list[str] = []
                 for account in accounts[:5]:
                     status = pre2k_results["account_tgts"].get(
                         account.casefold().removesuffix("$"), "Unknown"

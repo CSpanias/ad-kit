@@ -57,6 +57,7 @@ dev = [
     "pytest>=8.4.0",
     "ruff>=0.12.0",
     "mypy>=1.17.0",
+    "types-pyasn1>=0.6.0.20261220",
 ]
 
 [tool.ruff]
@@ -78,3 +79,7 @@ python_version = "3.11"
 strict = true
 warn_return_any = true
 warn_unused_configs = true
+
+[[tool.mypy.overrides]]
+module = ["impacket.*"]
+ignore_missing_imports = true

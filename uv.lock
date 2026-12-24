@@ -32,6 +32,7 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "types-pyasn1" },
 ]
 
 [package.metadata]
@@ -53,6 +54,7 @@ dev = [
     { name = "mypy", specifier = ">=1.17.0" },
     { name = "pytest", specifier = ">=8.4.0" },
     { name = "ruff", specifier = ">=0.12.0" },
+    { name = "types-pyasn1", specifier = ">=0.6.0.20261220" },
 ]
 
 [[package]]
@@ -1476,6 +1478,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ae/40/4a3db7990d1f62a53182aa96eaef57aeb2886a27f90a195bc66713565d31/typer-0.27.1.tar.gz", hash = "sha256:a79bef8469a79c45498e7b814ecf8d603cc7644e9acbd9e19cac0334240b18df", size = 203994, upload-time = "2026-08-03T14:41:03.438Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/43/89/9518bc0c3929bee36b3a4a8e3daddd6e03f92f9961c66d4983b837160543/typer-0.27.1-py3-none-any.whl", hash = "sha256:53150287edd11baeb4e4722c8e394fcdf8181c0ae89485cba8d25c778d5edd56", size = 122874, upload-time = "2026-08-03T14:41:04.391Z" },
+]
+
+[[package]]
+name = "types-pyasn1"
+version = "0.6.0.20261220"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d1/00/eca32b12fc8f2e0b65bf3eb5206126ba7f669e2dca955204b5a0876e22d7/types_pyasn1-0.6.0.20261220.tar.gz", hash = "sha256:102b000e74ec5126ebe5d2551d0c88c274ffffc624666e8cbe6754604a5b8b09", size = 17762, upload-time = "2026-12-20T07:17:16.508Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c9/48/3a78374872f59ebf5e9bfe6d84e982e429c1146075864f1c1d16c7f22216/types_pyasn1-0.6.0.20261220-py3-none-any.whl", hash = "sha256:9d2afcc7e00c26161d622ea45b94ddd4e53da1a65a3ecff591bcc57b222c56a9", size = 24163, upload-time = "2026-12-20T07:17:15.747Z" },
 ]
 
 [[package]]

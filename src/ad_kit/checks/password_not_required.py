@@ -3,7 +3,7 @@ Accounts configured without a required password assessment check.
 """
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, TypedDict
 
 from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
 from OpenSSL import SSL
@@ -26,6 +26,11 @@ class BlankPasswordAttempt:
     account: str
     outcome: Literal["skipped", "rejected", "accepted", "inconclusive"]
     detail: str
+
+
+class PasswordNotRequiredResult(TypedDict):
+    accounts: list[str]
+    account_count: int
 
 
 def _safe_detail(detail: str, password: str) -> str:
@@ -249,7 +254,7 @@ def password_not_required_check(
     username: str,
     password: str,
     domain: str,
-) -> tuple[dict, list[Finding]]:
+) -> tuple[PasswordNotRequiredResult, list[Finding]]:
     """
     Identify enabled user accounts with the PASSWD_NOTREQD flag set.
 
@@ -273,7 +278,7 @@ def password_not_required_check(
     enabled_accounts = query_password_flag_accounts(
         "password-not-required", dc_ip, domain, username, password, 32
     )
-    results = {
+    results: PasswordNotRequiredResult = {
         "accounts": enabled_accounts,
         "account_count": len(enabled_accounts),
     }

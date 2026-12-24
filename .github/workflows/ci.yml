@@ -38,6 +38,9 @@ jobs:
           src/ad_kit/core/finding.py
           src/ad_kit/reporting/json.py
           src/ad_kit/reporting/sureformat.py
+          src/ad_kit/checks/password_not_required.py
+          src/ad_kit/checks/passwords.py
+          src/ad_kit/commands/checks/policy.py
       - run: uv run --no-sync mkdocs build
       - run: uv build
       - run: |
